@@ -113,14 +113,16 @@ def test_esecuzione_registrata_con_conteggi_ed_esiti_dell_ultima_versione():
     archivio = ArchivioMemoria()
     bandi = [bando("1-2026", "p1", data_pubblicazione=date(2026, 11, 10)),
              bando("9-2026", "p1", rettifica_di="1-2026"), bando("2-2026", "p2")]
-    esiti, conteggi = registra_ricerca(archivio, lambda: bandi, correnti, "TED", {"giorni": 7})
+    ricerca = registra_ricerca(archivio, lambda: bandi, correnti, "TED", {"giorni": 7})
+    esiti, conteggi = ricerca.esiti, ricerca.conteggi
     es = archivio.esecuzioni[1]
     assert es["trovati"] == 3 and es["errore"] is None and es["finita"]
     assert conteggi == Conteggi(nuovi=2, rettifiche=1)
     assert sorted(e.bando.id_fonte for e in esiti) == ["2-2026", "9-2026"]
     assert len(archivio.esiti) == 2  # un esito per procedura, sulla versione corrente
+    assert ricerca.id_esecuzione == 1 and set(ricerca.ids) == {"1-2026", "9-2026", "2-2026"}
 
-    _, conteggi = registra_ricerca(archivio, lambda: bandi, correnti, "TED", {"giorni": 7})
+    conteggi = registra_ricerca(archivio, lambda: bandi, correnti, "TED", {"giorni": 7}).conteggi
     assert conteggi.nuovi == 0 and archivio.esecuzioni[2]["conteggi"].nuovi == 0
 
 

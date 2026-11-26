@@ -97,6 +97,17 @@ def _richiesta(client: httpx.Client, corpo: dict, tentativi: int = 5) -> dict:
     raise RuntimeError("TED: troppe richieste (429) anche dopo i tentativi")
 
 
+def per_numeri(numeri: list[str]) -> list[Bando]:
+    """Avvisi precisi per numero di pubblicazione (es. '805671-2026'), per il collaudo. Nell'ordine dato."""
+    if not numeri:
+        return []
+    corpo = {"query": f"publication-number IN ({' '.join(numeri)})", "fields": CAMPI,
+             "limit": PER_PAGINA, "page": 1, "scope": "ALL", "paginationMode": "PAGE_NUMBER"}
+    with httpx.Client(timeout=60) as client:
+        trovati = {b.id_fonte: b for b in (converti(a) for a in _richiesta(client, corpo).get("notices", []))}
+    return [trovati[n] for n in numeri if n in trovati]
+
+
 def cerca(prefissi_cpv: list[str], giorni: int = 7, massimo: int = 500) -> list[Bando]:
     """Scarica i bandi degli ultimi `giorni` giorni, pagina per pagina."""
     corpo = {

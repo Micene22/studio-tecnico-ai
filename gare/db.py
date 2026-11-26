@@ -163,7 +163,15 @@ def registra_ricerca(archivio, scarica, filtra_correnti, fonte: str, parametri: 
             pass  # il database stesso è caduto: l'errore originale è più utile
         raise
     archivio.chiudi_esecuzione(id_esecuzione, len(bandi), conteggi)
-    return esiti, conteggi
+    return Ricerca(id_esecuzione, esiti, conteggi, ids)
+
+
+@dataclass
+class Ricerca:
+    id_esecuzione: int
+    esiti: list[EsitoFiltro]
+    conteggi: Conteggi
+    ids: dict[str, int]  # id_fonte -> id nella tabella bandi
 
 
 class ArchivioPostgres:
@@ -214,6 +222,35 @@ class ArchivioPostgres:
                 (trovati, c.nuovi if conteggi else None, c.rettifiche if conteggi else None,
                  c.aggiornati if conteggi else None, errore, id_esecuzione),
             )
+
+    # ------------------------------------------------------------ valutazioni (migrazione 002)
+
+    def valutazione_esistente(self, bando_id: int, modello: str, versione_prompt: str):
+        """La valutazione riuscita con questo modello e questa versione del prompt, se c'è."""
+        from gare.triage import EsitoTriage, Valutazione
+
+        riga = self.conn.execute(
+            "SELECT pertinente, motivo, confidenza, secondi, tentativi, token_uscita FROM valutazioni_triage"
+            " WHERE bando_id = %s AND modello = %s AND versione_prompt = %s AND stato = 'valutato'",
+            (bando_id, modello, versione_prompt),
+        ).fetchone()
+        if riga is None:
+            return None
+        return EsitoTriage(stato="valutato", modello=modello, versione_prompt=versione_prompt,
+                           valutazione=Valutazione(pertinente=riga[0], motivo=riga[1], confidenza=riga[2]),
+                           secondi=float(riga[3]), tentativi=riga[4], token_uscita=riga[5])
+
+    def salva_valutazione(self, id_esecuzione: int | None, bando_id: int, esito) -> None:
+        v = esito.valutazione
+        self.conn.execute(
+            "INSERT INTO valutazioni_triage (bando_id, esecuzione_id, stato, pertinente, motivo, confidenza,"
+            " modello, versione_prompt, secondi, tentativi, token_uscita, errore)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+            " ON CONFLICT (bando_id, modello, versione_prompt) WHERE stato = 'valutato' DO NOTHING",
+            (bando_id, id_esecuzione, esito.stato, v.pertinente if v else None, v.motivo if v else None,
+             v.confidenza if v else None, esito.modello, esito.versione_prompt, esito.secondi,
+             esito.tentativi, esito.token_uscita, esito.errore),
+        )
 
     def salva_esiti(self, id_esecuzione: int, esiti: list[EsitoFiltro], ids: dict[str, int]) -> None:
         with self.conn.cursor() as cur:

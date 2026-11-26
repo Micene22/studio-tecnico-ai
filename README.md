@@ -14,7 +14,7 @@ e filtra, la persona approva**.
 | Profilo dello studio (TOML) e filtro in codice (CPV, regione, importo per lotto, scadenza) | ✅ |
 | Router dei modelli locale/API per profilo hardware (solo la decisione) | ✅ |
 | Salvataggio su Supabase (Postgres): nessun doppione, rettifiche come nuove versioni della procedura, log delle esecuzioni | ✅ codice e test (collaudo sul database da fare) |
-| Valutazione rapida con il modello locale (LM Studio, client compatibile OpenAI) | ⏳ |
+| Valutazione rapida con il modello locale (LM Studio, client compatibile OpenAI) | ✅ codice e test (collaudo sui 20 bandi da fare) |
 | Scheda del disciplinare (output strutturato con le pagine citate) via API | ⏳ |
 | Confronto dei requisiti con il profilo, punteggio, approvazione (LangGraph `interrupt`) | ⏳ |
 | Cruscotto (Streamlit provvisorio), esecuzione programmata alle 6:00 | ⏳ |
@@ -28,6 +28,8 @@ python -m venv .venv
 copy profilo_studio.example.toml profilo_studio.toml   # poi adattalo
 .venv\Scripts\python -m gare.cerca --giorni 7           # --tutti mostra anche gli scartati, con il motivo
 .venv\Scripts\python -m gare.cerca --giorni 7 --salva   # salva su Supabase (serve DB_PASSWORD in .env)
+.venv\Scripts\python -m gare.cerca --giorni 7 --salva --valuta   # + valutazione rapida con LM Studio
+.venv\Scripts\python -m gare.collaudo_triage collaudo\triage_esempio.csv   # modello contro giudizio di Paolo
 .venv\Scripts\python -m pytest -q
 ```
 
@@ -41,6 +43,9 @@ gare/
   router_llm.py   quale modello (locale o API) per ogni compito e profilo hardware
   cerca.py        ricerca da terminale (--salva per il database)
   db.py           connessione, migrazioni, salvataggio di bandi, esiti e log delle esecuzioni
+  triage.py       valutazione rapida: pertinente sì/no, motivo, confidenza (modello locale via router)
+  prompt/         prompt versionati (triage_v1.txt): la versione si salva con ogni valutazione
+  collaudo_triage.py  confronto con il giudizio di Paolo su bandi reali (CSV id_fonte;giudizio;note)
 migrazioni/      file SQL numerati, applicati in ordine una volta sola (non si modificano: se ne aggiunge uno nuovo)
 tests/            pytest; dati/ted_esempio.json sono risposte TED reali salvate
 ```
@@ -56,3 +61,15 @@ tests/            pytest; dati/ted_esempio.json sono risposte TED reali salvate
   così un bando scartato per "poco tempo" torna a passare dopo una proroga.
 - `esecuzioni` registra ogni ricerca (trovati, nuovi, rettifiche, aggiornati, errore); `esiti_filtro` l'esito per esecuzione.
 - RLS attivo su tutte le tabelle: l'API pubblica di Supabase non le vede; il backend si collega come proprietario.
+
+## Valutazione rapida (triage)
+
+- Solo sui bandi che passano il filtro in codice. Modello scelto dal router (compito `TRIAGE`): con il profilo
+  `standard` è il modello locale di LM Studio (`LLM_LOCALE_URL`, `MODELLO_LOCALE` in `.env`).
+- Output `{pertinente, motivo, confidenza}` con `response_format` json_schema strict, temperatura 0, al massimo
+  160 token in uscita (una risposta normale ne usa ~40), poi validazione Pydantic. Risposta non valida: un nuovo
+  tentativo, poi "da valutare" con l'errore. 4 richieste in parallelo.
+- LM Studio spento: tutti "da valutare", **nessun passaggio automatico alle API**. Si riprovano alla ricerca successiva.
+- Tabella `valutazioni_triage` (migrazione 002): modello, versione del prompt, secondi, tentativi, token, errore.
+  Un bando già valutato con lo stesso modello e la stessa versione del prompt non si rivaluta.
+- Per cambiare il prompt si crea `triage_v2.txt` e si aggiorna `VERSIONE_PROMPT`: i bandi verranno rivalutati.
