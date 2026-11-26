@@ -15,6 +15,12 @@ class EsitoFiltro(BaseModel):
     motivi: list[str]
 
 
+def lotti_in_fascia(bando: Bando, profilo: ProfiloStudio) -> list[float]:
+    """Importi dei lotti che rientrano nella fascia del profilo (si può partecipare anche a un solo lotto)."""
+    massimo = profilo.importo_max if profilo.importo_max is not None else float("inf")
+    return [v for v in bando.importi_lotti if profilo.importo_min <= v <= massimo]
+
+
 def valuta(bando: Bando, profilo: ProfiloStudio, oggi: date | None = None) -> EsitoFiltro:
     oggi = oggi or date.today()
     motivi = []
@@ -27,8 +33,7 @@ def valuta(bando: Bando, profilo: ProfiloStudio, oggi: date | None = None) -> Es
         motivi.append(f"Regione fuori zona ({', '.join(bando.regioni)})")
 
     # si può partecipare anche a un solo lotto: basta che UN lotto sia nella fascia del profilo
-    massimo = profilo.importo_max if profilo.importo_max is not None else float("inf")
-    if bando.importi_lotti and not any(profilo.importo_min <= v <= massimo for v in bando.importi_lotti):
+    if bando.importi_lotti and not lotti_in_fascia(bando, profilo):
         if max(bando.importi_lotti) < profilo.importo_min:
             motivi.append(f"Importo sotto il minimo (lotto più grande {max(bando.importi_lotti):,.0f} €)")
         else:

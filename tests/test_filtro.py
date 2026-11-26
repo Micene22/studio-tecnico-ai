@@ -63,3 +63,20 @@ def test_regione_da_nuts():
     assert regione_da_nuts("ITF47") == "Puglia"
     assert regione_da_nuts("ITI43") == "Lazio"
     assert regione_da_nuts("ITA") is None
+
+
+def test_lotti_in_fascia():
+    from gare.filtro import lotti_in_fascia
+    assert lotti_in_fascia(bando(importi_lotti=[5_000_000, 240_000, 10_000]), PROFILO) == [240_000]
+    assert lotti_in_fascia(bando(importi_lotti=[]), PROFILO) == []
+
+
+def test_cerca_mostra_i_lotti_in_fascia_oltre_al_totale():
+    """Il totale da solo inganna: 3 lotti per 3,6 M€, ma lo studio può puntare solo a quello da 240.000 €."""
+    from gare.cerca import descrivi_importo
+    tre_lotti = bando(importi_lotti=[2_000_000, 1_360_000, 240_000])
+    assert descrivi_importo(tre_lotti, PROFILO) == "3 lotti, 1 in fascia: 240.000 € (totale 3.600.000 €)"
+    assert descrivi_importo(bando(importi_lotti=[5_000_000, 3_000_000]), PROFILO) == \
+        "2 lotti, 0 in fascia (totale 8.000.000 €)"
+    assert descrivi_importo(bando(importi_lotti=[200_000]), PROFILO) == "200.000 €"
+    assert descrivi_importo(bando(importi_lotti=[]), PROFILO) == "n.d."

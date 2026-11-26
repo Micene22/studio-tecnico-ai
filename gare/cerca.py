@@ -11,9 +11,9 @@ from pathlib import Path
 
 import httpx
 
-from gare.filtro import EsitoFiltro, filtra
+from gare.filtro import EsitoFiltro, filtra, lotti_in_fascia
 from gare.fonti import ted
-from gare.modelli import ProfiloStudio, ultime_versioni
+from gare.modelli import Bando, ProfiloStudio, ultime_versioni
 
 
 def euro(valore: float | None) -> str:
@@ -22,11 +22,23 @@ def euro(valore: float | None) -> str:
     return f"{valore:,.0f} €".replace(",", ".")
 
 
-def stampa(esiti: list[EsitoFiltro], tutti: bool) -> None:
+def descrivi_importo(b: Bando, profilo: ProfiloStudio) -> str:
+    """Il totale da solo inganna quando ci sono più lotti: indico anche quelli nella fascia del profilo.
+
+    '3 lotti, 1 in fascia: 240.000 € (totale 3.600.000 €)'
+    """
+    if len(b.importi_lotti) <= 1:
+        return euro(b.importo_totale)
+    in_fascia = lotti_in_fascia(b, profilo)
+    dettaglio = f": {', '.join(euro(v) for v in in_fascia)}" if in_fascia else ""
+    return f"{len(b.importi_lotti)} lotti, {len(in_fascia)} in fascia{dettaglio} (totale {euro(b.importo_totale)})"
+
+
+def stampa(esiti: list[EsitoFiltro], profilo: ProfiloStudio, tutti: bool) -> None:
     for e in esiti if tutti else [e for e in esiti if e.passa]:
         b = e.bando
         segno = "✔" if e.passa else "✘"
-        print(f"{segno} {b.id_fonte} | scade {b.scadenza or 'n.d.'} | {euro(b.importo_totale)} | {', '.join(b.regioni) or 'Italia'}")
+        print(f"{segno} {b.id_fonte} | scade {b.scadenza or 'n.d.'} | {descrivi_importo(b, profilo)} | {', '.join(b.regioni) or 'Italia'}")
         print(f"   {b.titolo[:110]}")
         print(f"   {b.stazione_appaltante[:80]}")
         if b.rettifica_di:
@@ -55,7 +67,7 @@ def main():
         esiti = filtra_correnti(bandi)
         print(f"TED, ultimi {a.giorni} giorni: {len(bandi)} avvisi, {len(esiti)} bandi "
               f"(rettifiche accorpate), {sum(e.passa for e in esiti)} passano il filtro\n")
-        stampa(esiti, a.tutti)
+        stampa(esiti, profilo, a.tutti)
         return
 
     import psycopg
@@ -82,7 +94,7 @@ def main():
 
     print(f"TED, ultimi {a.giorni} giorni: {sum(e.passa for e in esiti)} bandi passano il filtro su {len(esiti)}")
     print(f"Salvati: {c.nuovi} nuovi, {c.rettifiche} rettifiche, {c.aggiornati} aggiornati, {c.invariati} invariati\n")
-    stampa(esiti, a.tutti)
+    stampa(esiti, profilo, a.tutti)
 
 
 if __name__ == "__main__":
