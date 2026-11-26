@@ -1,0 +1,55 @@
+"""Dati del dominio: il bando (da qualsiasi fonte) e il profilo dello studio."""
+import tomllib
+from datetime import date
+from pathlib import Path
+
+from pydantic import BaseModel, Field
+
+# Codici NUTS2 italiani -> regione (il luogo di esecuzione su TED è in NUTS)
+NUTS_REGIONI = {
+    "ITC1": "Piemonte", "ITC2": "Valle d'Aosta", "ITC3": "Liguria", "ITC4": "Lombardia",
+    "ITH1": "Trentino-Alto Adige", "ITH2": "Trentino-Alto Adige", "ITH3": "Veneto",
+    "ITH4": "Friuli-Venezia Giulia", "ITH5": "Emilia-Romagna",
+    "ITI1": "Toscana", "ITI2": "Umbria", "ITI3": "Marche", "ITI4": "Lazio",
+    "ITF1": "Abruzzo", "ITF2": "Molise", "ITF3": "Campania", "ITF4": "Puglia",
+    "ITF5": "Basilicata", "ITF6": "Calabria", "ITG1": "Sicilia", "ITG2": "Sardegna",
+}
+
+
+def regione_da_nuts(codice: str) -> str | None:
+    """'ITF47' -> 'Puglia'. Restituisce None per 'ITA' (tutta Italia) o codici non italiani."""
+    return NUTS_REGIONI.get(codice[:4].upper())
+
+
+class Bando(BaseModel):
+    """Una gara, normalizzata. Gli importi sono in euro, le date senza fuso orario."""
+    fonte: str = Field(description="es. 'TED'")
+    id_fonte: str = Field(description="identificativo nella fonte, es. '801138-2026'")
+    titolo: str
+    descrizione: str = ""
+    stazione_appaltante: str = ""
+    cpv: list[str] = []
+    regioni: list[str] = []
+    importi_lotti: list[float] = []
+    scadenza: date | None = Field(default=None, description="la prima scadenza tra i lotti")
+    tipo_procedura: str = ""
+    url_avviso: str = ""
+    url_documenti: list[str] = []
+
+    @property
+    def importo_totale(self) -> float | None:
+        return sum(self.importi_lotti) if self.importi_lotti else None
+
+
+class ProfiloStudio(BaseModel):
+    nome: str
+    cpv: list[str] = Field(description="prefissi CPV di interesse")
+    regioni: list[str] = Field(default=[], description="vuoto = tutta Italia")
+    importo_min: float = 0
+    importo_max: float | None = None
+    giorni_minimi_scadenza: int = 0
+
+    @classmethod
+    def da_file(cls, percorso: str | Path) -> "ProfiloStudio":
+        with open(percorso, "rb") as f:
+            return cls(**tomllib.load(f))

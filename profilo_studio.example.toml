@@ -1,0 +1,17 @@
+# Profilo dello studio: cosa cerca e cosa può fare.
+# Copia in profilo_studio.toml (escluso da git) e adatta.
+
+nome = "Studio Tecnico Esempio"
+
+# Prefissi CPV di interesse (71 = servizi di architettura e ingegneria)
+cpv = ["712", "713", "7124", "7125", "7152", "7153"]
+
+# Regioni in cui lo studio lavora (vuoto = tutta Italia)
+regioni = ["Lazio", "Campania", "Abruzzo", "Molise"]
+
+# Importo complessivo della gara, in euro
+importo_min = 40000
+importo_max = 2000000
+
+# Scarta le gare che scadono entro questi giorni (non c'è tempo di prepararle)
+giorni_minimi_scadenza = 10
