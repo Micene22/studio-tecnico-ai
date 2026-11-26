@@ -1,13 +1,19 @@
 """Ricerca da terminale: scarica da TED, filtra con il profilo dello studio, stampa il risultato.
 
-Uso:  python -m gare.cerca [--giorni 7] [--profilo profilo_studio.toml] [--tutti]
+Uso:  python -m gare.cerca [--giorni 7] [--profilo profilo_studio.toml] [--tutti] [--salva]
+
+Con --salva i bandi, gli esiti del filtro e il log dell'esecuzione vanno nel database (vedi gare/db.py).
+Delle rettifiche si filtra e si mostra solo l'ultima versione di ogni procedura.
 """
 import argparse
+import sys
 from pathlib import Path
 
-from gare.filtro import filtra
+import httpx
+
+from gare.filtro import EsitoFiltro, filtra
 from gare.fonti import ted
-from gare.modelli import ProfiloStudio
+from gare.modelli import ProfiloStudio, ultime_versioni
 
 
 def euro(valore: float | None) -> str:
@@ -16,31 +22,67 @@ def euro(valore: float | None) -> str:
     return f"{valore:,.0f} €".replace(",", ".")
 
 
-def main():
-    argomenti = argparse.ArgumentParser(description="Cerca gare su TED e le filtra con il profilo dello studio")
-    argomenti.add_argument("--giorni", type=int, default=7)
-    argomenti.add_argument("--profilo", default=None, help="file TOML (default: profilo_studio.toml o l'esempio)")
-    argomenti.add_argument("--tutti", action="store_true", help="mostra anche i bandi scartati, con il motivo")
-    a = argomenti.parse_args()
-
-    percorso = a.profilo or ("profilo_studio.toml" if Path("profilo_studio.toml").exists() else "profilo_studio.example.toml")
-    profilo = ProfiloStudio.da_file(percorso)
-
-    bandi = ted.cerca(profilo.cpv, giorni=a.giorni)
-    esiti = filtra(bandi, profilo)
-    passano = [e for e in esiti if e.passa]
-    print(f"Profilo: {profilo.nome} ({percorso})")
-    print(f"TED, ultimi {a.giorni} giorni: {len(bandi)} bandi, {len(passano)} passano il filtro\n")
-
-    for e in esiti if a.tutti else passano:
+def stampa(esiti: list[EsitoFiltro], tutti: bool) -> None:
+    for e in esiti if tutti else [e for e in esiti if e.passa]:
         b = e.bando
         segno = "✔" if e.passa else "✘"
         print(f"{segno} {b.id_fonte} | scade {b.scadenza or 'n.d.'} | {euro(b.importo_totale)} | {', '.join(b.regioni) or 'Italia'}")
         print(f"   {b.titolo[:110]}")
         print(f"   {b.stazione_appaltante[:80]}")
+        if b.rettifica_di:
+            print(f"   rettifica di {b.rettifica_di}: {b.motivo_modifica[:100] or 'motivo non indicato'}")
         if not e.passa:
             print(f"   scartato: {'; '.join(e.motivi)}")
         print(f"   {b.url_avviso}\n")
+
+
+def main():
+    argomenti = argparse.ArgumentParser(description="Cerca gare su TED e le filtra con il profilo dello studio")
+    argomenti.add_argument("--giorni", type=int, default=7)
+    argomenti.add_argument("--profilo", default=None, help="file TOML (default: profilo_studio.toml o l'esempio)")
+    argomenti.add_argument("--tutti", action="store_true", help="mostra anche i bandi scartati, con il motivo")
+    argomenti.add_argument("--salva", action="store_true", help="salva bandi, esiti e log nel database")
+    a = argomenti.parse_args()
+
+    percorso = a.profilo or ("profilo_studio.toml" if Path("profilo_studio.toml").exists() else "profilo_studio.example.toml")
+    profilo = ProfiloStudio.da_file(percorso)
+    scarica = lambda: ted.cerca(profilo.cpv, giorni=a.giorni)  # noqa: E731
+    filtra_correnti = lambda bandi: filtra(ultime_versioni(bandi), profilo)  # noqa: E731
+    print(f"Profilo: {profilo.nome} ({percorso})")
+
+    if not a.salva:
+        bandi = scarica()
+        esiti = filtra_correnti(bandi)
+        print(f"TED, ultimi {a.giorni} giorni: {len(bandi)} avvisi, {len(esiti)} bandi "
+              f"(rettifiche accorpate), {sum(e.passa for e in esiti)} passano il filtro\n")
+        stampa(esiti, a.tutti)
+        return
+
+    import psycopg
+
+    from gare.db import ArchivioPostgres, DatabaseNonDisponibile, applica_migrazioni, connetti, registra_ricerca
+
+    try:
+        with connetti() as conn:
+            nuove = applica_migrazioni(conn)
+            if nuove:
+                print(f"Migrazioni applicate: {', '.join(nuove)}")
+            esiti, c = registra_ricerca(ArchivioPostgres(conn), scarica, filtra_correnti, "TED",
+                                        {"giorni": a.giorni, "profilo": profilo.nome})
+    except DatabaseNonDisponibile as e:
+        print(f"ERRORE database: {e}", file=sys.stderr)
+        sys.exit(2)
+    except psycopg.Error as e:
+        print(f"ERRORE database durante il salvataggio: {str(e).strip().splitlines()[0] if str(e).strip() else e!r}"
+              "\nNiente è stato salvato a metà: bandi ed esiti si scrivono insieme.", file=sys.stderr)
+        sys.exit(2)
+    except (httpx.HTTPError, RuntimeError) as e:
+        print(f"ERRORE TED: {e}\nL'errore è registrato nel log dell'esecuzione.", file=sys.stderr)
+        sys.exit(3)
+
+    print(f"TED, ultimi {a.giorni} giorni: {sum(e.passa for e in esiti)} bandi passano il filtro su {len(esiti)}")
+    print(f"Salvati: {c.nuovi} nuovi, {c.rettifiche} rettifiche, {c.aggiornati} aggiornati, {c.invariati} invariati\n")
+    stampa(esiti, a.tutti)
 
 
 if __name__ == "__main__":

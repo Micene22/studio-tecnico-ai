@@ -16,6 +16,9 @@ CAMPI = [
     "publication-number", "notice-title", "title-proc", "description-lot", "buyer-name",
     "classification-cpv", "place-of-performance", "estimated-value-lot",
     "deadline-receipt-tender-date-lot", "procedure-type", "document-url-lot",
+    # versioni: in eForms una rettifica è un nuovo avviso 'cn-standard' con lo stesso procedure-identifier
+    # e change-notice-version-identifier = avviso modificato (vedi tests/dati/ted_rettifica.json)
+    "procedure-identifier", "publication-date", "change-notice-version-identifier", "change-description",
 ]
 PER_PAGINA = 100
 
@@ -75,6 +78,10 @@ def converti(avviso: dict) -> Bando:
         tipo_procedura=avviso.get("procedure-type", "") or "",
         url_avviso=f"https://ted.europa.eu/it/notice/-/detail/{numero}",
         url_documenti=_unici(avviso.get("document-url-lot")),
+        id_procedura=avviso.get("procedure-identifier", "") or "",
+        data_pubblicazione=_data(avviso.get("publication-date", "")),
+        rettifica_di=avviso.get("change-notice-version-identifier", "") or "",
+        motivo_modifica=_testo(avviso.get("change-description")),
     )
 
 

@@ -35,10 +35,36 @@ class Bando(BaseModel):
     tipo_procedura: str = ""
     url_avviso: str = ""
     url_documenti: list[str] = []
+    # Versioni: una rettifica è un avviso nuovo (altro id_fonte) della stessa procedura
+    id_procedura: str = Field(default="", description="identificativo della procedura, comune a tutte le versioni")
+    data_pubblicazione: date | None = None
+    rettifica_di: str = Field(default="", description="avviso che questa versione modifica ('' = originale)")
+    motivo_modifica: str = ""
 
     @property
     def importo_totale(self) -> float | None:
         return sum(self.importi_lotti) if self.importi_lotti else None
+
+    @property
+    def chiave_procedura(self) -> tuple[str, str]:
+        """Raggruppa le versioni dello stesso bando. Senza id della procedura, l'avviso fa storia a sé."""
+        return (self.fonte, self.id_procedura or self.id_fonte)
+
+
+def ordine_versione(b: Bando) -> tuple:
+    """Ordine cronologico delle versioni: data di pubblicazione, poi numero di avviso ('800344-2026')."""
+    numero, _, anno = b.id_fonte.partition("-")
+    return (b.data_pubblicazione or date.min, anno, numero.zfill(12))
+
+
+def ultime_versioni(bandi: list[Bando]) -> list[Bando]:
+    """Per ogni procedura tiene solo la versione più recente."""
+    ultime: dict[tuple[str, str], Bando] = {}
+    for b in bandi:
+        attuale = ultime.get(b.chiave_procedura)
+        if attuale is None or ordine_versione(b) > ordine_versione(attuale):
+            ultime[b.chiave_procedura] = b
+    return list(ultime.values())
 
 
 class ProfiloStudio(BaseModel):
