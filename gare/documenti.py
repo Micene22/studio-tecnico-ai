@@ -100,11 +100,14 @@ def cerca_citazione(citazione: str, documento: Documento | None, pagina: int | N
         return EsitoCitazione("senza_fonte")
     pagine = [normalizza(p) for p in documento.pagine]
     if 1 <= pagina <= len(pagine):
-        # anche a cavallo con la pagina successiva (frase spezzata dal cambio pagina), purché INIZI qui
+        # anche a cavallo con la pagina successiva (frase spezzata dal cambio pagina), purché INIZI qui.
+        # La pagina successiva spesso comincia col suo numero ("46 netto della…"): lo si toglie.
         questa = pagine[pagina - 1]
-        inizio = (questa + "".join(pagine[pagina:pagina + 1])).find(ago)
-        if 0 <= inizio < len(questa):
-            return EsitoCitazione("verificata", pagina)
+        seguente = "".join(pagine[pagina:pagina + 1])
+        for unita in (seguente, re.sub(r"^\d{1,4}", "", seguente)):
+            inizio = (questa + unita).find(ago)
+            if 0 <= inizio < len(questa):
+                return EsitoCitazione("verificata", pagina)
     for n, p in enumerate(pagine, start=1):
         if ago in p:
             return EsitoCitazione("altra_pagina", n)

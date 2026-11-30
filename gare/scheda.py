@@ -234,6 +234,31 @@ def prepara_scheda(archivio, client: ClientLLM, id_fonte: str, documenti: list[D
     return esito
 
 
+# ---------------------------------------------------------------- riverifica senza chiamate
+
+def riverifica(archivio, id_fonte: str, documenti: list[Documento]) -> EsitoScheda:
+    """Ricalcola controllo delle citazioni e calcoli sull'ultima scheda salvata per questi documenti.
+
+    Nessuna chiamata alle API: serve quando migliora il codice dei controlli (non il prompt).
+    """
+    bando = archivio.bando_corrente(id_fonte)
+    if bando is None:
+        raise SchedaNonPossibile(f"Il bando {id_fonte} non è nel database.")
+    bando_id, id_corrente = bando
+    salvata = archivio.ultima_scheda(bando_id, chiave_documenti(documenti))
+    if salvata is None:
+        raise SchedaNonPossibile(f"Nessuna scheda completa per {id_corrente} con questi documenti: niente da riverificare.")
+    esito = EsitoScheda("completa", bando_id, id_corrente, scheda=salvata["scheda"], modello=salvata["modello"])
+    esito.verifiche = verifica_fonti(esito.scheda, documenti)
+    esito.calcoli = calcola(esito.scheda)
+    archivio.aggiorna_verifiche(salvata["id"], esito.calcoli, esito.verifiche)
+    tin, tout, tthink, usd, eur, secondi = salvata["costo"]
+    esito.costo = Costo(tin, tout, tthink, usd, eur, secondi, 1)
+    esito.messaggio = (f"Riverificata senza chiamate: {len(esito.verifiche)} dati, "
+                       f"{esito.non_verificate} citazioni non verificate.")
+    return esito
+
+
 # ---------------------------------------------------------------- chiamata di prova
 
 SCHEMA_PROVA = {"type": "object", "properties": {"risposta": {"type": "string"}}, "required": ["risposta"]}
@@ -302,7 +327,8 @@ def in_markdown(esito: EsitoScheda, titolo_bando: str = "") -> str:
               f"- Totale lavori: {_euro(k.totale_lavori)}"]
         r += [f"- Lavori {codice}: {_euro(v)}" for codice, v in sorted(k.lavori_per_id.items())]
         for s in k.servizi_richiesti:
-            r.append(f"- Servizi {s.tipo} {s.id_opera or ''}: {s.coefficiente} × {_euro(s.importo_lavori_id)} = "
+            r.append(f"- Servizi {s.tipo} {s.id_opera or ''}{' (lotto ' + s.lotto + ')' if s.lotto else ''}: "
+                     f"{s.coefficiente} × {_euro(s.importo_lavori_id)} = "
                      f"{_euro(s.importo_calcolato)} (nel testo: {_euro(s.importo_nel_testo)})")
         r.append(f"- Punti tecnica + economica: {k.totale_punti} | somma sub-criteri: {k.totale_subcriteri}")
         if k.giorni_alla_scadenza is not None:
@@ -328,6 +354,8 @@ def main():
                                                             "nel cruscotto o GEMINI_MODEL)")
     argomenti.add_argument("--ripiego", default=None,
                            help="modelli di ripiego su 503, separati da virgola (altrimenti GEMINI_MODELLI_RIPIEGO)")
+    argomenti.add_argument("--riverifica", action="store_true",
+                           help="ricalcola citazioni e calcoli sull'ultima scheda salvata, senza chiamare le API")
     argomenti.add_argument("--prova", action="store_true",
                            help="chiamata minima di prova, registrata in chiamate_api (verifica chiave, modello e costo)")
     a = argomenti.parse_args()
@@ -369,6 +397,25 @@ def main():
         return
     if not a.id_fonte or not a.file:
         argomenti.error("servono id_fonte e almeno un PDF")
+    if a.riverifica:
+        from gare.db import DatabaseNonDisponibile, connetti
+        from gare.db_schede import ArchivioSchede
+
+        try:
+            documenti = [leggi_pdf(f, lettera=chr(ord("A") + i)) for i, f in enumerate(a.file)]
+            with connetti() as conn:
+                archivio = ArchivioSchede(conn)
+                esito = riverifica(archivio, a.id_fonte, documenti)
+                titolo = archivio.titolo_bando(esito.bando_id)
+        except (DocumentoNonLeggibile, SchedaNonPossibile, DatabaseNonDisponibile) as e:
+            print(f"ERRORE: {e}", file=sys.stderr)
+            sys.exit(2)
+        testo = in_markdown(esito, titolo)
+        uscita = CARTELLA_PROGETTO / "collaudo" / f"scheda_{esito.id_fonte}.md"
+        uscita.write_text(testo, encoding="utf-8")
+        print(testo)
+        print(f"Scheda riverificata salvata in {uscita}")
+        return
 
     import psycopg
 

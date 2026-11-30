@@ -394,3 +394,52 @@ def test_scheda_fatta_dal_modello_di_ripiego_registra_quale(disciplinare):
     assert archivio.schede[-1]["modello"] == "gemini-3.5-flash-lite"
     assert any("ripiego" in a for a in esito.avvisi)
     assert "Modello: gemini-3.5-flash-lite" in in_markdown(esito)
+
+
+# ---------------------------------------------------------------- correzioni dopo le schede reali (30/11/2026)
+
+def test_citazione_a_cavallo_con_il_numero_di_pagina_in_testa(tmp_path):
+    """Caso reale 771601 capitolato p. 45-46: la frase continua dopo il numero '46' in testa alla pagina."""
+    doc = leggi_pdf(scrivi_pdf(tmp_path / "c.pdf", [
+        "Art. 36 - Penali\nPer ogni giorno di ritardo e' applicata una penale pari all'1 per mille dell'importo",
+        "46\nnetto della prestazione interessata. Il contratto attuativo puo' stabilire altro.",
+    ]), lettera="B")
+    citazione = "una penale pari all'1 per mille dell'importo netto della prestazione interessata"
+    assert cerca_citazione(citazione, doc, 1).stato == "verificata"
+
+
+def test_requisito_di_punta_riconosciuto_sul_singolo_lotto():
+    """Caso reale 771601: 0,40 x lavori E.20 del lotto 1 (2.021.276,89) = 808.510,76, non sul totale dei lotti."""
+    s = scheda_dict()
+    s["id_opere"] = [
+        {"lotto": "1", "codice": "E.20", "categoria": "Edilizia", "destinazione": None, "grado_complessita": None,
+         "importo_lavori": 2_021_276.89, "fonte": fonte(1, "x")},
+        {"lotto": "2", "codice": "E.20", "categoria": "Edilizia", "destinazione": None, "grado_complessita": None,
+         "importo_lavori": 3_450_000.0, "fonte": fonte(1, "x")},
+    ]
+    s["requisiti"]["servizi"] = [{"tipo": "di_punta", "id_opera": "E.20", "coefficiente": 0.4,
+                                  "importo_richiesto": 808_510.76, "numero_servizi": 2, "periodo_anni": 10,
+                                  "fonte": fonte(2, "x")}]
+    k = calcola(SchedaGara.model_validate(s))
+    [servizio] = k.servizi_richiesti
+    assert servizio.lotto == "1" and servizio.importo_calcolato == 808_510.76
+    assert not any("Servizi" in a for a in k.da_verificare)
+    s["requisiti"]["servizi"][0]["importo_richiesto"] = 999_999.0  # nessun lotto torna: si segnala
+    assert any("Servizi di_punta E.20" in a for a in calcola(SchedaGara.model_validate(s)).da_verificare)
+
+
+def test_riverifica_senza_chiamate(disciplinare):
+    from gare.scheda import riverifica
+
+    class ArchivioRiverifica(ArchivioFinto):
+        def ultima_scheda(self, bando_id, chiave):
+            return {"id": 7, "modello": "gemini-3.6-flash", "scheda": SchedaGara.model_validate(scheda_dict()),
+                    "costo": [100, 10, 5, 0.01, 0.009, 3.0]}
+
+        def aggiorna_verifiche(self, scheda_id, calcoli, verifiche):
+            self.aggiornata = (scheda_id, len(verifiche))
+
+    archivio = ArchivioRiverifica()
+    esito = riverifica(archivio, "800344-2026", [disciplinare])
+    assert esito.stato == "completa" and esito.non_verificate == 0 and archivio.aggiornata[0] == 7
+    assert esito.modello == "gemini-3.6-flash" and archivio.chiamate == []  # nessuna chiamata registrata

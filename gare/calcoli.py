@@ -16,7 +16,8 @@ class ImportoServizio(BaseModel):
     tipo: str
     id_opera: str | None
     coefficiente: float | None
-    importo_lavori_id: float | None      # somma dei lavori dell'ID su tutti i lotti
+    importo_lavori_id: float | None      # lavori dell'ID usati nel calcolo (del lotto, se indicato o riconosciuto)
+    lotto: str | None = None             # lotto a cui si riferisce il requisito (None = tutti / lotto unico)
     importo_calcolato: float | None      # coefficiente × importo dei lavori dell'ID
     importo_nel_testo: float | None
 
@@ -61,6 +62,7 @@ def calcola(scheda: SchedaGara, oggi: datetime | None = None) -> Calcoli:
     per_id: dict[str, float] = defaultdict(float)
     per_categoria: dict[str, float] = defaultdict(float)
     per_lotto: dict[str, float] = defaultdict(float)
+    per_id_lotto: dict[tuple[str, str], float] = defaultdict(float)
     for riga in scheda.id_opere:
         if riga.importo_lavori is None:
             avvisi.append(f"ID opere {riga.codice}: importo dei lavori non indicato")
@@ -69,6 +71,7 @@ def calcola(scheda: SchedaGara, oggi: datetime | None = None) -> Calcoli:
         per_id[codice] += riga.importo_lavori
         per_categoria[riga.categoria or "non indicata"] += riga.importo_lavori
         per_lotto[riga.lotto or "unico"] += riga.importo_lavori
+        per_id_lotto[(codice, riga.lotto or "unico")] += riga.importo_lavori
     totale_lavori = sum(per_id.values()) if per_id else None
 
     if totale_servizio and totale_lavori and totale_servizio > totale_lavori:
@@ -77,7 +80,15 @@ def calcola(scheda: SchedaGara, oggi: datetime | None = None) -> Calcoli:
     servizi = []
     for s in scheda.requisiti.servizi:
         codice = (s.id_opera or "").strip().upper()
-        lavori = per_id.get(codice)
+        lavori, lotto = per_id.get(codice), None
+        # Con più lotti il requisito si calcola di solito sui lavori dell'ID nel SINGOLO lotto: se l'importo scritto
+        # corrisponde a un lotto, si usa quello (il requisito non dice il lotto, lo si riconosce dal numero).
+        lotti_id = {l: v for (c, l), v in per_id_lotto.items() if c == codice}
+        if len(lotti_id) > 1 and s.coefficiente is not None and s.importo_richiesto is not None:
+            for l, v in sorted(lotti_id.items()):
+                if _vicini(s.coefficiente * v, s.importo_richiesto):
+                    lavori, lotto = v, l
+                    break
         calcolato = round(s.coefficiente * lavori, 2) if s.coefficiente is not None and lavori is not None else None
         if s.id_opera and lavori is None:
             avvisi.append(f"Servizi {s.tipo} per {s.id_opera}: ID non presente nella tabella delle opere")
@@ -86,7 +97,7 @@ def calcola(scheda: SchedaGara, oggi: datetime | None = None) -> Calcoli:
                           f"calcolato {calcolato:,.2f} € ({s.coefficiente} × {lavori:,.2f} €)")
         servizi.append(ImportoServizio(tipo=s.tipo, id_opera=s.id_opera, coefficiente=s.coefficiente,
                                        importo_lavori_id=lavori, importo_calcolato=calcolato,
-                                       importo_nel_testo=s.importo_richiesto))
+                                       importo_nel_testo=s.importo_richiesto, lotto=lotto))
 
     v = scheda.valutazione
     tecnica, economica = v.punti_tecnica.valore, v.punti_economica.valore

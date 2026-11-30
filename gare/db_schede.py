@@ -53,6 +53,25 @@ class ArchivioSchede:
         return {"scheda": SchedaGara.model_validate(riga[0]), "calcoli": Calcoli.model_validate(riga[1]),
                 "verifiche": [Verifica(**v) for v in riga[2]]}
 
+    def ultima_scheda(self, bando_id: int, chiave: str) -> dict | None:
+        """L'ultima scheda completa per questi documenti, con il costo della sua chiamata (per --riverifica)."""
+        r = self.conn.execute(
+            "SELECT s.id, s.modello, s.scheda, c.token_ingresso, c.token_uscita, c.token_ragionamento, c.costo_usd,"
+            " c.costo_eur, c.secondi FROM schede_gara s LEFT JOIN chiamate_api c ON c.id = s.chiamata_id"
+            " WHERE s.bando_id = %s AND s.chiave_documenti = %s AND s.stato = 'completa' ORDER BY s.id DESC LIMIT 1",
+            (bando_id, chiave)).fetchone()
+        if r is None:
+            return None
+        return {"id": r[0], "modello": r[1], "scheda": SchedaGara.model_validate(r[2]),
+                "costo": [r[3] or 0, r[4] or 0, r[5] or 0, float(r[6] or 0), float(r[7] or 0), float(r[8] or 0)]}
+
+    def aggiorna_verifiche(self, scheda_id: int, calcoli: Calcoli, verifiche) -> None:
+        self.conn.execute(
+            "UPDATE schede_gara SET calcoli = %s::jsonb, verifiche = %s::jsonb, citazioni_non_verificate = %s"
+            " WHERE id = %s",
+            (calcoli.model_dump_json(), _json([asdict(v) for v in verifiche]),
+             sum(v.stato != "verificata" for v in verifiche), scheda_id))
+
     def sostituisci_schede(self, bando_id: int, chiave: str, modello: str, versione_prompt: str) -> None:
         """Con --forza la scheda precedente resta nello storico come 'sostituita'."""
         self.conn.execute(
