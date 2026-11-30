@@ -1,0 +1,149 @@
+"""Requisiti dello studio contro quelli di una gara, da terminale: esiti per lotto e (a richiesta) sintesi via API.
+
+Uso:
+  python -m gare.valuta_requisiti <id_fonte> [--profilo file.toml] [--sintesi] [--modello gemini-3.6-flash]
+
+Serve una scheda del disciplinare scheda_v2 nel database (python -m gare.scheda ...). Gli esiti li calcola il codice;
+--sintesi fa UNA chiamata alle API (compito SINTESI del router) e la registra in chiamate_api.
+Scrive anche collaudo/requisiti_<id>.md.
+"""
+import argparse
+import hashlib
+import os
+import sys
+import time
+from pathlib import Path
+
+from gare.curriculum import Curriculum
+from gare.requisiti import DA_VERIFICARE, NON_SODDISFATTO, SODDISFATTO, EsitoLotto, Equivalenze, _euro, confronta
+from gare.scheda_gara import SchedaGara
+
+CARTELLA_PROGETTO = Path(__file__).parent.parent
+VERSIONE_SCHEDA = "scheda_v2"
+SEGNI = {SODDISFATTO: "🟢", NON_SODDISFATTO: "🔴", DA_VERIFICARE: "🟡"}
+
+
+def profilo_predefinito() -> Path:
+    """Il profilo vero dello studio se ha il curriculum, altrimenti quello fittizio del PM per la demo."""
+    vero = CARTELLA_PROGETTO / "profilo_studio.toml"
+    if vero.exists() and "[[servizi]]" in vero.read_text(encoding="utf-8"):
+        return vero
+    return CARTELLA_PROGETTO.parent / "collaudo" / "profilo_demo_studio.toml"
+
+
+def impronta_file(percorso: Path) -> str:
+    return hashlib.sha256(percorso.read_bytes()).hexdigest()[:16]
+
+
+def in_markdown(id_fonte: str, titolo: str, profilo: str, esiti: list[EsitoLotto], sintesi=None) -> str:
+    r = [f"# Requisiti – {id_fonte}", "", titolo, "", f"Profilo: {profilo}", ""]
+    if sintesi is not None:
+        if sintesi.stato == "ok":
+            r += ["## Sintesi", "", sintesi.testo, ""]
+        elif sintesi.stato == "scartata":
+            r += ["## Sintesi SCARTATA", "",
+                  f"Numeri non presenti negli esiti: {', '.join(sintesi.numeri_non_trovati)}. Valgono gli esiti qui sotto.", "",
+                  f"> {sintesi.testo}", ""]
+        else:
+            r += [f"## Sintesi non disponibile: {sintesi.errore}", ""]
+    for e in esiti:
+        r += [f"## {'Lotto ' + e.lotto if e.lotto else 'Gara'}: {e.testo}", ""]
+        r += [f"- {c}" for c in e.condizioni]
+        r += ["", "| | requisito | richiesto | studio | mancante | dettaglio |", "|---|---|---|---|---|---|"]
+        for x in e.esiti:
+            dettaglio = x.dettaglio + ("".join(f" · {n}" for n in x.note))
+            if x.servizi_usati:
+                dettaglio += " · servizi: " + "; ".join(x.servizi_usati)
+            numeri = x.requisito.startswith(("Fatturato", "Servizi"))
+            r.append(f"| {SEGNI[x.stato]} | {x.requisito} | {_euro(x.richiesto) if numeri else (x.richiesto or '')} | "
+                     f"{_euro(x.disponibile) if numeri else (x.disponibile or '')} | "
+                     f"{_euro(x.mancante) if numeri and x.mancante else ''} | {dettaglio.replace('|', '/')} |")
+        r.append("")
+    return "\n".join(r) + "\n"
+
+
+def main():
+    a = argparse.ArgumentParser(description="Requisiti dello studio contro quelli della gara")
+    a.add_argument("id_fonte")
+    a.add_argument("--profilo", default=None)
+    a.add_argument("--sintesi", action="store_true", help="una chiamata alle API per la sintesi motivata")
+    a.add_argument("--modello", default=None)
+    args = a.parse_args()
+
+    from gare.cruscotto_dati import leggi_schede_ultime
+    from gare.db import DatabaseNonDisponibile, applica_migrazioni, connetti
+    from gare.db_schede import ArchivioSchede
+
+    percorso = Path(args.profilo) if args.profilo else profilo_predefinito()
+    cv = Curriculum.da_file(percorso)
+    try:
+        with connetti() as conn:
+            applica_migrazioni(conn)
+            archivio = ArchivioSchede(conn)
+            bando = archivio.bando_corrente(args.id_fonte)
+            if bando is None:
+                sys.exit(f"ERRORE: il bando {args.id_fonte} non è nel database")
+            riga = conn.execute("SELECT id_procedura, titolo, data_pubblicazione FROM bandi WHERE id = %s",
+                                (bando[0],)).fetchone()
+            dati = leggi_schede_ultime(conn).get(riga[0])
+            scheda_id = conn.execute(
+                "SELECT s.id FROM schede_gara s JOIN bandi b ON b.id = s.bando_id WHERE b.id_procedura = %s"
+                " AND s.stato = 'completa' AND s.versione_prompt = %s ORDER BY s.id DESC LIMIT 1",
+                (riga[0], VERSIONE_SCHEDA)).fetchone()
+            if dati is None or dati["versione_prompt"] != VERSIONE_SCHEDA or scheda_id is None:
+                sys.exit(f"ERRORE: serve una scheda {VERSIONE_SCHEDA} per {args.id_fonte} (python -m gare.scheda ...)")
+            anno = riga[2].year if riga[2] else time.localtime().tm_year
+            esiti = confronta(SchedaGara.model_validate(dati["scheda"]), cv, anno, Equivalenze.da_file())
+
+            sintesi = None
+            if args.sintesi:
+                sintesi = fai_sintesi(conn, archivio, args, riga[1], esiti, scheda_id[0], percorso, bando[0])
+    except DatabaseNonDisponibile as e:
+        sys.exit(f"ERRORE database: {e}")
+
+    testo = in_markdown(bando[1], riga[1], percorso.name, esiti, sintesi)
+    uscita = CARTELLA_PROGETTO / "collaudo" / f"requisiti_{bando[1]}.md"
+    uscita.write_text(testo, encoding="utf-8")
+    print(testo)
+    print(f"Salvato in {uscita}")
+
+
+def fai_sintesi(conn, archivio, args, titolo, esiti, scheda_id, percorso, bando_id):
+    from gare import impostazioni
+    from gare.costi import Tetti, costo_usd, prezzo_modello
+    from gare.llm_api import ClientGemini, ConfigGemini, ErroreAPI
+    from gare.router_llm import Compito, Dove, scegli
+    from gare.sintesi import VERSIONE_PROMPT, EsitoSintesi, scrivi_sintesi
+
+    if scegli(Compito.SINTESI, os.getenv("PROFILO_HARDWARE", "standard")) != Dove.API:
+        return EsitoSintesi("errore", errore="la sintesi in locale non è supportata con questo profilo hardware")
+    try:
+        config = ConfigGemini.da_env()
+    except ErroreAPI as e:
+        return EsitoSintesi("errore", errore=str(e))
+    if args.modello:
+        config.modello = args.modello
+    tetti = Tetti.da_impostazioni(impostazioni.carica())
+    client = ClientGemini(config, attese=())  # una sola chiamata: la quota giornaliera è piccola
+    inizio = time.perf_counter()
+    esito = scrivi_sintesi(client, titolo, esiti)
+    secondi = round(time.perf_counter() - inizio, 2)
+    try:
+        usd = costo_usd(prezzo_modello(esito.modello or config.modello), esito.token_ingresso,
+                        esito.token_uscita + esito.token_ragionamento)
+    except Exception:
+        usd = 0.0
+    chiamata_id = archivio.registra_chiamata("sintesi", esito.modello or config.modello, VERSIONE_PROMPT, bando_id,
+                                             esito.token_ingresso, esito.token_uscita, esito.token_ragionamento, usd,
+                                             tetti, secondi, "errore" if esito.stato == "errore" else "ok",
+                                             esito.errore or None)
+    conn.execute(
+        "INSERT INTO sintesi_requisiti (scheda_id, profilo, impronta_profilo, stato, testo, numeri_non_trovati, errore,"
+        " modello, versione_prompt, chiamata_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (scheda_id, percorso.name, impronta_file(percorso), esito.stato, esito.testo, esito.numeri_non_trovati,
+         esito.errore or None, esito.modello or config.modello, VERSIONE_PROMPT, chiamata_id))
+    return esito
+
+
+if __name__ == "__main__":
+    main()

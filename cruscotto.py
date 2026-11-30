@@ -13,6 +13,7 @@ from gare import cruscotto_dati as dati
 from gare import decisioni, impostazioni, segreti
 from gare import scadenziario as scad
 from gare.cerca import euro
+from gare.riquadro_requisiti import riquadro_requisiti
 from gare.modulo_decisione import modulo_decisione
 from gare.db import DatabaseNonDisponibile, connetti
 from gare.ricerca_fondo import Ricerca
@@ -472,6 +473,7 @@ with scheda_risultati:
                 if altri:
                     with st.expander(f"Da verificare ({len(altri)})"):
                         st.markdown("\n".join(f"- {a}" for a in altri))
+                riquadro_requisiti(dati_scheda, OGGI)
 
             # ---- decisione della persona (componente testato: gare/modulo_decisione.py)
             storia = leggi_storico(g.id_procedura)  # lettura fresca: "Attuale" giusto subito dopo il salvataggio

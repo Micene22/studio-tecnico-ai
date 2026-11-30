@@ -419,11 +419,20 @@ def leggi_schede_ultime(conn) -> dict[str, dict]:
         return {}
     righe = conn.execute(
         "SELECT DISTINCT ON (b.fonte, b.id_procedura) b.id_procedura, s.bando_id, s.modello, s.versione_prompt,"
-        " s.scheda, s.calcoli, s.citazioni_non_verificate, s.creato"
+        " s.scheda, s.calcoli, s.citazioni_non_verificate, s.creato, s.id, b.data_pubblicazione"
         " FROM schede_gara s JOIN bandi b ON b.id = s.bando_id WHERE s.stato = 'completa'"
         " ORDER BY b.fonte, b.id_procedura, s.id DESC").fetchall()
-    return {r[0]: {"bando_id": r[1], "modello": r[2], "versione_prompt": r[3], "scheda": r[4], "calcoli": r[5],
-                   "non_verificate": r[6], "creato": r[7]} for r in righe}
+    schede = {r[0]: {"bando_id": r[1], "modello": r[2], "versione_prompt": r[3], "scheda": r[4], "calcoli": r[5],
+                     "non_verificate": r[6], "creato": r[7], "scheda_id": r[8], "data_pubblicazione": r[9],
+                     "sintesi": None} for r in righe}
+    if schede and conn.execute("SELECT to_regclass('public.sintesi_requisiti')").fetchone()[0] is not None:
+        for scheda_id, stato, testo, impronta, profilo in conn.execute(
+                "SELECT DISTINCT ON (scheda_id) scheda_id, stato, testo, impronta_profilo, profilo"
+                " FROM sintesi_requisiti ORDER BY scheda_id, creato DESC").fetchall():
+            for d in schede.values():
+                if d["scheda_id"] == scheda_id:
+                    d["sintesi"] = {"stato": stato, "testo": testo, "impronta": impronta, "profilo": profilo}
+    return schede
 
 
 def avvisi_scheda(dati_scheda: dict | None) -> tuple[list[str], list[str]]:
