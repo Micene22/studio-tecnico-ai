@@ -1,0 +1,317 @@
+"""Scheda del disciplinare: dai PDF caricati a mano a una SchedaGara con le fonti verificate.
+
+Uso:
+  python -m gare.scheda <id_fonte> disciplinare.pdf [capitolato.pdf ...] [--forza] [--riservato]
+  python -m gare.scheda --modelli          (modelli Gemini disponibili con la chiave in .env)
+
+Flusso: router (SCHEDA_DISCIPLINARE -> API) -> lettura PDF -> stessi file già schedati? fine, nessuna chiamata
+-> conteggio token e preventivo -> tetto mensile -> Gemini -> validazione Pydantic (1 nuovo tentativo)
+-> controllo delle citazioni -> calcoli in codice -> salvataggio -> scheda leggibile in collaudo/scheda_<id>.md
+"""
+import argparse
+import json
+import os
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from dotenv import load_dotenv
+from pydantic import ValidationError
+
+from gare.calcoli import Calcoli, calcola
+from gare.costi import ConfigurazioneCosti, Prezzo, Tetto, controlla_tetto, costo_usd, prezzo_modello
+from gare.documenti import Documento, DocumentoNonLeggibile, cerca_citazione, leggi_pdf
+from gare.llm_api import ClientLLM, ErroreAPI, RiservatoSuPianoGratuito, controlla_riservatezza
+from gare.router_llm import Compito, Dove, RiservatoSenzaLocale, scegli
+from gare.scheda_gara import SchedaGara, schema_json, tutte_le_fonti
+
+CARTELLA_PROGETTO = Path(__file__).parent.parent
+VERSIONE_PROMPT = "scheda_v1"
+COMPITO = Compito.SCHEDA_DISCIPLINARE
+
+
+class SchedaNonPossibile(Exception):
+    """Condizione che impedisce la scheda prima di qualsiasi chiamata. Messaggio per la persona."""
+
+
+def carica_prompt(versione: str = VERSIONE_PROMPT) -> str:
+    return (Path(__file__).parent / "prompt" / f"{versione}.txt").read_text(encoding="utf-8")
+
+
+def chiave_documenti(documenti: list[Documento]) -> str:
+    return "+".join(sorted(d.hash for d in documenti))
+
+
+@dataclass
+class Verifica:
+    campo: str
+    valore: object
+    documento: str | None
+    pagina: int | None
+    citazione: str | None
+    stato: str                      # verificata | altra_pagina | non_trovata | senza_fonte
+    pagina_trovata: int | None = None
+
+
+def verifica_fonti(scheda: SchedaGara, documenti: list[Documento]) -> list[Verifica]:
+    per_lettera = {d.lettera: d for d in documenti}
+    verifiche = []
+    for campo, valore, fonte in tutte_le_fonti(scheda):
+        if fonte is None:
+            verifiche.append(Verifica(campo, valore, None, None, None, "senza_fonte"))
+            continue
+        esito = cerca_citazione(fonte.citazione, per_lettera.get(fonte.documento.strip().upper()), fonte.pagina)
+        verifiche.append(Verifica(campo, valore, fonte.documento, fonte.pagina, fonte.citazione,
+                                  esito.stato, esito.pagina_trovata))
+    return verifiche
+
+
+@dataclass
+class Costo:
+    token_ingresso: int = 0
+    token_uscita: int = 0
+    token_ragionamento: int = 0
+    usd: float = 0.0
+    eur: float = 0.0
+    secondi: float = 0.0
+    chiamate: int = 0
+
+
+@dataclass
+class EsitoScheda:
+    stato: str                      # completa | gia_presente | da_fare
+    bando_id: int
+    id_fonte: str
+    messaggio: str = ""
+    scheda: SchedaGara | None = None
+    calcoli: Calcoli | None = None
+    verifiche: list[Verifica] = field(default_factory=list)
+    costo: Costo = field(default_factory=Costo)
+    avvisi: list[str] = field(default_factory=list)
+
+    @property
+    def non_verificate(self) -> int:
+        return sum(v.stato != "verificata" for v in self.verifiche)
+
+
+def prepara_scheda(archivio, client: ClientLLM, id_fonte: str, documenti: list[Documento], *,
+                   profilo_hardware: str, piano_pagamento: bool, tetto: Tetto, prezzo: Prezzo,
+                   max_token_uscita: int, forza: bool = False,
+                   versione_prompt: str = VERSIONE_PROMPT) -> EsitoScheda:
+    riservato = any(d.riservato for d in documenti)
+    try:
+        dove = scegli(COMPITO, profilo_hardware, riservato=riservato)
+    except RiservatoSenzaLocale as e:
+        raise SchedaNonPossibile(str(e)) from e
+    if dove != Dove.API:
+        raise SchedaNonPossibile(f"Profilo '{profilo_hardware}': la scheda del disciplinare in locale non è supportata "
+                                 "(il modello locale non ha il contesto per un disciplinare). Nessun ripiego sulle API.")
+    try:
+        controlla_riservatezza(riservato, piano_pagamento)
+    except RiservatoSuPianoGratuito as e:
+        raise SchedaNonPossibile(str(e)) from e
+
+    bando = archivio.bando_corrente(id_fonte)
+    if bando is None:
+        raise SchedaNonPossibile(f"Il bando {id_fonte} non è nel database: prima `python -m gare.cerca --salva`.")
+    bando_id, id_corrente = bando
+    esito = EsitoScheda("da_fare", bando_id, id_corrente)
+    if id_corrente != id_fonte:
+        esito.avvisi.append(f"{id_fonte} ha una versione più recente: la scheda va su {id_corrente}")
+    for d in documenti:
+        esito.avvisi += d.avvisi
+
+    with archivio.transazione():
+        for d in documenti:
+            archivio.salva_documento(bando_id, d)
+    chiave = chiave_documenti(documenti)
+    modello = client.modello
+
+    if not forza:
+        esistente = archivio.scheda_esistente(bando_id, chiave, modello, versione_prompt)
+        if esistente is not None:
+            esito.stato, esito.messaggio = "gia_presente", "Stessi documenti, modello e prompt: scheda già fatta, nessuna chiamata."
+            esito.scheda, esito.calcoli = esistente["scheda"], esistente["calcoli"]
+            esito.verifiche = esistente["verifiche"]
+            return esito
+
+    istruzioni = carica_prompt(versione_prompt)
+    testo = "\n\n".join(d.testo_per_llm() for d in documenti)
+
+    def da_fare(messaggio: str, chiamata_id: int | None = None) -> EsitoScheda:
+        archivio.salva_scheda(bando_id, chiave, modello, versione_prompt, "da_fare", errore=messaggio,
+                              chiamata_id=chiamata_id)
+        esito.stato, esito.messaggio = "da_fare", messaggio
+        return esito
+
+    try:
+        token_previsti = client.conta_token(istruzioni, testo)
+    except ErroreAPI as e:
+        return da_fare(f"Conteggio dei token non riuscito: {e}")
+    preventivo_eur = tetto.in_eur(costo_usd(prezzo, token_previsti, max_token_uscita))
+    controllo = controlla_tetto(archivio.spesa_mese_eur(), preventivo_eur, tetto)
+    if controllo.stato == "blocco":
+        return da_fare(controllo.messaggio)
+    if controllo.stato == "avviso":
+        esito.avvisi.append(controllo.messaggio)
+
+    schema = schema_json()
+    ultimo_errore, chiamata_id = "", None
+    for _tentativo in (1, 2):
+        inizio = time.perf_counter()
+        try:
+            risposta = client.genera(istruzioni, testo, schema)
+        except ErroreAPI as e:
+            secondi = round(time.perf_counter() - inizio, 2)
+            archivio.registra_chiamata(COMPITO.value, modello, versione_prompt, bando_id, 0, 0, 0, 0.0, tetto,
+                                       secondi, "errore", str(e))
+            return da_fare(str(e))
+        secondi = round(time.perf_counter() - inizio, 2)
+        usd = costo_usd(prezzo, risposta.token_ingresso, risposta.token_uscita + risposta.token_ragionamento)
+        c = esito.costo
+        c.token_ingresso += risposta.token_ingresso
+        c.token_uscita += risposta.token_uscita
+        c.token_ragionamento += risposta.token_ragionamento
+        c.usd += usd
+        c.eur += tetto.in_eur(usd)
+        c.secondi += secondi
+        c.chiamate += 1
+        try:
+            scheda = SchedaGara.model_validate_json(risposta.testo)
+        except ValidationError as e:
+            ultimo_errore = f"risposta non conforme allo schema: {str(e).splitlines()[0]}"
+            archivio.registra_chiamata(COMPITO.value, modello, versione_prompt, bando_id, risposta.token_ingresso,
+                                       risposta.token_uscita, risposta.token_ragionamento, usd, tetto, secondi,
+                                       "errore", ultimo_errore[:1000])
+            continue
+        chiamata_id = archivio.registra_chiamata(
+            COMPITO.value, modello, versione_prompt, bando_id, risposta.token_ingresso, risposta.token_uscita,
+            risposta.token_ragionamento, usd, tetto, secondi, "ok", None)
+        break
+    else:
+        return da_fare(f"Dopo 2 tentativi: {ultimo_errore}")
+
+    esito.scheda = scheda
+    esito.verifiche = verifica_fonti(scheda, documenti)
+    esito.calcoli = calcola(scheda)
+    with archivio.transazione():
+        if forza:
+            archivio.sostituisci_schede(bando_id, chiave, modello, versione_prompt)
+        archivio.salva_scheda(bando_id, chiave, modello, versione_prompt, "completa", scheda=scheda,
+                              calcoli=esito.calcoli, verifiche=esito.verifiche, chiamata_id=chiamata_id)
+    esito.stato = "completa"
+    esito.messaggio = (f"Scheda completa: {len(esito.verifiche)} dati, "
+                       f"{esito.non_verificate} citazioni non verificate.")
+    return esito
+
+
+# ---------------------------------------------------------------- scheda leggibile
+
+_SEGNO = {"verificata": "✔", "altra_pagina": "⚠", "non_trovata": "✘", "senza_fonte": "✘"}
+
+
+def _euro(v: float | None) -> str:
+    return "n.d." if v is None else f"{v:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def in_markdown(esito: EsitoScheda, titolo_bando: str = "") -> str:
+    r = [f"# Scheda {esito.id_fonte}", "", titolo_bando, "",
+         f"Stato: **{esito.stato}**. {esito.messaggio}", ""]
+    c = esito.costo
+    if c.chiamate:
+        r += [f"Costo: {c.eur:.4f} € ({c.usd:.4f} USD) | token: {c.token_ingresso} in ingresso, "
+              f"{c.token_uscita} in uscita, {c.token_ragionamento} di ragionamento | {c.secondi:.0f} s | "
+              f"{c.chiamate} chiamate", ""]
+    for a in esito.avvisi:
+        r.append(f"> {a}")
+    if esito.verifiche:
+        n = len(esito.verifiche)
+        r += ["", f"## Dati ({n}, citazioni non verificate: {esito.non_verificate})", "",
+              "| | campo | valore | fonte | citazione |", "|---|---|---|---|---|"]
+        for v in esito.verifiche:
+            fonte = f"Doc {v.documento} p. {v.pagina}" if v.documento else "—"
+            if v.stato == "altra_pagina":
+                fonte += f" (trovata a p. {v.pagina_trovata})"
+            valore = json.dumps(v.valore, ensure_ascii=False) if not isinstance(v.valore, str) else v.valore
+            citazione = (v.citazione or "").replace("|", "/").replace("\n", " ")
+            r.append(f"| {_SEGNO[v.stato]} | {v.campo} | {valore.replace('|', '/')[:150]} | {fonte} | {citazione[:200]} |")
+    if esito.calcoli:
+        k = esito.calcoli
+        r += ["", "## Calcoli (fatti dal codice)", "",
+              f"- Totale a base di gara del servizio: {_euro(k.totale_servizio)}",
+              f"- Totale lavori: {_euro(k.totale_lavori)}"]
+        r += [f"- Lavori {codice}: {_euro(v)}" for codice, v in sorted(k.lavori_per_id.items())]
+        for s in k.servizi_richiesti:
+            r.append(f"- Servizi {s.tipo} {s.id_opera or ''}: {s.coefficiente} × {_euro(s.importo_lavori_id)} = "
+                     f"{_euro(s.importo_calcolato)} (nel testo: {_euro(s.importo_nel_testo)})")
+        r.append(f"- Punti tecnica + economica: {k.totale_punti} | somma sub-criteri: {k.totale_subcriteri}")
+        if k.giorni_alla_scadenza is not None:
+            r.append(f"- Giorni alla scadenza dell'offerta: {k.giorni_alla_scadenza}")
+        if k.da_verificare:
+            r += ["", "## Da verificare", ""] + [f"- {a}" for a in k.da_verificare]
+    return "\n".join(r) + "\n"
+
+
+# ---------------------------------------------------------------- terminale
+
+def main():
+    argomenti = argparse.ArgumentParser(description="Scheda del disciplinare da PDF caricati a mano")
+    argomenti.add_argument("id_fonte", nargs="?", help="bando già nel database, es. 813274-2026")
+    argomenti.add_argument("file", nargs="*", help="PDF: disciplinare, capitolato, ... (diventano Documento A, B, ...)")
+    argomenti.add_argument("--forza", action="store_true", help="rifà la scheda anche se esiste già")
+    argomenti.add_argument("--riservato", action="store_true", help="segna i documenti come riservati")
+    argomenti.add_argument("--modelli", action="store_true", help="elenca i modelli Gemini disponibili ed esce")
+    a = argomenti.parse_args()
+
+    from gare.llm_api import ClientGemini, ConfigGemini
+
+    try:
+        config = ConfigGemini.da_env()
+    except ErroreAPI as e:
+        print(f"ERRORE: {e}", file=sys.stderr)
+        sys.exit(2)
+    if a.modelli:
+        print("\n".join(ClientGemini(config).elenca_modelli()))
+        return
+    if not a.id_fonte or not a.file:
+        argomenti.error("servono id_fonte e almeno un PDF")
+
+    import psycopg
+
+    from gare.db import DatabaseNonDisponibile, applica_migrazioni, connetti
+    from gare.db_schede import ArchivioSchede
+
+    load_dotenv(CARTELLA_PROGETTO / ".env")
+    try:
+        documenti = [leggi_pdf(f, lettera=chr(ord("A") + i), riservato=a.riservato) for i, f in enumerate(a.file)]
+        tetto, prezzo = Tetto.da_env(), prezzo_modello(config.modello)
+        with connetti() as conn:
+            applica_migrazioni(conn)
+            archivio = ArchivioSchede(conn)
+            esito = prepara_scheda(
+                archivio, ClientGemini(config), a.id_fonte, documenti,
+                profilo_hardware=os.getenv("PROFILO_HARDWARE", "standard"), piano_pagamento=config.piano_pagamento,
+                tetto=tetto, prezzo=prezzo, max_token_uscita=config.max_token_uscita + config.budget_ragionamento,
+                forza=a.forza)
+            titolo = archivio.titolo_bando(esito.bando_id)
+    except (DocumentoNonLeggibile, SchedaNonPossibile, ConfigurazioneCosti, DatabaseNonDisponibile) as e:
+        print(f"ERRORE: {e}", file=sys.stderr)
+        sys.exit(2)
+    except psycopg.Error as e:
+        print(f"ERRORE database: {str(e).strip().splitlines()[0] if str(e).strip() else e!r}", file=sys.stderr)
+        sys.exit(2)
+
+    if prezzo.verificato == "":
+        esito.avvisi.append(f"Prezzo di {config.modello} non ancora verificato sul listino (prezzi_modelli.toml)")
+    testo = in_markdown(esito, titolo)
+    uscita = CARTELLA_PROGETTO / "collaudo" / f"scheda_{esito.id_fonte}.md"
+    uscita.parent.mkdir(exist_ok=True)
+    uscita.write_text(testo, encoding="utf-8")
+    print(testo)
+    print(f"Scheda salvata anche in {uscita}")
+    sys.exit(0 if esito.stato in ("completa", "gia_presente") else 1)
+
+
+if __name__ == "__main__":
+    main()

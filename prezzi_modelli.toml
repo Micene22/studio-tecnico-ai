@@ -1,0 +1,12 @@
+# Prezzi dei modelli via API, in USD per milione di token.
+# Fonte: listino ufficiale https://ai.google.dev/gemini-api/docs/pricing
+# I prezzi cambiano: prima del collaudo vanno verificati e va scritta la data in 'verificato'.
+# Il nome del modello in uso sta in .env (GEMINI_MODEL); qui deve esserci la sua riga, altrimenti niente chiamata.
+#
+# usd_uscita comprende i token di ragionamento ("thinking"), che si pagano come uscita.
+# Per i modelli con prezzo diverso oltre una certa lunghezza del testo: soglia_token, usd_ingresso_oltre, usd_uscita_oltre.
+
+[modelli."gemini-2.5-flash"]
+usd_ingresso = 0.30
+usd_uscita = 2.50
+verificato = ""   # DA VERIFICARE sul listino

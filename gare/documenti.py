@@ -1,0 +1,111 @@
+"""Documenti di gara caricati a mano (PDF): testo per pagina, hash, controllo delle citazioni.
+
+Ogni pagina entra nel testo per l'LLM con il segnaposto "[Documento A – Pagina N]",
+così ogni dato della scheda può citare documento e pagina.
+Niente OCR: un PDF scansionato (senza testo) viene rifiutato con un messaggio chiaro.
+"""
+import hashlib
+import re
+import unicodedata
+from dataclasses import dataclass, field
+from pathlib import Path
+
+MIN_CARATTERI_PAGINA = 30       # sotto questa soglia la pagina è considerata senza testo
+QUOTA_PAGINE_VUOTE = 0.5        # oltre metà delle pagine senza testo -> scansione
+
+
+class DocumentoNonLeggibile(Exception):
+    """PDF scansionato, protetto o rovinato. Il messaggio è per la persona."""
+
+
+@dataclass
+class Documento:
+    lettera: str                # "A", "B", ... nell'ordine di caricamento
+    nome: str
+    hash: str                   # SHA-256 del file
+    pagine: list[str]
+    riservato: bool = False
+    avvisi: list[str] = field(default_factory=list)
+
+    @property
+    def caratteri(self) -> int:
+        return sum(len(p) for p in self.pagine)
+
+    def testo_per_llm(self) -> str:
+        return "\n\n".join(f"[Documento {self.lettera} – Pagina {n}]\n{testo}"
+                           for n, testo in enumerate(self.pagine, start=1))
+
+
+def hash_file(contenuto: bytes) -> str:
+    return hashlib.sha256(contenuto).hexdigest()
+
+
+def leggi_pdf(percorso: str | Path, lettera: str = "A", riservato: bool = False) -> Documento:
+    from pypdf import PdfReader
+    from pypdf.errors import PdfReadError
+
+    percorso = Path(percorso)
+    if not percorso.exists():
+        raise DocumentoNonLeggibile(f"{percorso}: file non trovato")
+    if percorso.suffix.lower() != ".pdf":
+        raise DocumentoNonLeggibile(f"{percorso.name}: per ora si leggono solo PDF")
+    contenuto = percorso.read_bytes()
+    try:
+        lettore = PdfReader(percorso)
+        if lettore.is_encrypted:
+            lettore.decrypt("")  # molti PDF di gara hanno solo la protezione "senza password"
+        pagine = [(p.extract_text() or "").strip() for p in lettore.pages]
+    except (PdfReadError, ValueError, KeyError) as e:
+        raise DocumentoNonLeggibile(f"{percorso.name}: PDF non leggibile ({type(e).__name__}: {e})") from e
+
+    if not pagine:
+        raise DocumentoNonLeggibile(f"{percorso.name}: il PDF non ha pagine")
+    vuote = [n for n, p in enumerate(pagine, start=1) if len(p) < MIN_CARATTERI_PAGINA]
+    if len(vuote) / len(pagine) > QUOTA_PAGINE_VUOTE:
+        raise DocumentoNonLeggibile(
+            f"{percorso.name}: {len(vuote)} pagine su {len(pagine)} senza testo. Sembra una scansione: "
+            "serve un PDF con il testo selezionabile (l'OCR per ora non c'è)."
+        )
+    doc = Documento(lettera=lettera, nome=percorso.name, hash=hash_file(contenuto), pagine=pagine,
+                    riservato=riservato)
+    if vuote:
+        doc.avvisi.append(f"{percorso.name}: pagine senza testo (forse immagini o tabelle scansionate): "
+                          f"{', '.join(map(str, vuote[:20]))}{'…' if len(vuote) > 20 else ''}")
+    return doc
+
+
+# ---------------------------------------------------------------- citazioni
+
+def normalizza(testo: str) -> str:
+    """Solo lettere e cifre minuscole, senza accenti.
+
+    Toglie così i difetti tipici del testo estratto da pypdf: parole spezzate dal trattino a fine riga
+    ("progetta-\\nzione"), a capo nel mezzo delle frasi, spazi doppi, virgolette e apostrofi tipografici,
+    trattini lunghi. Su citazioni di qualche parola il rischio di falsi riscontri è trascurabile.
+    """
+    testo = unicodedata.normalize("NFKD", testo)
+    return "".join(c for c in testo.lower() if c.isalnum() and not unicodedata.combining(c))
+
+
+@dataclass
+class EsitoCitazione:
+    stato: str                  # 'verificata' | 'altra_pagina' | 'non_trovata' | 'senza_fonte'
+    pagina_trovata: int | None = None
+
+
+def cerca_citazione(citazione: str, documento: Documento | None, pagina: int | None) -> EsitoCitazione:
+    """La citazione c'è davvero sulla pagina indicata? Se no, la cerco nel resto del documento."""
+    ago = normalizza(citazione or "")
+    if documento is None or pagina is None or len(ago) < 4:
+        return EsitoCitazione("senza_fonte")
+    pagine = [normalizza(p) for p in documento.pagine]
+    if 1 <= pagina <= len(pagine):
+        # anche a cavallo con la pagina successiva (frase spezzata dal cambio pagina), purché INIZI qui
+        questa = pagine[pagina - 1]
+        inizio = (questa + "".join(pagine[pagina:pagina + 1])).find(ago)
+        if 0 <= inizio < len(questa):
+            return EsitoCitazione("verificata", pagina)
+    for n, p in enumerate(pagine, start=1):
+        if ago in p:
+            return EsitoCitazione("altra_pagina", n)
+    return EsitoCitazione("non_trovata")
