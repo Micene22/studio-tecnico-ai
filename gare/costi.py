@@ -28,11 +28,28 @@ class ConfigurazioneCosti(Exception):
 
 @dataclass
 class LimitiGratuiti:
-    """Limiti del piano gratuito. None = non verificato sul listino: il cruscotto lo dice."""
+    """Limiti del piano gratuito. None = non verificato: il cruscotto lo dice. 0 = modello non disponibile."""
     richieste_al_minuto: int | None = None
     richieste_al_giorno: int | None = None
     token_al_minuto: int | None = None
     verificato: str = ""
+    fonte: str = ""
+
+    @property
+    def noti(self) -> bool:
+        return bool(self.verificato)
+
+    @property
+    def non_disponibile(self) -> bool:
+        """Limite 0 = il modello non si può usare col piano gratuito."""
+        return self.noti and 0 in (self.richieste_al_minuto, self.richieste_al_giorno, self.token_al_minuto)
+
+
+def limiti_gratuiti(modello: str, file: Path = FILE_PREZZI) -> LimitiGratuiti:
+    """Dalla sezione [limiti_gratuiti] di prezzi_modelli.toml; vuoti se il modello non c'è."""
+    with open(file, "rb") as f:
+        dati = tomllib.load(f).get("limiti_gratuiti", {})
+    return LimitiGratuiti(**dati.get(modello, {}))
 
 
 @dataclass
@@ -57,7 +74,8 @@ def prezzo_modello(modello: str, file: Path = FILE_PREZZI, oggi: date | None = N
         raise ConfigurazioneCosti(f"Il modello '{modello}' non ha un prezzo in {file.name}: aggiungilo dal listino "
                                   "ufficiale prima di usarlo")
     dati = dict(modelli[modello])
-    gratuito = LimitiGratuiti(**dati.pop("gratuito", {}))
+    dati.pop("gratuito", None)  # i limiti stanno in [limiti_gratuiti]
+    gratuito = limiti_gratuiti(modello, file)
     variazioni = sorted(dati.pop("variazioni", []), key=lambda v: v["dal"])
     for v in variazioni:
         if v["dal"] <= oggi:

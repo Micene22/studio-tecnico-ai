@@ -95,10 +95,19 @@ class EsitoScheda:
         return sum(v.stato != "verificata" for v in self.verifiche)
 
 
+def registra_tentativi_falliti(archivio, client, modello, versione_prompt, bando_id, tetti) -> None:
+    """Google conta anche le richieste fallite: ognuna va in chiamate_api, a costo zero."""
+    for errore in getattr(client, "tentativi_falliti", []):
+        archivio.registra_chiamata(COMPITO.value, modello, versione_prompt, bando_id, 0, 0, 0, 0.0, tetti, 0.0,
+                                   "errore", errore)
+
+
 def prepara_scheda(archivio, client: ClientLLM, id_fonte: str, documenti: list[Documento], *,
                    profilo_hardware: str, tetti: Tetti, prezzo: Prezzo,
                    max_token_uscita: int, forza: bool = False,
-                   versione_prompt: str = VERSIONE_PROMPT) -> EsitoScheda:
+                   versione_prompt: str = VERSIONE_PROMPT, una_chiamata: bool = False) -> EsitoScheda:
+    """una_chiamata: niente conteggio dei token via API (stima locale) e niente secondo tentativo sulla
+    validazione: per quando la quota giornaliera del modello è quasi finita."""
     riservato = any(d.riservato for d in documenti)
     try:
         dove = scegli(COMPITO, profilo_hardware, riservato=riservato)
@@ -145,10 +154,13 @@ def prepara_scheda(archivio, client: ClientLLM, id_fonte: str, documenti: list[D
         esito.stato, esito.messaggio = "da_fare", messaggio
         return esito
 
-    try:
-        token_previsti = client.conta_token(istruzioni, testo)
-    except ErroreAPI as e:
-        return da_fare(f"Conteggio dei token non riuscito: {e}")
+    if una_chiamata:
+        token_previsti = (len(istruzioni) + len(testo)) // 3  # stima prudente: in italiano ~3-4 caratteri per token
+    else:
+        try:
+            token_previsti = client.conta_token(istruzioni, testo)
+        except ErroreAPI as e:
+            return da_fare(f"Conteggio dei token non riuscito: {e}")
     preventivo_eur = tetti.in_eur(costo_usd(prezzo, token_previsti, max_token_uscita))
     controllo = controlla_tetti(archivio.spese_periodi(inizi_periodi()), preventivo_eur, tetti)
     if controllo.stato == "blocco":
@@ -158,16 +170,18 @@ def prepara_scheda(archivio, client: ClientLLM, id_fonte: str, documenti: list[D
 
     schema = schema_json()
     ultimo_errore, chiamata_id = "", None
-    for _tentativo in (1, 2):
+    for _tentativo in ((1,) if una_chiamata else (1, 2)):
         inizio = time.perf_counter()
         try:
             risposta = client.genera(istruzioni, testo, schema)
         except ErroreAPI as e:
             secondi = round(time.perf_counter() - inizio, 2)
+            registra_tentativi_falliti(archivio, client, modello, versione_prompt, bando_id, tetti)
             archivio.registra_chiamata(COMPITO.value, modello, versione_prompt, bando_id, 0, 0, 0, 0.0, tetti,
                                        secondi, "errore", str(e))
             return da_fare(str(e))
         secondi = round(time.perf_counter() - inizio, 2)
+        registra_tentativi_falliti(archivio, client, modello, versione_prompt, bando_id, tetti)
         usd = costo_usd(prezzo, risposta.token_ingresso, risposta.token_uscita + risposta.token_ragionamento)
         c = esito.costo
         c.token_ingresso += risposta.token_ingresso
@@ -204,6 +218,37 @@ def prepara_scheda(archivio, client: ClientLLM, id_fonte: str, documenti: list[D
     esito.messaggio = (f"Scheda completa: {len(esito.verifiche)} dati, "
                        f"{esito.non_verificate} citazioni non verificate.")
     return esito
+
+
+# ---------------------------------------------------------------- chiamata di prova
+
+SCHEMA_PROVA = {"type": "object", "properties": {"risposta": {"type": "string"}}, "required": ["risposta"]}
+
+
+def chiamata_di_prova(archivio, client: ClientLLM, tetti: Tetti, prezzo: Prezzo) -> dict:
+    """Chiamata minima (poche centinaia di token) registrata in chiamate_api come compito 'prova'.
+
+    Serve a verificare chiave, modello, output strutturato, ragionamento e registrazione del costo.
+    """
+    inizio = time.perf_counter()
+    try:
+        r = client.genera("Rispondi in italiano, con una sola parola.", "Di che colore è il cielo sereno?", SCHEMA_PROVA)
+    except ErroreAPI as e:
+        for errore in getattr(client, "tentativi_falliti", []):
+            archivio.registra_chiamata("prova", client.modello, "prova_v1", None, 0, 0, 0, 0.0, tetti, 0.0, "errore", errore)
+        archivio.registra_chiamata("prova", client.modello, "prova_v1", None, 0, 0, 0, 0.0, tetti,
+                                   round(time.perf_counter() - inizio, 2), "errore", str(e))
+        raise
+    secondi = round(time.perf_counter() - inizio, 2)
+    for errore in getattr(client, "tentativi_falliti", []):
+        archivio.registra_chiamata("prova", client.modello, "prova_v1", None, 0, 0, 0, 0.0, tetti, 0.0, "errore", errore)
+    usd = costo_usd(prezzo, r.token_ingresso, r.token_uscita + r.token_ragionamento)
+    id_chiamata = archivio.registra_chiamata("prova", client.modello, "prova_v1", None, r.token_ingresso,
+                                             r.token_uscita, r.token_ragionamento, usd, tetti, secondi, "ok", None)
+    return {"id": id_chiamata, "risposta": r.testo, "token_ingresso": r.token_ingresso, "token_uscita": r.token_uscita,
+            "token_ragionamento": r.token_ragionamento, "costo_equivalente_usd": usd,
+            "costo_equivalente_eur": tetti.in_eur(usd), "costo_reale_eur": 0.0 if tetti.piano == "gratuito" else tetti.in_eur(usd),
+            "piano": tetti.piano, "secondi": secondi}
 
 
 # ---------------------------------------------------------------- scheda leggibile
@@ -262,6 +307,13 @@ def main():
     argomenti.add_argument("--forza", action="store_true", help="rifà la scheda anche se esiste già")
     argomenti.add_argument("--riservato", action="store_true", help="segna i documenti come riservati")
     argomenti.add_argument("--modelli", action="store_true", help="elenca i modelli Gemini disponibili ed esce")
+    argomenti.add_argument("--una-chiamata", action="store_true",
+                           help="una sola richiesta a Gemini: niente nuovi tentativi né conteggio token via API "
+                                "(quando la quota giornaliera è quasi finita)")
+    argomenti.add_argument("--modello", default=None, help="modello per questa esecuzione (altrimenti quello scelto "
+                                                            "nel cruscotto o GEMINI_MODEL)")
+    argomenti.add_argument("--prova", action="store_true",
+                           help="chiamata minima di prova, registrata in chiamate_api (verifica chiave, modello e costo)")
     a = argomenti.parse_args()
 
     from gare.llm_api import ClientGemini, ConfigGemini
@@ -271,8 +323,31 @@ def main():
     except ErroreAPI as e:
         print(f"ERRORE: {e}", file=sys.stderr)
         sys.exit(2)
+    if a.modello:
+        config.modello = a.modello
+    attese = () if a.una_chiamata else None
+    nuovo_client = (lambda: ClientGemini(config, attese=())) if attese == () else (lambda: ClientGemini(config))
     if a.modelli:
         print("\n".join(ClientGemini(config).elenca_modelli()))
+        return
+    if a.prova:
+        from gare import impostazioni
+        from gare.db import DatabaseNonDisponibile, applica_migrazioni, connetti
+        from gare.db_schede import ArchivioSchede
+
+        try:
+            tetti, prezzo = Tetti.da_impostazioni(impostazioni.carica()), prezzo_modello(config.modello)
+            with connetti() as conn:
+                applica_migrazioni(conn)
+                esito = chiamata_di_prova(ArchivioSchede(conn), nuovo_client(), tetti, prezzo)
+        except (ConfigurazioneCosti, DatabaseNonDisponibile, ErroreAPI) as e:
+            print(f"ERRORE: {e}", file=sys.stderr)
+            sys.exit(2)
+        print(f"Modello {config.modello}, piano {esito['piano']}: risposta {esito['risposta']}")
+        print(f"Token: {esito['token_ingresso']} in ingresso, {esito['token_uscita']} in uscita, "
+              f"{esito['token_ragionamento']} di ragionamento · {esito['secondi']} s")
+        print(f"Costo reale {esito['costo_reale_eur']:.6f} € · costo equivalente {esito['costo_equivalente_eur']:.6f} € "
+              f"({esito['costo_equivalente_usd']:.6f} USD) · registrata in chiamate_api con id {esito['id']}")
         return
     if not a.id_fonte or not a.file:
         argomenti.error("servono id_fonte e almeno un PDF")
@@ -292,9 +367,9 @@ def main():
             applica_migrazioni(conn)
             archivio = ArchivioSchede(conn)
             esito = prepara_scheda(
-                archivio, ClientGemini(config), a.id_fonte, documenti,
+                archivio, nuovo_client(), a.id_fonte, documenti,
                 profilo_hardware=os.getenv("PROFILO_HARDWARE", "standard"), tetti=tetti, prezzo=prezzo, max_token_uscita=config.max_token_uscita + config.budget_ragionamento,
-                forza=a.forza)
+                forza=a.forza, una_chiamata=a.una_chiamata)
             titolo = archivio.titolo_bando(esito.bando_id)
     except (DocumentoNonLeggibile, SchedaNonPossibile, ConfigurazioneCosti, DatabaseNonDisponibile, ValueError) as e:
         print(f"ERRORE: {e}", file=sys.stderr)

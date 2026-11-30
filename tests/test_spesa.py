@@ -139,9 +139,11 @@ def test_quote_e_stati_della_spesa():
     assert s.stato("mese") == "nessun tetto" and s.quota("mese") is None
 
 
-def test_limiti_del_piano_gratuito_non_inventati():
-    limiti = prezzo_modello("gemini-2.5-flash").gratuito
-    assert limiti.verificato == "" and limiti.richieste_al_giorno is None  # finché nessuno li verifica
+def test_limiti_del_piano_gratuito_con_fonte_e_data():
+    """Valori letti dal PM nella pagina Rate limit di AI Studio dell'account, 30/11/2026."""
+    limiti = prezzo_modello("gemini-3.8-flash").gratuito
+    assert (limiti.richieste_al_minuto, limiti.token_al_minuto, limiti.richieste_al_giorno) == (5, 250_000, 20)
+    assert limiti.verificato == "2026-11-30" and "AI Studio" in limiti.fonte
 
 
 def test_prezzo_che_cambia_a_una_data():
@@ -153,7 +155,64 @@ def test_prezzo_che_cambia_a_una_data():
     assert (gennaio.usd_ingresso, gennaio.usd_uscita) == (1.50, 7.50)
 
 
-def test_nessun_limite_gratuito_inventato():
-    for modello in ("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"):
-        limiti = prezzo_modello(modello).gratuito
-        assert limiti.verificato == "" and limiti.token_al_minuto is None
+def test_modelli_senza_limiti_restano_non_verificati_e_pro_non_disponibile():
+    from gare.costi import limiti_gratuiti
+    ignoto = limiti_gratuiti("gemini-3.7-flash")  # non riportato nella pagina letta
+    assert not ignoto.noti and ignoto.token_al_minuto is None and not ignoto.non_disponibile
+    assert limiti_gratuiti("gemini-3.1-pro").non_disponibile
+    assert not limiti_gratuiti("gemini-3.5-flash-lite").non_disponibile
+    assert "non disponibile col piano gratuito" in dati.descrivi_prezzo("gemini-2.5-pro")
+
+
+def test_contatori_dei_limiti_con_avviso_all_80_per_cento():
+    from gare.costi import limiti_gratuiti
+    uso = {"richieste_oggi": 17, "richieste_minuto": 1, "token_minuto": 260_000, "ultimo_429": None}
+    k = {c.nome: c for c in dati.contatori_limiti(uso, limiti_gratuiti("gemini-3.8-flash"))}
+    assert k["Richieste oggi"].stato == "oltre l'80%"            # 17 / 20
+    assert k["Richieste nell'ultimo minuto"].stato == "ok"        # 1 / 5
+    assert k["Token nell'ultimo minuto"].stato == "raggiunto"     # 260k / 250k
+    ignoti = dati.contatori_limiti(uso, limiti_gratuiti("gemini-3.7-flash"))
+    assert all(c.stato == "limite non verificato" for c in ignoti)
+
+
+def test_429_recente_mostrato_come_limite_di_google():
+    ora = datetime(2026, 11, 30, 12, 0, tzinfo=FUSO)
+    assert dati.limite_google_recente({"ultimo_429": datetime(2026, 11, 30, 11, 30, tzinfo=FUSO)}, ora)
+    assert not dati.limite_google_recente({"ultimo_429": datetime(2026, 11, 30, 9, 0, tzinfo=FUSO)}, ora)
+    assert not dati.limite_google_recente({"ultimo_429": None}, ora)
+
+
+# ---------------------------------------------------------------- modello Gemini
+
+def test_modello_scelto_dal_cruscotto_vince_sul_env(tmp_path, ambiente):
+    ambiente.setenv("GEMINI_MODEL", "gemini-3.8-flash")
+    file = tmp_path / "impostazioni.json"
+    assert impostazioni.carica(file).modello_gemini == "gemini-3.8-flash"  # dal .env
+    impostazioni.salva(impostazioni.Impostazioni(modello_gemini="gemini-3.5-flash-lite"), file)
+    imp = impostazioni.carica(file)
+    assert imp.modello_gemini == "gemini-3.5-flash-lite" and imp.origini["modello_gemini"] == "impostazioni"
+    # salvare senza modello non lo cancella dal .env: torna quello del .env
+    impostazioni.salva(impostazioni.Impostazioni(), file)
+    assert impostazioni.carica(file).modello_gemini == "gemini-3.8-flash"
+    assert "modello_gemini" not in json.loads(file.read_text(encoding="utf-8"))
+
+
+def test_cambio_salvato_vuoto_torna_al_predefinito(tmp_path, ambiente):
+    file = tmp_path / "impostazioni.json"
+    file.write_text(json.dumps({"cambio_usd_eur": None, "piano": "premium"}), encoding="utf-8")
+    imp = impostazioni.carica(file)
+    assert imp.cambio_usd_eur == 0.92 and imp.cambio_da_aggiornare and imp.piano == "gratuito"
+
+
+def test_elenco_dei_modelli_per_la_tendina():
+    nomi = ["gemini-2.5-flash", "gemini-2.5-flash-image", "gemini-3.5-flash-lite", "gemini-3.8-flash",
+            "gemini-3.1-flash-image", "gemini-omni-flash-preview", "gemini-3.7-flash", "text-embedding-004",
+            "gemini-3.5-pro", "gemini-3.6-flash"]
+    assert dati.modelli_per_scheda(nomi) == ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
+                                             "gemini-3.5-pro", "gemini-3.5-flash-lite", "gemini-2.5-flash"]
+
+
+def test_prezzo_accanto_alla_tendina():
+    assert dati.descrivi_prezzo("gemini-3.8-flash").startswith("0,75 $ / 3,75 $ per milione di token")
+    assert dati.descrivi_prezzo("gemini-2.5-flash") == "prezzo da verificare"
+    assert "non in prezzi_modelli.toml" in dati.descrivi_prezzo("gemini-9-flash")

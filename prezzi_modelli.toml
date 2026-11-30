@@ -1,20 +1,18 @@
-# Prezzi dei modelli via API, in USD per milione di token (tier Standard, a pagamento).
-# Il nome del modello in uso sta in .env (GEMINI_MODEL); qui deve esserci la sua riga, altrimenti niente chiamata.
+# Prezzi e limiti dei modelli via API.
+# Il modello in uso si sceglie dal cruscotto (o GEMINI_MODEL in .env); per usarlo deve avere qui il suo prezzo.
+# Regola: solo valori letti su fonti ufficiali, con fonte e data. Se un dato non è verificato resta vuoto.
 #
+# ---------------------------------------------------------------------------------------------------------------
+# PREZZI in USD per milione di token (tier Standard, a pagamento). Col piano gratuito il costo reale è 0 €:
+# il cruscotto mostra il costo equivalente calcolato con questi prezzi.
 # usd_uscita comprende i token di ragionamento ("thinking"), che si pagano come uscita.
 # Prezzo diverso oltre una certa lunghezza del testo: soglia_token, usd_ingresso_oltre, usd_uscita_oltre.
 # Prezzo che cambia a una data: [[modelli."x".variazioni]] con dal = AAAA-MM-GG e i prezzi nuovi.
-# Regola: solo valori letti sulle pagine ufficiali, con fonte e data. Se un dato non è verificato resta vuoto.
 #
 # Verifica del 30/11/2026. ai.google.dev/gemini-api/docs/pricing ora rimanda (301) a aistudio.google.com/docs/pricing.
 # La pagina non riporta una data di aggiornamento.
-#
-# Limiti del piano gratuito (richieste al minuto/giorno, token al minuto): la pagina ufficiale
-# https://aistudio.google.com/docs/rate-limits NON li pubblica per i modelli Flash ("can be viewed in Google AI Studio",
-# https://aistudio.google.com/rate-limit). Restano vuoti finché non si leggono in AI Studio con la chiave del progetto.
 
-# Il Flash più recente in listino ("Our most intelligent Flash model"). La pagina non dice se è stabile o preview:
-# lo conferma models.list con la chiave vera.
+# Il Flash più recente in listino ("Our most intelligent Flash model"). models.list del 30/11/2026: disponibile.
 [modelli."gemini-3.8-flash"]
 usd_ingresso = 0.75
 usd_uscita = 3.75
@@ -27,9 +25,6 @@ dal = 2027-01-01
 usd_ingresso = 1.50
 usd_uscita = 7.50
 
-[modelli."gemini-3.8-flash".gratuito]
-verificato = ""   # non pubblicati sulla pagina dei limiti: vanno letti in AI Studio
-
 # Alternativa economica, stessa pagina, testo letto per intero.
 [modelli."gemini-3.5-flash-lite"]
 usd_ingresso = 0.30
@@ -37,17 +32,76 @@ usd_uscita = 2.50
 verificato = "2026-11-30"
 fonte = "https://aistudio.google.com/docs/pricing"
 
-[modelli."gemini-3.5-flash-lite".gratuito]
-verificato = ""
-
-# Il modello scritto finora in .env. Secondo la pagina dei prezzi è DEPRECATO e dal 1/12/2026 le richieste vanno a
-# gemini-3.5-flash-lite: dato letto solo nella parte riassunta della pagina, quindi non verificato. Prezzi lasciati
-# come prima, senza data di verifica: non usarlo.
+# Secondo la pagina dei prezzi è DEPRECATO e dal 1/12/2026 le richieste vanno a gemini-3.5-flash-lite:
+# dato letto solo nella parte riassunta della pagina, quindi non verificato. Prezzi senza data di verifica: non usarlo.
 [modelli."gemini-2.5-flash"]
 usd_ingresso = 0.30
 usd_uscita = 2.50
 verificato = ""
 nota = "Deprecato secondo il listino (da confermare); dal 1/12/2026 instradato su gemini-3.5-flash-lite."
 
-[modelli."gemini-2.5-flash".gratuito]
-verificato = ""
+# ---------------------------------------------------------------------------------------------------------------
+# LIMITI DEL PIANO GRATUITO: richieste al minuto (RPM), token al minuto (TPM, in ingresso), richieste al giorno (RPD).
+# La pagina pubblica https://aistudio.google.com/docs/rate-limits non li riporta per i modelli Flash: si leggono
+# solo nella pagina "Rate limit" di AI Studio col proprio account (https://aistudio.google.com/rate-limit).
+# Fonte dei valori qui sotto: pagina "Rate limit" di AI Studio dell'account del progetto, livello gratuito,
+# letta dal PM il 30/11/2026. Limite 0 = modello NON disponibile col piano gratuito.
+
+[limiti_gratuiti."gemini-3.8-flash"]
+richieste_al_minuto = 5
+token_al_minuto = 250000
+richieste_al_giorno = 20
+verificato = "2026-11-30"
+fonte = "AI Studio, pagina Rate limit dell'account del progetto (livello gratuito)"
+
+[limiti_gratuiti."gemini-3.6-flash"]
+richieste_al_minuto = 5
+token_al_minuto = 250000
+richieste_al_giorno = 20
+verificato = "2026-11-30"
+fonte = "AI Studio, pagina Rate limit dell'account del progetto (livello gratuito)"
+
+# "Gemini 3 Flash" nella pagina dei limiti: il nome esatto del modello per l'API non è nell'elenco di models.list
+# del 30/11/2026 (c'è solo come preview nel listino), quindi non è riportato qui.
+
+[limiti_gratuiti."gemini-2.5-flash"]
+richieste_al_minuto = 5
+token_al_minuto = 250000
+richieste_al_giorno = 20
+verificato = "2026-11-30"
+fonte = "AI Studio, pagina Rate limit dell'account del progetto (livello gratuito)"
+
+[limiti_gratuiti."gemini-3.5-flash-lite"]
+richieste_al_minuto = 15
+token_al_minuto = 250000
+richieste_al_giorno = 500
+verificato = "2026-11-30"
+fonte = "AI Studio, pagina Rate limit dell'account del progetto (livello gratuito)"
+
+[limiti_gratuiti."gemini-3.1-flash-lite"]
+richieste_al_minuto = 15
+token_al_minuto = 250000
+richieste_al_giorno = 500
+verificato = "2026-11-30"
+fonte = "AI Studio, pagina Rate limit dell'account del progetto (livello gratuito)"
+
+[limiti_gratuiti."gemini-2.5-flash-lite"]
+richieste_al_minuto = 10
+token_al_minuto = 250000
+richieste_al_giorno = 20
+verificato = "2026-11-30"
+fonte = "AI Studio, pagina Rate limit dell'account del progetto (livello gratuito)"
+
+[limiti_gratuiti."gemini-3.1-pro"]
+richieste_al_minuto = 0
+token_al_minuto = 0
+richieste_al_giorno = 0
+verificato = "2026-11-30"
+fonte = "AI Studio, pagina Rate limit dell'account del progetto (livello gratuito)"
+
+[limiti_gratuiti."gemini-2.5-pro"]
+richieste_al_minuto = 0
+token_al_minuto = 0
+richieste_al_giorno = 0
+verificato = "2026-11-30"
+fonte = "AI Studio, pagina Rate limit dell'account del progetto (livello gratuito)"

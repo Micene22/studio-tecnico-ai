@@ -322,11 +322,87 @@ def leggi_versioni(conn, id_procedura: str) -> list[Versione]:
     return [Versione(*r) for r in righe]
 
 
-def limiti_gratuiti(modello: str):
-    """Limiti del piano gratuito da prezzi_modelli.toml, o None se il modello non c'è."""
+ESCLUSI = ("image", "tts", "audio", "live", "transcribe", "omni", "embedding")
+
+
+def modelli_per_scheda(nomi: list[str]) -> list[str]:
+    """Dai modelli della chiave, quelli di testo di classe Flash/Flash-Lite/Pro, i più recenti per primi."""
+    adatti = [n for n in nomi if ("flash" in n or "-pro" in n) and not any(x in n for x in ESCLUSI)]
+
+    def versione(nome: str):
+        numero = nome.removeprefix("gemini-").split("-")[0]
+        try:
+            return tuple(int(p) for p in numero.split("."))
+        except ValueError:
+            return (0,)
+    return sorted(adatti, key=lambda n: (versione(n), "lite" not in n, "preview" not in n), reverse=True)
+
+
+def descrivi_prezzo(modello: str) -> str:
+    """'0,75 $ / 3,75 $ per milione di token (listino del 2026-11-30)' oppure 'prezzo da verificare'."""
     from gare.costi import ConfigurazioneCosti, prezzo_modello
 
+    if limiti_gratuiti(modello).non_disponibile:
+        return "non disponibile col piano gratuito (limiti 0)"
     try:
-        return prezzo_modello(modello).gratuito
+        p = prezzo_modello(modello)
     except ConfigurazioneCosti:
-        return None
+        return "prezzo da verificare (non in prezzi_modelli.toml)"
+    if not p.verificato:
+        return "prezzo da verificare"
+    testo = f"{p.usd_ingresso:.2f} $ / {p.usd_uscita:.2f} $ per milione di token".replace(".", ",")
+    return f"{testo} (listino del {p.verificato})"
+
+
+def limiti_gratuiti(modello: str):
+    """Limiti del piano gratuito da prezzi_modelli.toml (vuoti se non verificati)."""
+    from gare.costi import limiti_gratuiti as leggi
+
+    return leggi(modello)
+
+
+@dataclass
+class ContatoreLimite:
+    nome: str               # 'Richieste oggi', ...
+    usato: int
+    limite: int | None      # None = limite non verificato
+
+    @property
+    def quota(self) -> float | None:
+        return None if not self.limite else self.usato / self.limite
+
+    @property
+    def stato(self) -> str:
+        if self.limite is None:
+            return "limite non verificato"
+        if self.limite == 0:
+            return "non disponibile"
+        q = self.quota
+        return "raggiunto" if q >= 1 else "oltre l'80%" if q >= 0.8 else "ok"
+
+
+def contatori_limiti(uso: dict, limiti) -> list[ContatoreLimite]:
+    """Uso registrato in chiamate_api confrontato con i limiti del piano gratuito del modello."""
+    return [
+        ContatoreLimite("Richieste oggi", uso["richieste_oggi"], limiti.richieste_al_giorno),
+        ContatoreLimite("Richieste nell'ultimo minuto", uso["richieste_minuto"], limiti.richieste_al_minuto),
+        ContatoreLimite("Token nell'ultimo minuto", uso["token_minuto"], limiti.token_al_minuto),
+    ]
+
+
+def limite_google_recente(uso: dict, ora: datetime, minuti: int = 60) -> bool:
+    """Un 429 ricevuto nell'ultima ora: il cruscotto lo mostra come 'limite di Google raggiunto'."""
+    ultimo = uso.get("ultimo_429")
+    return ultimo is not None and (ora - ultimo).total_seconds() <= minuti * 60
+
+
+def leggi_uso_modello(conn, modello: str, ora: datetime | None = None) -> dict:
+    from gare.costi import FUSO, inizi_periodi
+
+    ora = ora or datetime.now(FUSO)
+    vuoto = {"richieste_oggi": 0, "richieste_minuto": 0, "token_minuto": 0, "ultimo_429": None}
+    if conn.execute("SELECT to_regclass('public.chiamate_api')").fetchone()[0] is None:
+        return vuoto
+    from gare.db_schede import ArchivioSchede
+
+    return ArchivioSchede(conn).uso_modello(modello, inizi_periodi(ora)["giorno"], ora)

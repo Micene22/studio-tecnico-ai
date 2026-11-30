@@ -67,6 +67,16 @@ class ArchivioSchede:
             "SELECT COALESCE(SUM(costo_eur), 0) FROM chiamate_api WHERE creato >= %s", (inizio,)).fetchone()[0])
             for periodo, inizio in inizi.items()}
 
+    def uso_modello(self, modello: str, inizio_giorno, ora) -> dict:
+        """Per i limiti del piano gratuito: richieste di oggi, richieste e token nell'ultimo minuto, ultimo 429."""
+        r = self.conn.execute(
+            "SELECT COUNT(*) FILTER (WHERE creato >= %s),"
+            " COUNT(*) FILTER (WHERE creato >= %s - interval '1 minute'),"
+            " COALESCE(SUM(token_ingresso) FILTER (WHERE creato >= %s - interval '1 minute'), 0),"
+            " MAX(creato) FILTER (WHERE errore LIKE '%%HTTP 429%%')"
+            " FROM chiamate_api WHERE modello = %s", (inizio_giorno, ora, ora, modello)).fetchone()
+        return {"richieste_oggi": r[0], "richieste_minuto": r[1], "token_minuto": int(r[2]), "ultimo_429": r[3]}
+
     def uso_dal(self, inizio) -> dict:
         """Chiamate e token da un istante (per l'uso del giorno e i limiti del piano gratuito)."""
         r = self.conn.execute(

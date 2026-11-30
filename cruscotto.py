@@ -3,7 +3,8 @@
 Avvio:  .venv\\Scripts\\python -m streamlit run cruscotto.py --server.address localhost --server.port 8501
 La pagina chiama soltanto i moduli di gare/ (cruscotto_dati, segreti, ricerca_fondo): lì c'è la logica, testata.
 """
-from datetime import date
+from dataclasses import replace
+from datetime import date, datetime
 
 import pandas as pd
 import streamlit as st
@@ -13,6 +14,7 @@ from gare import impostazioni, segreti
 from gare.cerca import euro
 from gare.db import DatabaseNonDisponibile, connetti
 from gare.ricerca_fondo import Ricerca
+from gare.costi import FUSO
 from gare.triage import Configurazione
 
 st.set_page_config(page_title="Gare – cruscotto", layout="wide")
@@ -30,8 +32,10 @@ OGGI = date.today()
 
 @st.cache_resource(ttl=120, show_spinner="Leggo il database…")  # niente pickle: regge le ricariche del codice
 def carica():
+    imp = impostazioni.carica()
     with connetti() as conn:
-        return dati.leggi_gare(conn), dati.leggi_ultima_ricerca(conn), dati.leggi_spesa(conn, impostazioni.carica())
+        uso = dati.leggi_uso_modello(conn, imp.modello_gemini) if imp.modello_gemini else None
+        return dati.leggi_gare(conn), dati.leggi_ultima_ricerca(conn), (dati.leggi_spesa(conn, imp), uso)
 
 
 @st.cache_resource(ttl=60, show_spinner=False)
@@ -46,15 +50,19 @@ def versioni(id_procedura: str):
         return dati.leggi_versioni(conn, id_procedura)
 
 
+@st.cache_resource(ttl=3600, show_spinner="Chiedo a Google i modelli disponibili…")
+def modelli_della_chiave(_maschera: str) -> list[str]:
+    """Modelli adatti alle schede per la chiave salvata (la maschera serve solo a rinnovare la cache se cambia)."""
+    chiave = segreti.leggi_chiave("gemini")
+    if chiave is None:
+        return []
+    ok, _, modelli = segreti.verifica_gemini(chiave.valore)
+    return dati.modelli_per_scheda(modelli) if ok else []
+
+
 @st.cache_resource
 def ricerca() -> Ricerca:
     return Ricerca()  # una per tutto il server: una sola ricerca alla volta
-
-
-def modello_gemini() -> str:
-    import os
-
-    return os.getenv("GEMINI_MODEL", "").strip()
 
 
 def euro2(v: float) -> str:
@@ -69,11 +77,12 @@ def mostra_semaforo(s: dati.Semaforo):
 profilo, nome_profilo = dati.carica_profilo()
 errore_db = None
 try:
-    gare, ultima, spesa = carica()
+    gare, ultima, (spesa, uso_modello) = carica()
 except DatabaseNonDisponibile as e:
-    gare, ultima, spesa, errore_db = [], None, None, str(e)
+    gare, ultima, spesa, uso_modello, errore_db = [], None, None, None, str(e)
 except Exception as e:  # il cruscotto non deve mai mostrare un traceback
-    gare, ultima, spesa, errore_db = [], None, None, f"Errore nella lettura del database: {type(e).__name__}: {e}"
+    gare, ultima, spesa, uso_modello = [], None, None, None
+    errore_db = f"Errore nella lettura del database: {type(e).__name__}: {e}"
 
 st.title("Gare d'appalto")
 st.caption(f"Servizi di ingegneria e architettura · profilo: {profilo.nome} ({nome_profilo}) · {OGGI:%d/%m/%Y}")
@@ -144,6 +153,29 @@ with destra:
         st.caption("La chiave resta nel Gestore credenziali di Windows di questo PC: non va in file, "
                    "nel codice o nel database. A schermo solo mascherata.")
 
+        # scelta del modello: solo con una chiave valida, dall'elenco che restituisce Google
+        if chiave is not None:
+            disponibili = modelli_della_chiave(segreti.maschera(chiave.valore))
+            imp_modello = impostazioni.carica()
+            if disponibili:
+                attuale = imp_modello.modello_gemini
+                opzioni = disponibili if attuale in disponibili or not attuale else [attuale] + disponibili
+                gratuito = imp_modello.piano == "gratuito"
+                scelto = st.selectbox("Modello per le schede", opzioni,
+                                      index=opzioni.index(attuale) if attuale in opzioni else 0,
+                                      format_func=lambda m: m + (" — non disponibile col piano gratuito"
+                                                                 if gratuito and dati.limiti_gratuiti(m).non_disponibile
+                                                                 else ""),
+                                      help="Modelli di testo Flash, Flash-Lite e Pro disponibili con questa chiave")
+                st.caption(dati.descrivi_prezzo(scelto)
+                           + ("" if attuale in disponibili or not attuale else " · ⚠ il modello salvato non è più nell'elenco"))
+                if scelto != attuale and st.button("Usa questo modello", use_container_width=True):
+                    impostazioni.salva(replace(imp_modello, modello_gemini=scelto))
+                    st.session_state["msg_chiave"] = ("ok", f"Modello impostato: {scelto}")
+                    st.rerun()
+            else:
+                st.caption("Elenco dei modelli non disponibile: premi «Verifica» per controllare la chiave.")
+
     with st.container(border=True):
         st.markdown("##### Spesa API")
         imp = impostazioni.carica()
@@ -166,9 +198,11 @@ with destra:
                 st.caption("⚠ Cambio indicativo: da aggiornare")
             if st.form_submit_button("Salva", use_container_width=True, type="primary"):
                 try:
-                    impostazioni.salva(impostazioni.Impostazioni(
-                        tetto_giorno_eur=giorno or None, tetto_settimana_eur=settimana or None,
-                        tetto_mese_eur=mese or None, piano=piano, cambio_usd_eur=cambio))
+                    # il modello resta quello scelto nel pannello (se viene dal .env non lo si copia nel file)
+                    modello = imp.modello_gemini if imp.origini.get("modello_gemini") == "impostazioni" else None
+                    impostazioni.salva(replace(
+                        imp, tetto_giorno_eur=giorno or None, tetto_settimana_eur=settimana or None,
+                        tetto_mese_eur=mese or None, piano=piano, cambio_usd_eur=cambio, modello_gemini=modello))
                     st.session_state["msg_spesa"] = ("ok", "Impostazioni salvate.")
                     carica.clear()
                 except ValueError as e:
@@ -241,15 +275,32 @@ with scheda_riepilogo:
                 else:
                     st.markdown(f"**{nome}:** {euro2(speso)}  \n<small>nessun tetto</small>", unsafe_allow_html=True)
         u = spesa.uso_giorno
-        limiti = dati.limiti_gratuiti(modello_gemini())
-        testo_limiti = "limiti del piano gratuito: non verificati"
-        if limiti and limiti.verificato:
-            parti = [f"{v} {n}" for n, v in (("richieste/min", limiti.richieste_al_minuto),
-                                              ("richieste/giorno", limiti.richieste_al_giorno),
-                                              ("token/min", limiti.token_al_minuto)) if v]
-            testo_limiti = f"limiti del piano gratuito: {', '.join(parti)} (verificati il {limiti.verificato})"
-        st.caption(f"Uso di oggi: {u['chiamate']} chiamate, {u['token_ingresso']:,} token in ingresso, "
-                   f"{u['token_uscita']:,} in uscita · {testo_limiti}".replace(",", "."))
+        st.caption(f"Uso di oggi (tutti i modelli): {u['chiamate']} chiamate, {u['token_ingresso']:,} token in "
+                   f"ingresso, {u['token_uscita']:,} in uscita".replace(",", "."))
+
+        modello = impostazioni.carica().modello_gemini
+        if modello and spesa.piano == "gratuito":
+            limiti = dati.limiti_gratuiti(modello)
+            st.markdown(f"###### Limiti del piano gratuito · {modello}")
+            if limiti.non_disponibile:
+                st.error("Modello non disponibile col piano gratuito (limiti 0): sceglierne un altro.", icon="⛔")
+            elif uso_modello is not None:
+                if dati.limite_google_recente(uso_modello, datetime.now(FUSO)):
+                    st.error("Limite di Google raggiunto (risposta 429 nell'ultima ora): aspetta e riprova.", icon="⛔")
+                c = st.columns(3)
+                for colonna, k in zip(c, dati.contatori_limiti(uso_modello, limiti)):
+                    with colonna:
+                        if k.limite:
+                            st.progress(min(k.quota, 1.0), text=f"{k.nome}: {k.usato:,} / {k.limite:,}".replace(",", "."))
+                            if k.stato in ("raggiunto", "oltre l'80%"):
+                                st.warning("Limite raggiunto" if k.stato == "raggiunto" else "Oltre l'80% del limite",
+                                           icon="⚠️")
+                        else:
+                            st.markdown(f"**{k.nome}:** {k.usato:,}  \n<small>limite non verificato</small>".replace(",", "."),
+                                        unsafe_allow_html=True)
+            fonte = f"verificati il {limiti.verificato}" if limiti.noti else "non verificati"
+            st.caption(f"Limiti da prezzi_modelli.toml ({fonte}). Contatori calcolati dalle chiamate registrate "
+                       "da questo programma · [controllali su AI Studio](https://aistudio.google.com/rate-limit)")
 
     st.divider()
     st.markdown("##### Cerca gare ora")

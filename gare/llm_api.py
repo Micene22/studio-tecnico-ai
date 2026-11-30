@@ -57,7 +57,8 @@ class ConfigGemini:
 
         load_dotenv(Path(__file__).parent.parent / ".env")
         chiave = leggi_chiave("gemini")
-        modello = os.getenv("GEMINI_MODEL", "").strip()
+        imp = impostazioni.carica()
+        modello = imp.modello_gemini or ""  # dal cruscotto, altrimenti GEMINI_MODEL del .env
         if chiave is None:
             raise ErroreAPI("Manca la chiave di Gemini: inseriscila dal cruscotto (pannello Chiavi API), "
                             "che la salva nel Gestore credenziali di Windows.")
@@ -69,7 +70,7 @@ class ConfigGemini:
             modello=modello,
             budget_ragionamento=int(os.getenv("GEMINI_BUDGET_RAGIONAMENTO", "4096")),
             max_token_uscita=int(os.getenv("GEMINI_MAX_TOKEN_USCITA", "32768")),
-            piano_pagamento=impostazioni.carica().piano_pagamento,  # dal cruscotto (precedenza sul .env)
+            piano_pagamento=imp.piano_pagamento,  # dal cruscotto (precedenza sul .env)
         )
 
 
@@ -81,25 +82,36 @@ def controlla_riservatezza(riservato: bool, piano_pagamento: bool) -> None:
 
 
 class ClientGemini:
+    """attese=() = una sola chiamata, nessun nuovo tentativo: da usare quando la quota giornaliera è quasi finita.
+
+    ATTENZIONE: Google conta nella quota giornaliera anche le richieste fallite (verificato il 30/11/2026: 17
+    risposte 503 = 17 richieste in AI Studio). Ogni tentativo fallito resta in tentativi_falliti, così chi
+    chiama lo registra in chiamate_api e il contatore locale torna con AI Studio.
+    """
+
     def __init__(self, config: ConfigGemini, attese: tuple[float, ...] = ATTESE_SECONDI):
         from google import genai
 
         self.config = config
         self.modello = config.modello
         self.attese = attese
+        self.tentativi_falliti: list[str] = []
         self._client = genai.Client(api_key=config.api_key)
 
     def _con_tentativi(self, chiamata):
         from google.genai import errors
 
+        self.tentativi_falliti = []
         for tentativo, attesa in enumerate((*self.attese, None), start=1):
             try:
                 return chiamata()
             except errors.APIError as e:
+                motivo = ("limite di Google raggiunto (richieste o token)" if e.code == 429
+                          else "modello sovraccarico" if e.code == 503 else "errore del servizio")
+                errore = f"Gemini: {motivo} (HTTP {e.code}) al tentativo {tentativo}: {str(e)[:300]}"
                 if e.code not in CODICI_DA_RIPROVARE or attesa is None:
-                    motivo = "limite di richieste o di token al minuto" if e.code == 429 else "errore del servizio"
-                    raise ErroreAPI(f"Gemini: {motivo} (HTTP {e.code}) dopo {tentativo} tentativi: "
-                                    f"{str(e)[:300]}") from e
+                    raise ErroreAPI(errore) from e
+                self.tentativi_falliti.append(errore)
                 time.sleep(attesa)
 
     def conta_token(self, istruzioni: str, testo: str) -> int:
@@ -110,6 +122,8 @@ class ClientGemini:
     def genera(self, istruzioni: str, testo: str, schema: dict) -> RispostaLLM:
         from google.genai import types
 
+        # i modelli 2.5 regolano il ragionamento col budget di token; i 3.x accettano budget e livello
+        # (prova del 30/11/2026 su gemini-3.6-flash e gemini-3.5-flash-lite: entrambi accettati)
         config = types.GenerateContentConfig(
             system_instruction=istruzioni,
             temperature=0,

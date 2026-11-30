@@ -357,3 +357,23 @@ def test_migrazione_003():
     for testo in ["CREATE TABLE documenti", "riservato", "CREATE TABLE schede_gara", "CREATE TABLE chiamate_api",
                   "costo_usd", "costo_eur", "token_ragionamento", "UNIQUE (bando_id, hash)"]:
         assert testo in sql
+
+
+# ---------------------------------------------------------------- quota quasi finita
+
+def test_una_chiamata_niente_conteggio_token_e_niente_secondo_tentativo(disciplinare):
+    client = GeminiFinto('{"oggetto": "risposta non valida"}')
+    contati = []
+    client.conta_token = lambda istruzioni, testo: contati.append(1) or 0
+    esito = esegui(ArchivioFinto(), client, [disciplinare], una_chiamata=True)
+    assert esito.stato == "da_fare" and client.chiamate == 1 and contati == []
+
+
+def test_i_tentativi_falliti_si_registrano_tutti(disciplinare):
+    """Google conta anche le richieste fallite (503): il contatore locale deve fare lo stesso."""
+    client = GeminiFinto(json.dumps(scheda_dict()))
+    client.tentativi_falliti = ["Gemini: modello sovraccarico (HTTP 503) al tentativo 1",
+                                "Gemini: modello sovraccarico (HTTP 503) al tentativo 2"]
+    archivio = ArchivioFinto()
+    assert esegui(archivio, client, [disciplinare]).stato == "completa"
+    assert [c["esito"] for c in archivio.chiamate] == ["errore", "errore", "ok"]
