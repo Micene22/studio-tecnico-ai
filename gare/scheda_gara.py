@@ -77,6 +77,9 @@ class ServizioRichiesto(BaseModel):
     importo_richiesto: float | None = Field(description="importo minimo in euro SE scritto nel testo; non calcolarlo")
     numero_servizi: int | None = Field(description="per i servizi di punta: quanti servizi (di solito 2)")
     periodo_anni: int | None = Field(description="anni di riferimento, es. 10")
+    prestazioni_ammesse: list[str] | None = Field(
+        description="SOLO se il testo limita le prestazioni valide per questo requisito (es. ['direzione lavori']); "
+                    "null se valgono tutti i servizi di ingegneria e architettura sull'ID")
     fonte: Fonte
 
 
@@ -94,6 +97,15 @@ class RequisitiLotto(BaseModel):
 class RequisitiGenerali(BaseModel):
     giovane_professionista: SiNo = Field(description="obbligo di un giovane professionista nel raggruppamento")
     iscrizioni_abilitazioni: list[Voce] = Field(description="albi, abilitazioni, certificazioni richieste (es. CSE, antincendio)")
+    raggruppamenti_ammessi: SiNo = Field(
+        description="false SOLO se il testo vieta i raggruppamenti temporanei; true se li ammette; null se non ne parla")
+    regola_equivalenza: Testo = Field(
+        description="regola del disciplinare su quali ID opere / gradi di complessità sono validi per i requisiti "
+                    "(es. 'sono ammessi servizi di pari o superiore grado di complessità nella stessa categoria'); "
+                    "null se il testo non ne parla")
+    regola_servizi_in_raggruppamento: Testo = Field(
+        description="come si contano i servizi svolti in raggruppamento (es. 'per la quota di esecuzione', "
+                    "'importo pieno per la mandataria'); null se il testo non ne parla")
 
 
 class SubCriterio(BaseModel):

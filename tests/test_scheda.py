@@ -53,11 +53,13 @@ def scheda_dict(**sostituzioni) -> dict:
         "requisiti": [{
             "lotto": None, "fatturato_globale": dato(), "fatturato_periodo": dato(),
             "servizi": [{"tipo": "di_punta", "id_opera": "E.20", "coefficiente": 0.4, "importo_richiesto": None,
-                         "numero_servizi": None, "periodo_anni": None,
+                         "numero_servizi": None, "periodo_anni": None, "prestazioni_ammesse": None,
                          "fonte": fonte(2, "servizi di punta relativi all'ID E.20 per un importo pari a 0,40 volte")}],
             "unico_servizio_ammesso": dato(), "personale": dato(),
         }],
-        "requisiti_generali": {"giovane_professionista": dato(), "iscrizioni_abilitazioni": []},
+        "requisiti_generali": {"giovane_professionista": dato(), "iscrizioni_abilitazioni": [],
+                               "raggruppamenti_ammessi": dato(), "regola_equivalenza": dato(),
+                               "regola_servizi_in_raggruppamento": dato()},
         "valutazione": {"punti_tecnica": dato(70, fonte(2, "Offerta tecnica: punti 70")),
                         "punti_economica": dato(30, fonte(2, "Offerta economica: punti 30")),
                         "subcriteri": [], "riparametrazione": dato(), "soglia_sbarramento": dato()},
@@ -422,6 +424,7 @@ def test_requisito_di_punta_riconosciuto_sul_singolo_lotto():
     ]
     s["requisiti"][0]["servizi"] = [{"tipo": "di_punta", "id_opera": "E.20", "coefficiente": 0.4,
                                   "importo_richiesto": 808_510.76, "numero_servizi": 2, "periodo_anni": 10,
+                                  "prestazioni_ammesse": None,
                                   "fonte": fonte(2, "x")}]
     k = calcola(SchedaGara.model_validate(s))
     [servizio] = k.servizi_richiesti
@@ -459,7 +462,7 @@ def lotto_req(lotto, fatturato, servizi=(), unico=None):
 
 def punta(id_opera, coeff, importo):
     return {"tipo": "di_punta", "id_opera": id_opera, "coefficiente": coeff, "importo_richiesto": importo,
-            "numero_servizi": 2, "periodo_anni": 10, "fonte": fonte(2, "x")}
+            "numero_servizi": 2, "periodo_anni": 10, "prestazioni_ammesse": None, "fonte": fonte(2, "x")}
 
 
 def test_requisiti_per_lotto_calcolati_sui_lavori_del_lotto():

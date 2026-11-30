@@ -24,6 +24,10 @@ REGOLE
 8. Date nel formato AAAA-MM-GG, con l'ora AAAA-MM-GG HH:MM se indicata. Se un termine (chiarimenti, sopralluogo)
    è scritto in giorni prima della scadenza dell'offerta ("almeno 10 giorni prima"), NON calcolare la data:
    lascia la data null e riporta il numero di giorni in "..._relativo", con la citazione. La data la calcola il sistema.
-9. Punti di attenzione: solo clausole davvero rilevanti per chi partecipa (penali, divieti, limiti al subappalto
+9. Regole dei requisiti, se il testo le scrive (altrimenti null), ciascuna con la citazione: la regola di
+   equivalenza tra ID opere e gradi di complessità; le prestazioni ammesse per i servizi analoghi o di punta
+   (es. "solo direzione lavori"); se i raggruppamenti temporanei sono ammessi o vietati; come si contano i
+   servizi svolti in raggruppamento.
+10. Punti di attenzione: solo clausole davvero rilevanti per chi partecipa (penali, divieti, limiti al subappalto
    o all'avvalimento, cause di esclusione particolari), al massimo 10.
-10. Scrivi in italiano, in modo sintetico.
+11. Scrivi in italiano, in modo sintetico.
