@@ -218,16 +218,18 @@ with scheda_riepilogo:
 
 # ---- risultati
 with scheda_risultati:
-    f = st.columns([1.3, 1.5, 1.5, 1.1, 0.9])
+    f = st.columns([1.3, 1.5, 1.5, 1.1, 1.2])
     mostra = f[0].radio("Mostra", ["Solo quelle che passano", "Tutte"], label_visibility="visible")
     giudizi = f[1].multiselect("Giudizio del modello", ["pertinente", "non pertinente", "da valutare", "—"],
                                  placeholder="Tutti")
     regioni = f[2].multiselect("Regione", sorted({x for g in gare for x in g.regioni_effettive[0]}), placeholder="Tutte")
     scadenza = f[3].selectbox("Scadenza", ["Qualsiasi", "Entro 7 giorni", "Entro 14 giorni", "Entro 30 giorni"])
     scadute = f[4].checkbox("Anche scadute")
+    nascondi_sede = f[4].checkbox("Nascondi sede fuori zona",
+                                  help="Gare con il solo luogo «Italia» e la stazione appaltante fuori dalle regioni del profilo")
     criteri = dati.Criteri(solo_passano=mostra.startswith("Solo"), giudizi=giudizi, regioni=regioni,
                            entro_giorni=None if scadenza == "Qualsiasi" else int(scadenza.split()[1]),
-                           nascondi_scadute=not scadute)
+                           nascondi_scadute=not scadute, nascondi_sede_fuori_zona=nascondi_sede)
     elenco = dati.filtra_gare(gare, criteri, OGGI)
 
     def importo(g: dati.Gara) -> str:
@@ -246,8 +248,10 @@ with scheda_risultati:
         st.info("Nessuna gara con questi filtri.")
         selezione = []
     else:
+        stile = tabella.style.map(lambda v: "color: #b26a00; font-weight: 600" if str(v).startswith("⚠") else "",
+                                  subset=["Regione"])
         evento = st.dataframe(
-            tabella, hide_index=True, use_container_width=True, on_select="rerun", selection_mode="single-row",
+            stile, hide_index=True, use_container_width=True, on_select="rerun", selection_mode="single-row",
             key="tabella_gare",
             column_config={
                 "Scadenza": st.column_config.DateColumn(format="DD/MM/YYYY", width="small"),
@@ -277,6 +281,8 @@ with scheda_risultati:
             elif origine == "sede":
                 st.markdown(f"**Regione:** {', '.join(regioni)}, dalla sede della stazione appaltante: l'avviso indica "
                             "solo «Italia» come luogo di esecuzione")
+            for avviso in g.avvisi_filtro:
+                st.warning(avviso, icon="⚠️")
             else:
                 st.markdown("**Regione:** non indicata: verificare sul disciplinare (il filtro non l'ha scartata)")
             giorni_mancanti = g.giorni_mancanti(OGGI)

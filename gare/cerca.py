@@ -54,6 +54,8 @@ def stampa(esiti: list[EsitoFiltro], profilo: ProfiloStudio, tutti: bool, triage
             print(f"   rettifica di {b.rettifica_di}: {b.motivo_modifica[:100] or 'motivo non indicato'}")
         if not e.passa:
             print(f"   scartato: {'; '.join(e.motivi)}")
+        for avviso in e.avvisi:
+            print(f"   ⚠ {avviso}")
         if b.id_fonte in triage:
             print(f"   {descrivi(triage[b.id_fonte])}")
         print(f"   {b.url_avviso}\n")

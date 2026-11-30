@@ -181,7 +181,7 @@ def test_lotti_in_fascia_nella_tabella():
 
 def test_riga_del_database_in_gara():
     riga = (5, "1-2026", "Titolo", "Comune", ["Lazio"], [100000], date(2026, 12, 1), "u", ["d"], "", "p",
-            ["Lazio"], "Roma", True, [], "valutato", True, "Progettazione", "alta", None)
+            ["Lazio"], "Roma", True, [], [], "valutato", True, "Progettazione", "alta", None)
     g = dati.riga_in_gara(riga)
     assert g.importi_lotti == [100000.0] and g.giudizio == "pertinente" and g.confidenza == "alta"
 
@@ -205,6 +205,16 @@ def test_ricerca_fallita(tmp_path):
     r.processo.wait(timeout=20)
     s = r.stato()
     assert not s.riuscita and s.codice_uscita == 2 and "ERRORE database" in s.ultime_righe[-1]
+
+
+def test_sede_fuori_zona_in_ambra_e_filtro_per_nasconderla():
+    g = gara("bg", regioni=(), sede=("Lombardia",))
+    g.avvisi_filtro = ["Sede fuori zona (Lombardia): verificare il luogo dei lavori"]
+    assert g.sede_fuori_zona and g.regione_in_tabella == "⚠ Lombardia (sede SA)"
+    elenco = [g, gara("lazio")]
+    assert [x.id_fonte for x in dati.filtra_gare(elenco, dati.Criteri(), OGGI)] == ["bg", "lazio"]
+    nascoste = dati.filtra_gare(elenco, dati.Criteri(nascondi_sede_fuori_zona=True), OGGI)
+    assert [x.id_fonte for x in nascoste] == ["lazio"]
 
 
 def test_regione_in_tabella_esecuzione_sede_o_non_indicata():

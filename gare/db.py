@@ -255,7 +255,7 @@ class ArchivioPostgres:
     def salva_esiti(self, id_esecuzione: int, esiti: list[EsitoFiltro], ids: dict[str, int]) -> None:
         with self.conn.cursor() as cur:
             cur.executemany(
-                "INSERT INTO esiti_filtro (esecuzione_id, bando_id, passa, motivi) VALUES (%s, %s, %s, %s)"
+                "INSERT INTO esiti_filtro (esecuzione_id, bando_id, passa, motivi, avvisi) VALUES (%s, %s, %s, %s, %s)"
                 " ON CONFLICT (esecuzione_id, bando_id) DO NOTHING",
-                [(id_esecuzione, ids[e.bando.id_fonte], e.passa, e.motivi) for e in esiti],
+                [(id_esecuzione, ids[e.bando.id_fonte], e.passa, e.motivi, e.avvisi) for e in esiti],
             )

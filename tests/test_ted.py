@@ -57,8 +57,13 @@ def test_sede_della_stazione_appaltante_quando_il_luogo_e_solo_italia():
     assert converti(avvisi["813274-2026"]).regioni_stazione == ["Piemonte"]
 
     profilo = ProfiloStudio(nome="t", cpv=["71"], regioni=["Lazio", "Campania"])
-    motivi = valuta(bergamo, profilo, date(2026, 11, 30)).motivi
-    assert "Regione fuori zona (Lombardia, dalla sede della stazione appaltante)" in motivi
+    # regione presa dalla sede: NON si scarta (zero gare perse), si segnala soltanto
+    esito = valuta(bergamo, profilo, date(2026, 11, 30))
+    assert esito.passa and esito.motivi == []
+    assert esito.avvisi == ["Sede fuori zona (Lombardia): verificare il luogo dei lavori"]
+    # luogo di esecuzione fuori zona: si scarta come prima
+    in_veneto = bergamo.model_copy(update={"regioni": ["Veneto"]})
+    assert "Regione fuori zona (Veneto)" in valuta(in_veneto, profilo, date(2026, 11, 30)).motivi
     # sede ignota: non si scarta, decide la persona
     ignota = bergamo.model_copy(update={"regioni_stazione": []})
     assert not any("Regione" in m for m in valuta(ignota, profilo, date(2026, 11, 30)).motivi)

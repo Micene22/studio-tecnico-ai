@@ -13,6 +13,7 @@ class EsitoFiltro(BaseModel):
     bando: Bando
     passa: bool
     motivi: list[str]
+    avvisi: list[str] = []  # non scartano, ma la persona deve guardarli (es. sede fuori zona)
 
 
 def lotti_in_fascia(bando: Bando, profilo: ProfiloStudio) -> list[float]:
@@ -28,11 +29,15 @@ def valuta(bando: Bando, profilo: ProfiloStudio, oggi: date | None = None) -> Es
     if not any(c.startswith(p) for c in bando.cpv for p in profilo.cpv):
         motivi.append("CPV fuori dal profilo")
 
-    # luogo di esecuzione; se è solo 'ITA', la sede della stazione appaltante; se ignota non scarto: decide la persona
+    # Luogo di esecuzione fuori zona: si scarta. Se l'avviso dice solo 'ITA' e la regione viene dalla sede della
+    # stazione appaltante NON si scarta (i lavori possono essere altrove): solo un avviso. Criterio: zero gare perse.
+    avvisi = []
     regioni, origine = bando.regioni_effettive
     if profilo.regioni and regioni and not set(regioni) & set(profilo.regioni):
-        da_dove = "" if origine == "esecuzione" else ", dalla sede della stazione appaltante"
-        motivi.append(f"Regione fuori zona ({', '.join(regioni)}{da_dove})")
+        if origine == "esecuzione":
+            motivi.append(f"Regione fuori zona ({', '.join(regioni)})")
+        else:
+            avvisi.append(f"Sede fuori zona ({', '.join(regioni)}): verificare il luogo dei lavori")
 
     # si può partecipare anche a un solo lotto: basta che UN lotto sia nella fascia del profilo
     if bando.importi_lotti and not lotti_in_fascia(bando, profilo):
@@ -48,7 +53,7 @@ def valuta(bando: Bando, profilo: ProfiloStudio, oggi: date | None = None) -> Es
     elif (bando.scadenza - oggi).days < profilo.giorni_minimi_scadenza:
         motivi.append(f"Scade tra {(bando.scadenza - oggi).days} giorni: poco tempo")
 
-    return EsitoFiltro(bando=bando, passa=not motivi, motivi=motivi)
+    return EsitoFiltro(bando=bando, passa=not motivi, motivi=motivi, avvisi=avvisi)
 
 
 def filtra(bandi: list[Bando], profilo: ProfiloStudio, oggi: date | None = None) -> list[EsitoFiltro]:

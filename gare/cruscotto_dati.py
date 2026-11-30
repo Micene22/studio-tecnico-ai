@@ -130,6 +130,7 @@ class Gara:
     citta_stazione: str
     passa: bool | None                  # None = mai filtrata
     motivi_scarto: list[str] = field(default_factory=list)
+    avvisi_filtro: list[str] = field(default_factory=list)
     triage_stato: str | None = None     # 'valutato' | 'da_valutare' | None
     pertinente: bool | None = None
     motivo_modello: str | None = None
@@ -142,12 +143,17 @@ class Gara:
                      regioni_stazione=self.regioni_stazione).regioni_effettive
 
     @property
+    def sede_fuori_zona(self) -> bool:
+        return any(a.startswith("Sede fuori zona") for a in self.avvisi_filtro)
+
+    @property
     def regione_in_tabella(self) -> str:
-        """'Lazio' (luogo di esecuzione), 'Lombardia (sede SA)' o 'n.d.'."""
+        """'Lazio' (esecuzione), 'Lombardia (sede SA)', '⚠ Lombardia (sede SA)' se fuori zona, 'n.d.'."""
         regioni, origine = self.regioni_effettive
         if not regioni:
             return "n.d."
-        return ", ".join(regioni) + (" (sede SA)" if origine == "sede" else "")
+        testo = ", ".join(regioni) + (" (sede SA)" if origine == "sede" else "")
+        return f"⚠ {testo}" if self.sede_fuori_zona else testo
 
     def giorni_mancanti(self, oggi: date) -> int | None:
         return (self.scadenza - oggi).days if self.scadenza else None
@@ -186,6 +192,7 @@ class Criteri:
     regioni: list[str] = field(default_factory=list)    # vuoto = tutte
     entro_giorni: int | None = None                     # None = qualsiasi scadenza
     nascondi_scadute: bool = True
+    nascondi_sede_fuori_zona: bool = False
 
 
 def filtra_gare(gare: list[Gara], criteri: Criteri, oggi: date) -> list[Gara]:
@@ -200,6 +207,8 @@ def filtra_gare(gare: list[Gara], criteri: Criteri, oggi: date) -> list[Gara]:
         regioni = g.regioni_effettive[0]
         if criteri.regioni and regioni and not set(regioni) & set(criteri.regioni):
             continue
+        if criteri.nascondi_sede_fuori_zona and g.sede_fuori_zona:
+            continue
         if criteri.nascondi_scadute and giorni is not None and giorni < 0:
             continue
         if criteri.entro_giorni is not None and (giorni is None or giorni > criteri.entro_giorni):
@@ -213,10 +222,10 @@ def filtra_gare(gare: list[Gara], criteri: Criteri, oggi: date) -> list[Gara]:
 _SQL_GARE = """
 SELECT c.id, c.id_fonte, c.titolo, c.stazione_appaltante, c.regioni, c.importi_lotti, c.scadenza, c.url_avviso,
        c.url_documenti, c.rettifica_di, c.id_procedura, c.regioni_stazione, c.citta_stazione,
-       ef.passa, ef.motivi, vt.stato, vt.pertinente, vt.motivo, vt.confidenza, vt.errore
+       ef.passa, ef.motivi, ef.avvisi, vt.stato, vt.pertinente, vt.motivo, vt.confidenza, vt.errore
 FROM bandi_correnti c
 LEFT JOIN LATERAL (
-    SELECT passa, motivi FROM esiti_filtro WHERE bando_id = c.id ORDER BY esecuzione_id DESC LIMIT 1
+    SELECT passa, motivi, avvisi FROM esiti_filtro WHERE bando_id = c.id ORDER BY esecuzione_id DESC LIMIT 1
 ) ef ON true
 LEFT JOIN LATERAL (
     SELECT stato, pertinente, motivo, confidenza, errore FROM valutazioni_triage WHERE bando_id = c.id
@@ -230,8 +239,8 @@ def riga_in_gara(r) -> Gara:
                 importi_lotti=[float(v) for v in (r[5] or [])], scadenza=r[6], url_avviso=r[7],
                 url_documenti=list(r[8] or []), rettifica_di=r[9], id_procedura=r[10],
                 regioni_stazione=list(r[11] or []), citta_stazione=r[12] or "", passa=r[13],
-                motivi_scarto=list(r[14] or []), triage_stato=r[15], pertinente=r[16], motivo_modello=r[17],
-                confidenza=r[18], errore_triage=r[19])
+                motivi_scarto=list(r[14] or []), avvisi_filtro=list(r[15] or []), triage_stato=r[16],
+                pertinente=r[17], motivo_modello=r[18], confidenza=r[19], errore_triage=r[20])
 
 
 def leggi_gare(conn) -> list[Gara]:
