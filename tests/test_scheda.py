@@ -42,7 +42,7 @@ def scheda_dict(**sostituzioni) -> dict:
         "oggetto": dato("Servizi di ingegneria", fonte(1, "DISCIPLINARE DI GARA - Servizi di ingegneria")),
         "stazione_appaltante": dato(), "cup": dato(),
         "procedura": dato(), "criterio_aggiudicazione": dato(),
-        "lotti": [{"numero": "1", "descrizione": None, "cig": dato(),
+        "lotti": [{"numero": "1", "descrizione": None, "cig": dato(), "voci_accessorie": [],
                    "importo_servizio": dato(120000.0, fonte(1, "importo a base di gara del servizio e' pari a euro 120.000,00"))}],
         "id_opere": [
             {"lotto": None, "codice": "E.20", "categoria": "Edilizia", "destinazione": None, "grado_complessita": None,
@@ -50,18 +50,21 @@ def scheda_dict(**sostituzioni) -> dict:
             {"lotto": None, "codice": "S.03", "categoria": "Strutture", "destinazione": None, "grado_complessita": None,
              "importo_lavori": 400000.0, "fonte": fonte(1, "ID opere S.03 - Strutture - importo dei lavori euro 400.000,00")},
         ],
-        "requisiti": {
-            "fatturato_globale": dato(), "fatturato_periodo": dato(),
+        "requisiti": [{
+            "lotto": None, "fatturato_globale": dato(), "fatturato_periodo": dato(),
             "servizi": [{"tipo": "di_punta", "id_opera": "E.20", "coefficiente": 0.4, "importo_richiesto": None,
                          "numero_servizi": None, "periodo_anni": None,
                          "fonte": fonte(2, "servizi di punta relativi all'ID E.20 per un importo pari a 0,40 volte")}],
-            "personale": dato(), "giovane_professionista": dato(), "iscrizioni_abilitazioni": [],
-        },
+            "unico_servizio_ammesso": dato(), "personale": dato(),
+        }],
+        "requisiti_generali": {"giovane_professionista": dato(), "iscrizioni_abilitazioni": []},
         "valutazione": {"punti_tecnica": dato(70, fonte(2, "Offerta tecnica: punti 70")),
                         "punti_economica": dato(30, fonte(2, "Offerta economica: punti 30")),
                         "subcriteri": [], "riparametrazione": dato(), "soglia_sbarramento": dato()},
         "scadenze": {"offerta": dato("2027-01-15 12:00", fonte(2, "presentazione delle offerte e' fissato al 15/01/2027 ore 12:00")),
-                     "chiarimenti": dato(), "sopralluogo_obbligatorio": dato(), "sopralluogo_entro": dato()},
+                     "chiarimenti": dato(), "chiarimenti_relativo": {"giorni_prima_offerta": None, "fonte": None},
+                     "sopralluogo_obbligatorio": dato(), "sopralluogo_entro": dato(),
+                     "sopralluogo_relativo": {"giorni_prima_offerta": None, "fonte": None}},
         "garanzie": {"provvisoria": dato(), "definitiva": dato(), "polizza_professionale": dato()},
         "documenti_richiesti": [], "punti_attenzione": [],
     }
@@ -140,8 +143,8 @@ def test_calcoli_somme_coefficienti_e_punti():
 def test_calcoli_segnalano_le_incongruenze_senza_correggerle():
     s = scheda_dict()
     s["valutazione"]["punti_economica"] = dato(20, fonte(2, "Offerta economica: punti 30"))
-    s["requisiti"]["servizi"][0]["importo_richiesto"] = 500_000
-    s["requisiti"]["servizi"].append(dict(s["requisiti"]["servizi"][0], id_opera="IA.02"))
+    s["requisiti"][0]["servizi"][0]["importo_richiesto"] = 500_000
+    s["requisiti"][0]["servizi"].append(dict(s["requisiti"][0]["servizi"][0], id_opera="IA.02"))
     s["lotti"][0]["importo_servizio"] = dato(5_000_000, fonte(1, "x"))
     avvisi = " | ".join(calcola(SchedaGara.model_validate(s)).da_verificare)
     assert "non 100" in avvisi and "calcolato 320,000.00" in avvisi and "IA.02" in avvisi
@@ -417,14 +420,14 @@ def test_requisito_di_punta_riconosciuto_sul_singolo_lotto():
         {"lotto": "2", "codice": "E.20", "categoria": "Edilizia", "destinazione": None, "grado_complessita": None,
          "importo_lavori": 3_450_000.0, "fonte": fonte(1, "x")},
     ]
-    s["requisiti"]["servizi"] = [{"tipo": "di_punta", "id_opera": "E.20", "coefficiente": 0.4,
+    s["requisiti"][0]["servizi"] = [{"tipo": "di_punta", "id_opera": "E.20", "coefficiente": 0.4,
                                   "importo_richiesto": 808_510.76, "numero_servizi": 2, "periodo_anni": 10,
                                   "fonte": fonte(2, "x")}]
     k = calcola(SchedaGara.model_validate(s))
     [servizio] = k.servizi_richiesti
     assert servizio.lotto == "1" and servizio.importo_calcolato == 808_510.76
     assert not any("Servizi" in a for a in k.da_verificare)
-    s["requisiti"]["servizi"][0]["importo_richiesto"] = 999_999.0  # nessun lotto torna: si segnala
+    s["requisiti"][0]["servizi"][0]["importo_richiesto"] = 999_999.0  # nessun lotto torna: si segnala
     assert any("Servizi di_punta E.20" in a for a in calcola(SchedaGara.model_validate(s)).da_verificare)
 
 
@@ -432,7 +435,7 @@ def test_riverifica_senza_chiamate(disciplinare):
     from gare.scheda import riverifica
 
     class ArchivioRiverifica(ArchivioFinto):
-        def ultima_scheda(self, bando_id, chiave):
+        def ultima_scheda(self, bando_id, chiave, versione_prompt=None):
             return {"id": 7, "modello": "gemini-3.6-flash", "scheda": SchedaGara.model_validate(scheda_dict()),
                     "costo": [100, 10, 5, 0.01, 0.009, 3.0]}
 
@@ -443,3 +446,75 @@ def test_riverifica_senza_chiamate(disciplinare):
     esito = riverifica(archivio, "800344-2026", [disciplinare])
     assert esito.stato == "completa" and esito.non_verificate == 0 and archivio.aggiornata[0] == 7
     assert esito.modello == "gemini-3.6-flash" and archivio.chiamate == []  # nessuna chiamata registrata
+
+
+
+# ---------------------------------------------------------------- scheda_v2 (dopo il collaudo del 30/11/2026)
+
+def lotto_req(lotto, fatturato, servizi=(), unico=None):
+    return {"lotto": lotto, "fatturato_globale": dato(fatturato, fonte(1, "x")), "fatturato_periodo": dato(),
+            "servizi": list(servizi), "unico_servizio_ammesso": dato(unico, fonte(2, "x") if unico is not None else None),
+            "personale": dato()}
+
+
+def punta(id_opera, coeff, importo):
+    return {"tipo": "di_punta", "id_opera": id_opera, "coefficiente": coeff, "importo_richiesto": importo,
+            "numero_servizi": 2, "periodo_anni": 10, "fonte": fonte(2, "x")}
+
+
+def test_requisiti_per_lotto_calcolati_sui_lavori_del_lotto():
+    """Caso 771601: ogni lotto ha i suoi servizi di punta sugli ID del proprio lotto."""
+    s = scheda_dict()
+    s["lotti"] = [{"numero": n, "descrizione": None, "cig": dato(), "voci_accessorie": [],
+                   "importo_servizio": dato(v, fonte(1, "x"))} for n, v in (("1", 2_180_000.0), ("2", 4_806_000.0))]
+    s["id_opere"] = [
+        {"lotto": "1", "codice": "E.20", "categoria": "Edilizia", "destinazione": None, "grado_complessita": None,
+         "importo_lavori": 2_021_276.89, "fonte": fonte(1, "x")},
+        {"lotto": "2", "codice": "E.20", "categoria": "Edilizia", "destinazione": None, "grado_complessita": None,
+         "importo_lavori": 3_450_000.0, "fonte": fonte(1, "x")},
+    ]
+    s["requisiti"] = [lotto_req("1", 551_667.03, [punta("E.20", 0.4, 808_510.76)]),
+                      lotto_req("2", 244_200.22, [punta("E.20", 0.4, 1_380_000.0)])]
+    k = calcola(SchedaGara.model_validate(s))
+    assert [(x.lotto, x.importo_calcolato) for x in k.servizi_richiesti] == [("1", 808_510.76), ("2", 1_380_000.0)]
+    assert [(f.lotto, f.importo) for f in k.fatturato_per_lotto] == [("1", 551_667.03), ("2", 244_200.22)]
+    assert not any("Servizi" in a or "Requisiti" in a for a in k.da_verificare)
+
+
+def test_requisiti_di_un_solo_lotto_su_piu_lotti_si_segnalano():
+    s = scheda_dict()
+    s["lotti"] = [{"numero": n, "descrizione": None, "cig": dato(), "voci_accessorie": [],
+                   "importo_servizio": dato(100_000.0, fonte(1, "x"))} for n in ("1", "2")]
+    s["requisiti"] = [lotto_req("1", 551_667.03)]
+    assert any("solo per il lotto 1" in a for a in calcola(SchedaGara.model_validate(s)).da_verificare)
+
+
+def test_voci_accessorie_sommate_a_parte():
+    """Caso 795324: 255.665,01 di corrispettivi + 5.000 di supporto = 260.665,01 del portale."""
+    s = scheda_dict()
+    s["lotti"][0]["importo_servizio"] = dato(255_665.01, fonte(1, "x"))
+    s["lotti"][0]["voci_accessorie"] = [{"descrizione": "attività di supporto (indagini e rilievi)",
+                                         "importo": 5_000.0, "fonte": fonte(1, "x")}]
+    k = calcola(SchedaGara.model_validate(s))
+    assert k.totale_servizio == 255_665.01 and k.totale_voci_accessorie == 5_000.0
+    assert k.totale_con_accessorie == pytest.approx(260_665.01)
+
+
+def test_termine_relativo_dei_chiarimenti_convertito_dal_codice():
+    """Caso 795324: 'almeno 10 giorni prima della scadenza' (21/12) = 11/12; il portale dice 14/12."""
+    s = scheda_dict()
+    s["scadenze"]["offerta"] = dato("2026-12-21 12:00", fonte(2, "x"))
+    s["scadenze"]["chiarimenti_relativo"] = {"giorni_prima_offerta": 10, "fonte": fonte(1, "almeno 10 giorni prima")}
+    k = calcola(SchedaGara.model_validate(s))
+    assert k.chiarimenti_calcolata == "2026-12-11"
+    # se c'è anche una data scritta diversa, si segnala
+    s["scadenze"]["chiarimenti"] = dato("2026-12-14", fonte(1, "x"))
+    assert any("verificare quale vale" in a for a in calcola(SchedaGara.model_validate(s)).da_verificare)
+
+
+def test_unico_servizio_ammesso_e_termine_relativo_hanno_la_fonte(disciplinare):
+    s = scheda_dict()
+    s["requisiti"][0]["unico_servizio_ammesso"] = dato(True, fonte(2, "Offerta tecnica: punti 70"))
+    s["scadenze"]["chiarimenti_relativo"] = {"giorni_prima_offerta": 10, "fonte": fonte(2, "Offerta economica: punti 30")}
+    campi = {c for c, _, _ in tutte_le_fonti(SchedaGara.model_validate(s))}
+    assert "requisiti[0].unico_servizio_ammesso" in campi and "scadenze.chiarimenti_relativo" in campi

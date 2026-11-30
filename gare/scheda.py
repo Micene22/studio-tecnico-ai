@@ -27,7 +27,7 @@ from gare.router_llm import Compito, Dove, RiservatoSenzaLocale, scegli
 from gare.scheda_gara import SchedaGara, schema_json, tutte_le_fonti
 
 CARTELLA_PROGETTO = Path(__file__).parent.parent
-VERSIONE_PROMPT = "scheda_v1"
+VERSIONE_PROMPT = "scheda_v2"  # v2: requisiti per lotto, voci accessorie, termini relativi, unico servizio
 COMPITO = Compito.SCHEDA_DISCIPLINARE
 
 
@@ -245,7 +245,7 @@ def riverifica(archivio, id_fonte: str, documenti: list[Documento]) -> EsitoSche
     if bando is None:
         raise SchedaNonPossibile(f"Il bando {id_fonte} non è nel database.")
     bando_id, id_corrente = bando
-    salvata = archivio.ultima_scheda(bando_id, chiave_documenti(documenti))
+    salvata = archivio.ultima_scheda(bando_id, chiave_documenti(documenti), VERSIONE_PROMPT)
     if salvata is None:
         raise SchedaNonPossibile(f"Nessuna scheda completa per {id_corrente} con questi documenti: niente da riverificare.")
     esito = EsitoScheda("completa", bando_id, id_corrente, scheda=salvata["scheda"], modello=salvata["modello"])
@@ -323,7 +323,17 @@ def in_markdown(esito: EsitoScheda, titolo_bando: str = "") -> str:
     if esito.calcoli:
         k = esito.calcoli
         r += ["", "## Calcoli (fatti dal codice)", "",
-              f"- Totale a base di gara del servizio: {_euro(k.totale_servizio)}",
+              f"- Totale a base di gara del servizio: {_euro(k.totale_servizio)}"]
+        if k.totale_voci_accessorie:
+            r.append(f"- Voci accessorie (supporto, opzioni, ...): {_euro(k.totale_voci_accessorie)} · "
+                     f"totale con le voci accessorie: {_euro(k.totale_con_accessorie)}")
+        for f in k.fatturato_per_lotto:
+            r.append(f"- Fatturato globale richiesto{' (lotto ' + f.lotto + ')' if f.lotto else ''}: {_euro(f.importo)}")
+        if k.chiarimenti_calcolata:
+            r.append(f"- Termine dei chiarimenti calcolato dal termine relativo: {k.chiarimenti_calcolata}")
+        if k.sopralluogo_calcolata:
+            r.append(f"- Termine del sopralluogo calcolato dal termine relativo: {k.sopralluogo_calcolata}")
+        r += [
               f"- Totale lavori: {_euro(k.totale_lavori)}"]
         r += [f"- Lavori {codice}: {_euro(v)}" for codice, v in sorted(k.lavori_per_id.items())]
         for s in k.servizi_richiesti:

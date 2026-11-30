@@ -41,12 +41,21 @@ class Voce(BaseModel):
     fonte: Fonte
 
 
+class VoceImporto(BaseModel):
+    descrizione: str = Field(description="es. 'attività di supporto (indagini e rilievi)', 'opzione di proroga', 'rinnovo'")
+    importo: float | None = Field(description="euro, come scritto nel testo")
+    fonte: Fonte
+
+
 class Lotto(BaseModel):
     numero: str = Field(description="es. '1'; '1' se la gara non è divisa in lotti")
     descrizione: str | None
     importo_servizio: Numero = Field(
         description="importo a base di gara del SERVIZIO (corrispettivo/onorario), in euro, al netto di IVA e oneri. "
-                    "NON l'importo dei lavori")
+                    "NON l'importo dei lavori. Senza le voci accessorie elencate a parte")
+    voci_accessorie: list[VoceImporto] = Field(
+        description="importi scritti A PARTE rispetto al corrispettivo principale: attività di supporto, indagini, "
+                    "opzioni, rinnovi, proroghe. Lista vuota se non ce ne sono")
     cig: Testo
 
 
@@ -71,11 +80,18 @@ class ServizioRichiesto(BaseModel):
     fonte: Fonte
 
 
-class Requisiti(BaseModel):
+class RequisitiLotto(BaseModel):
+    """Requisiti di capacità di UN lotto. Gara senza lotti, o requisiti uguali per tutti: un solo elemento con lotto null."""
+    lotto: str | None = Field(description="numero del lotto; null se la gara ha un solo lotto o i requisiti valgono per tutti")
     fatturato_globale: Numero = Field(description="fatturato globale minimo per servizi di ingegneria e architettura, euro")
     fatturato_periodo: Testo = Field(description="periodo del fatturato, es. 'migliori tre esercizi degli ultimi cinque'")
-    servizi: list[ServizioRichiesto] = Field(description="servizi analoghi e di punta, uno per ID opere e tipo")
-    personale: Testo = Field(description="organico o numero minimo di unità richiesto")
+    servizi: list[ServizioRichiesto] = Field(description="servizi analoghi e di punta DI QUESTO LOTTO, uno per ID opere e tipo")
+    unico_servizio_ammesso: SiNo = Field(
+        description="true se il testo ammette, in luogo dei due servizi di punta, un unico servizio di pari importo complessivo")
+    personale: Testo = Field(description="organico o numero minimo di unità richiesto per questo lotto")
+
+
+class RequisitiGenerali(BaseModel):
     giovane_professionista: SiNo = Field(description="obbligo di un giovane professionista nel raggruppamento")
     iscrizioni_abilitazioni: list[Voce] = Field(description="albi, abilitazioni, certificazioni richieste (es. CSE, antincendio)")
 
@@ -96,11 +112,21 @@ class Valutazione(BaseModel):
     soglia_sbarramento: Numero = Field(description="punteggio tecnico minimo per non essere esclusi")
 
 
+class TermineRelativo(BaseModel):
+    """Un termine scritto rispetto alla scadenza dell'offerta ('almeno 10 giorni prima'): la data la calcola il codice."""
+    giorni_prima_offerta: int | None = Field(description="numero di giorni PRIMA della scadenza dell'offerta, come scritto")
+    fonte: Fonte | None = Field(description="null solo se giorni_prima_offerta è null")
+
+
 class Scadenze(BaseModel):
     offerta: Data = Field(description="termine di presentazione delle offerte")
-    chiarimenti: Data = Field(description="termine per le richieste di chiarimento")
+    chiarimenti: Data = Field(description="termine per le richieste di chiarimento SE scritto come data; altrimenti null")
+    chiarimenti_relativo: TermineRelativo = Field(
+        description="se il termine dei chiarimenti è scritto in giorni prima della scadenza dell'offerta. NON calcolare la data")
     sopralluogo_obbligatorio: SiNo
-    sopralluogo_entro: Data
+    sopralluogo_entro: Data = Field(description="termine del sopralluogo SE scritto come data; altrimenti null")
+    sopralluogo_relativo: TermineRelativo = Field(
+        description="se il termine del sopralluogo è scritto in giorni prima della scadenza dell'offerta. NON calcolare la data")
 
 
 class Garanzie(BaseModel):
@@ -123,7 +149,9 @@ class SchedaGara(BaseModel):
     criterio_aggiudicazione: Testo = Field(description="es. 'offerta economicamente più vantaggiosa' o 'minor prezzo'")
     lotti: list[Lotto]
     id_opere: list[IdOpera] = Field(description="tutte le righe della tabella delle categorie/ID opere")
-    requisiti: Requisiti
+    requisiti: list[RequisitiLotto] = Field(
+        description="requisiti di capacità PER LOTTO: un elemento per ogni lotto che ha requisiti propri")
+    requisiti_generali: RequisitiGenerali
     valutazione: Valutazione
     scadenze: Scadenze
     garanzie: Garanzie
@@ -153,6 +181,10 @@ def schema_json() -> dict:
 def tutte_le_fonti(nodo, percorso: str = "") -> list[tuple[str, object, Fonte | None]]:
     """(percorso del campo, valore, fonte) per ogni dato della scheda che ha un valore."""
     risultati = []
+    if isinstance(nodo, TermineRelativo):
+        if nodo.giorni_prima_offerta is not None:
+            risultati.append((percorso, nodo.giorni_prima_offerta, nodo.fonte))
+        return risultati
     if isinstance(nodo, (Testo, Numero, SiNo, Data)):
         if nodo.valore is not None:
             risultati.append((percorso, nodo.valore, nodo.fonte))
