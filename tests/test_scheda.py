@@ -151,7 +151,7 @@ def test_calcoli_segnalano_le_incongruenze_senza_correggerle():
 # ---------------------------------------------------------------- costi e tetto
 
 PREZZO = Prezzo(usd_ingresso=0.30, usd_uscita=2.50)
-TETTO = Tetti(giorno=None, settimana=None, mese=10.0, cambio_usd_eur=0.9)
+TETTO = Tetti(giorno=None, settimana=None, mese=10.0, cambio_usd_eur=0.9, piano="pagamento")
 
 
 def test_costo_con_ragionamento_pagato_come_uscita_e_fascia_oltre_soglia():
@@ -288,6 +288,14 @@ def test_tetto_superato_nessuna_chiamata_scheda_da_fare(disciplinare):
     esito = esegui(archivio, client, [disciplinare])
     assert esito.stato == "da_fare" and client.chiamate == 0 and archivio.chiamate == []
     assert "Tetto" in esito.messaggio and archivio.schede[-1]["stato"] == "da_fare"
+
+
+def test_piano_gratuito_tetto_superato_la_scheda_si_fa_lo_stesso(disciplinare):
+    gratuito = Tetti(giorno=None, settimana=None, mese=10.0, cambio_usd_eur=0.9, piano="gratuito")
+    client = GeminiFinto(json.dumps(scheda_dict()))
+    esito = esegui(ArchivioFinto(spesa_mese=9.99), client, [disciplinare], tetti=gratuito)
+    assert esito.stato == "completa" and client.chiamate == 1
+    assert any("non bloccano" in a for a in esito.avvisi)
 
 
 def test_avviso_oltre_l_80_per_cento(disciplinare):

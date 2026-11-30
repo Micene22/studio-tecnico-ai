@@ -7,10 +7,11 @@
 - Periodi in ora italiana: giorno dalle 00:00, settimana dal lunedì, mese di calendario.
 - Per ogni periodo con un tetto: avviso all'80%, BLOCCO se la chiamata lo farebbe superare.
   Vale il tetto più stretto che scatta. Si sblocca alzando o togliendo il tetto dal cruscotto.
+  Col piano GRATUITO i tetti avvisano soltanto, non bloccano (costo reale 0 €).
 """
 import tomllib
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -42,10 +43,14 @@ class Prezzo:
     usd_ingresso_oltre: float | None = None
     usd_uscita_oltre: float | None = None
     verificato: str = ""
+    fonte: str = ""
+    nota: str = ""
     gratuito: LimitiGratuiti = field(default_factory=LimitiGratuiti)
 
 
-def prezzo_modello(modello: str, file: Path = FILE_PREZZI) -> Prezzo:
+def prezzo_modello(modello: str, file: Path = FILE_PREZZI, oggi: date | None = None) -> Prezzo:
+    """Il prezzo valido oggi: le [[...variazioni]] con 'dal' <= oggi sostituiscono i prezzi base (l'ultima vince)."""
+    oggi = oggi or datetime.now(FUSO).date()
     with open(file, "rb") as f:
         modelli = tomllib.load(f).get("modelli", {})
     if modello not in modelli:
@@ -53,6 +58,10 @@ def prezzo_modello(modello: str, file: Path = FILE_PREZZI) -> Prezzo:
                                   "ufficiale prima di usarlo")
     dati = dict(modelli[modello])
     gratuito = LimitiGratuiti(**dati.pop("gratuito", {}))
+    variazioni = sorted(dati.pop("variazioni", []), key=lambda v: v["dal"])
+    for v in variazioni:
+        if v["dal"] <= oggi:
+            dati.update({k: val for k, val in v.items() if k != "dal"})
     return Prezzo(**dati, gratuito=gratuito)
 
 
@@ -117,6 +126,10 @@ def controlla_tetti(spese_eur: dict[str, float], preventivo_eur: float, tetti: T
             avvisi.append(frase)
     if blocchi:
         _, frase = min(blocchi)  # il più stretto: quello con meno margine
+        if tetti.piano == "gratuito":
+            # col piano gratuito non si spende nulla: bloccare fermerebbe il lavoro senza risparmiare
+            return ControlloTetto("avviso", f"Tetto superato ({frase}), ma col piano gratuito i tetti avvisano "
+                                            "e non bloccano: costo reale 0 €.")
         return ControlloTetto("blocco", f"Tetto di spesa raggiunto ({frase}). Nessuna chiamata. "
                                         "Per continuare alza o togli il tetto dal cruscotto (Spesa API).")
     if avvisi:

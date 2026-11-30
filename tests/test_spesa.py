@@ -44,7 +44,7 @@ def test_cambio_dell_ora_legale():
 
 # ---------------------------------------------------------------- tetti
 
-TETTI = Tetti(giorno=1.0, settimana=5.0, mese=None, cambio_usd_eur=0.9)
+TETTI = Tetti(giorno=1.0, settimana=5.0, mese=None, cambio_usd_eur=0.9, piano="pagamento")
 
 
 def test_vale_il_tetto_piu_stretto_che_scatta():
@@ -53,6 +53,12 @@ def test_vale_il_tetto_piu_stretto_che_scatta():
     assert controllo.stato == "blocco" and "giornaliero" in controllo.messaggio
     # il mese non ha tetto: anche 50 € non bloccano
     assert controlla_tetti({"giorno": 0.0, "settimana": 0.0, "mese": 50.0}, 0.1, TETTI).stato == "ok"
+
+
+def test_piano_gratuito_il_tetto_superato_avvisa_e_non_blocca():
+    gratuito = Tetti(giorno=1.0, settimana=5.0, mese=None, cambio_usd_eur=0.9, piano="gratuito")
+    controllo = controlla_tetti({"giorno": 0.95, "settimana": 2.0, "mese": 0.0}, 0.10, gratuito)
+    assert controllo.stato == "avviso" and "non bloccano" in controllo.messaggio and "giornaliero" in controllo.messaggio
 
 
 def test_avviso_all_80_per_cento_del_settimanale():
@@ -136,3 +142,18 @@ def test_quote_e_stati_della_spesa():
 def test_limiti_del_piano_gratuito_non_inventati():
     limiti = prezzo_modello("gemini-2.5-flash").gratuito
     assert limiti.verificato == "" and limiti.richieste_al_giorno is None  # finché nessuno li verifica
+
+
+def test_prezzo_che_cambia_a_una_data():
+    """gemini-3.8-flash: 0,75/3,75 $ fino al 31/12/2026, 1,50/7,50 $ dal 1/1/2027 (listino del 30/11/2026)."""
+    from datetime import date
+    dicembre = prezzo_modello("gemini-3.8-flash", oggi=date(2026, 12, 31))
+    assert (dicembre.usd_ingresso, dicembre.usd_uscita) == (0.75, 3.75) and dicembre.verificato == "2026-11-30"
+    gennaio = prezzo_modello("gemini-3.8-flash", oggi=date(2027, 1, 1))
+    assert (gennaio.usd_ingresso, gennaio.usd_uscita) == (1.50, 7.50)
+
+
+def test_nessun_limite_gratuito_inventato():
+    for modello in ("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"):
+        limiti = prezzo_modello(modello).gratuito
+        assert limiti.verificato == "" and limiti.token_al_minuto is None

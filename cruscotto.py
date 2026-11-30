@@ -152,7 +152,8 @@ with destra:
                              index=0 if imp.piano == "gratuito" else 1,
                              format_func=lambda p: "Gratuito" if p == "gratuito" else "A pagamento",
                              help="Col piano gratuito i documenti riservati non vanno mai alle API")
-            st.caption("Tetti in euro (vuoto = nessun tetto). Avviso all'80%, blocco oltre il 100%.")
+            st.caption("Tetti in euro (vuoto = nessun tetto). Avviso all'80%; oltre il 100% blocco, "
+                       "ma col **piano gratuito i tetti avvisano, non bloccano**.")
             giorno = st.number_input("Tetto giornaliero (€)", min_value=0.0, value=imp.tetto_giorno_eur,
                                      step=0.5, format="%.2f", placeholder="nessun tetto")
             settimana = st.number_input("Tetto settimanale (€)", min_value=0.0, value=imp.tetto_settimana_eur,
@@ -221,7 +222,7 @@ with scheda_riepilogo:
     else:
         if spesa.piano == "gratuito":
             st.caption("Piano **gratuito**: costo reale 0 €. Qui sotto il costo *equivalente* se fosse a pagamento "
-                       "(prezzi_modelli.toml); i tetti valgono su questo.")
+                       "(prezzi_modelli.toml). **Piano gratuito: i tetti avvisano, non bloccano.**")
         else:
             st.caption("Piano **a pagamento**: costo stimato con prezzi_modelli.toml.")
         c = st.columns(3)
@@ -231,7 +232,9 @@ with scheda_riepilogo:
                 if tetto:
                     stato = spesa.stato(periodo)
                     st.progress(min(spesa.quota(periodo), 1.0), text=f"{nome}: {euro2(speso)} su {euro2(tetto)}")
-                    if stato == "superato":
+                    if stato == "superato" and spesa.piano == "gratuito":
+                        st.warning("Tetto superato: solo avviso (piano gratuito, costo reale 0 €)", icon="⚠️")
+                    elif stato == "superato":
                         st.error("Tetto raggiunto: nuove chiamate bloccate", icon="⛔")
                     elif stato == "oltre l'80%":
                         st.warning("Oltre l'80% del tetto", icon="⚠️")

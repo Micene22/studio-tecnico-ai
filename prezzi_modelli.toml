@@ -1,18 +1,53 @@
-# Prezzi dei modelli via API, in USD per milione di token.
-# Fonte: listino ufficiale https://ai.google.dev/gemini-api/docs/pricing
-# I prezzi cambiano: prima del collaudo vanno verificati e va scritta la data in 'verificato'.
+# Prezzi dei modelli via API, in USD per milione di token (tier Standard, a pagamento).
 # Il nome del modello in uso sta in .env (GEMINI_MODEL); qui deve esserci la sua riga, altrimenti niente chiamata.
 #
 # usd_uscita comprende i token di ragionamento ("thinking"), che si pagano come uscita.
-# Per i modelli con prezzo diverso oltre una certa lunghezza del testo: soglia_token, usd_ingresso_oltre, usd_uscita_oltre.
+# Prezzo diverso oltre una certa lunghezza del testo: soglia_token, usd_ingresso_oltre, usd_uscita_oltre.
+# Prezzo che cambia a una data: [[modelli."x".variazioni]] con dal = AAAA-MM-GG e i prezzi nuovi.
+# Regola: solo valori letti sulle pagine ufficiali, con fonte e data. Se un dato non è verificato resta vuoto.
+#
+# Verifica del 30/11/2026. ai.google.dev/gemini-api/docs/pricing ora rimanda (301) a aistudio.google.com/docs/pricing.
+# La pagina non riporta una data di aggiornamento.
+#
+# Limiti del piano gratuito (richieste al minuto/giorno, token al minuto): la pagina ufficiale
+# https://aistudio.google.com/docs/rate-limits NON li pubblica per i modelli Flash ("can be viewed in Google AI Studio",
+# https://aistudio.google.com/rate-limit). Restano vuoti finché non si leggono in AI Studio con la chiave del progetto.
 
+# Il Flash più recente in listino ("Our most intelligent Flash model"). La pagina non dice se è stabile o preview:
+# lo conferma models.list con la chiave vera.
+[modelli."gemini-3.8-flash"]
+usd_ingresso = 0.75
+usd_uscita = 3.75
+verificato = "2026-11-30"
+fonte = "https://aistudio.google.com/docs/pricing"
+nota = "Piano gratuito: 'Free of charge'; i dati inviati col piano gratuito sono usati per migliorare i prodotti (Yes), a pagamento no."
+
+[[modelli."gemini-3.8-flash".variazioni]]
+dal = 2027-01-01
+usd_ingresso = 1.50
+usd_uscita = 7.50
+
+[modelli."gemini-3.8-flash".gratuito]
+verificato = ""   # non pubblicati sulla pagina dei limiti: vanno letti in AI Studio
+
+# Alternativa economica, stessa pagina, testo letto per intero.
+[modelli."gemini-3.5-flash-lite"]
+usd_ingresso = 0.30
+usd_uscita = 2.50
+verificato = "2026-11-30"
+fonte = "https://aistudio.google.com/docs/pricing"
+
+[modelli."gemini-3.5-flash-lite".gratuito]
+verificato = ""
+
+# Il modello scritto finora in .env. Secondo la pagina dei prezzi è DEPRECATO e dal 1/12/2026 le richieste vanno a
+# gemini-3.5-flash-lite: dato letto solo nella parte riassunta della pagina, quindi non verificato. Prezzi lasciati
+# come prima, senza data di verifica: non usarlo.
 [modelli."gemini-2.5-flash"]
 usd_ingresso = 0.30
 usd_uscita = 2.50
-verificato = ""   # DA VERIFICARE sul listino
+verificato = ""
+nota = "Deprecato secondo il listino (da confermare); dal 1/12/2026 instradato su gemini-3.5-flash-lite."
 
-# Limiti del piano gratuito: si scrivono SOLO dopo averli verificati sulla pagina ufficiale dei limiti
-# (https://ai.google.dev/gemini-api/docs/rate-limits), con la data. Finché mancano il cruscotto mostra
-# "limite non verificato". Campi: richieste_al_minuto, richieste_al_giorno, token_al_minuto, verificato.
 [modelli."gemini-2.5-flash".gratuito]
 verificato = ""
