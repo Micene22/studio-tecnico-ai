@@ -10,3 +10,9 @@
 usd_ingresso = 0.30
 usd_uscita = 2.50
 verificato = ""   # DA VERIFICARE sul listino
+
+# Limiti del piano gratuito: si scrivono SOLO dopo averli verificati sulla pagina ufficiale dei limiti
+# (https://ai.google.dev/gemini-api/docs/rate-limits), con la data. Finché mancano il cruscotto mostra
+# "limite non verificato". Campi: richieste_al_minuto, richieste_al_giorno, token_al_minuto, verificato.
+[modelli."gemini-2.5-flash".gratuito]
+verificato = ""

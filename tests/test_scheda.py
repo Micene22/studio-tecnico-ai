@@ -6,9 +6,7 @@ from datetime import datetime
 import pytest
 
 from gare.calcoli import calcola
-from gare.costi import (
-    ConfigurazioneCosti, Prezzo, Tetto, controlla_tetto, costo_usd, prezzo_modello,
-)
+from gare.costi import ConfigurazioneCosti, Prezzo, Tetti, controlla_tetti, costo_usd, prezzo_modello
 from gare.db import file_migrazioni
 from gare.documenti import DocumentoNonLeggibile, cerca_citazione, leggi_pdf, normalizza
 from gare.llm_api import ErroreAPI, RispostaLLM
@@ -153,7 +151,7 @@ def test_calcoli_segnalano_le_incongruenze_senza_correggerle():
 # ---------------------------------------------------------------- costi e tetto
 
 PREZZO = Prezzo(usd_ingresso=0.30, usd_uscita=2.50)
-TETTO = Tetto(tetto_eur=10.0, cambio_usd_eur=0.9)
+TETTO = Tetti(giorno=None, settimana=None, mese=10.0, cambio_usd_eur=0.9)
 
 
 def test_costo_con_ragionamento_pagato_come_uscita_e_fascia_oltre_soglia():
@@ -163,20 +161,20 @@ def test_costo_con_ragionamento_pagato_come_uscita_e_fascia_oltre_soglia():
     assert costo_usd(lungo, 300_000, 0) == pytest.approx(0.75)
 
 
+def mese(speso):
+    return {"giorno": 0.0, "settimana": 0.0, "mese": speso}
+
+
 def test_tetto_ok_avviso_blocco():
-    assert controlla_tetto(1.0, 1.0, TETTO).stato == "ok"
-    assert controlla_tetto(7.5, 0.6, TETTO).stato == "avviso"
-    blocco = controlla_tetto(9.8, 0.5, TETTO)
+    assert controlla_tetti(mese(1.0), 1.0, TETTO).stato == "ok"
+    assert controlla_tetti(mese(7.5), 0.6, TETTO).stato == "avviso"
+    blocco = controlla_tetti(mese(9.8), 0.5, TETTO)
     assert blocco.stato == "blocco" and "9.80" in blocco.messaggio and "10.00" in blocco.messaggio
 
 
-def test_prezzo_mancante_e_tetto_non_configurato(tmp_path, monkeypatch):
+def test_prezzo_mancante():
     with pytest.raises(ConfigurazioneCosti, match="non ha un prezzo"):
         prezzo_modello("modello-inesistente")
-    monkeypatch.setenv("SPESA_API_MENSILE_MAX_EUR", "")
-    monkeypatch.setenv("CAMBIO_USD_EUR", "0.9")
-    with pytest.raises(ConfigurazioneCosti, match="SPESA_API_MENSILE_MAX_EUR"):
-        Tetto.da_env()
 
 
 # ---------------------------------------------------------------- flusso completo, LLM simulato
@@ -225,8 +223,9 @@ class ArchivioFinto:
             if s["stato"] == "completa" and (s["bando_id"], s["chiave"]) == (bando_id, chiave):
                 s["stato"] = "sostituita"
 
-    def spesa_mese_eur(self):
-        return self.spesa + sum(c["eur"] for c in self.chiamate)
+    def spese_periodi(self, inizi):
+        totale = self.spesa + sum(c["eur"] for c in self.chiamate)
+        return {periodo: totale for periodo in inizi}
 
     def registra_chiamata(self, compito, modello, versione, bando_id, tin, tout, tthink, usd, tetto, secondi, esito, errore):
         self.chiamate.append({"compito": compito, "tin": tin, "tout": tout, "tthink": tthink, "usd": usd,
@@ -241,8 +240,7 @@ class ArchivioFinto:
 
 
 def esegui(archivio, client, documenti, **kw):
-    parametri = dict(profilo_hardware="standard", piano_pagamento=False, tetto=TETTO, prezzo=PREZZO,
-                     max_token_uscita=36_000)
+    parametri = dict(profilo_hardware="standard", tetti=TETTO, prezzo=PREZZO, max_token_uscita=36_000)
     return prepara_scheda(archivio, client, "800344-2026", documenti, **(parametri | kw))
 
 
@@ -281,8 +279,7 @@ def test_stessi_documenti_nessuna_seconda_chiamata_forza_la_rifa(disciplinare):
 
 def test_scheda_sulla_versione_corrente_del_bando(disciplinare):
     esito = prepara_scheda(ArchivioFinto(), GeminiFinto(json.dumps(scheda_dict())), "773201-2026", [disciplinare],
-                           profilo_hardware="standard", piano_pagamento=False, tetto=TETTO, prezzo=PREZZO,
-                           max_token_uscita=36_000)
+                           profilo_hardware="standard", tetti=TETTO, prezzo=PREZZO, max_token_uscita=36_000)
     assert esito.id_fonte == "800344-2026" and "versione più recente" in esito.avvisi[0]
 
 
@@ -337,7 +334,7 @@ def test_documento_riservato_mai_alle_api(disciplinare):
 def test_bando_non_nel_database(disciplinare):
     with pytest.raises(SchedaNonPossibile, match="non è nel database"):
         prepara_scheda(ArchivioFinto(), GeminiFinto("{}"), "1-2026", [disciplinare], profilo_hardware="standard",
-                       piano_pagamento=False, tetto=TETTO, prezzo=PREZZO, max_token_uscita=1)
+                       tetti=TETTO, prezzo=PREZZO, max_token_uscita=1)
 
 
 def test_chiave_documenti_indipendente_dall_ordine(tmp_path, disciplinare):

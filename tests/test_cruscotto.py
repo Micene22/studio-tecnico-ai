@@ -156,7 +156,7 @@ def test_giudizio_in_una_parola():
 
 
 def test_riepilogo_conteggi():
-    r = dati.riepiloga(GARE, None, OGGI, spesa_mese_eur=0.0)
+    r = dati.riepiloga(GARE, None, OGGI)
     assert (r.totale, r.passano, r.pertinenti, r.non_pertinenti, r.da_valutare) == (7, 6, 3, 1, 2)
     assert r.scadono_7_giorni == 1  # 'pert' scade il 5/12; 'scaduta' non conta
 

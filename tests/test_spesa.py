@@ -1,0 +1,138 @@
+"""Tetti di spesa per periodo, confini di giorno/settimana/mese in ora italiana, impostazioni locali vs .env."""
+import json
+from datetime import datetime, timezone
+
+import pytest
+
+from gare import cruscotto_dati as dati
+from gare import impostazioni
+from gare.costi import FUSO, Tetti, controlla_tetti, inizi_periodi, prezzo_modello
+
+# ---------------------------------------------------------------- periodi
+
+
+def test_inizi_dei_periodi_in_ora_italiana():
+    # mercoledì 3 dicembre 2026, 15:20 a Roma
+    inizi = inizi_periodi(datetime(2026, 12, 3, 15, 20, tzinfo=FUSO))
+    assert inizi["giorno"] == datetime(2026, 12, 3, 0, 0, tzinfo=FUSO)
+    assert inizi["settimana"] == datetime(2026, 11, 30, 0, 0, tzinfo=FUSO)  # lunedì
+    assert inizi["mese"] == datetime(2026, 12, 1, 0, 0, tzinfo=FUSO)
+
+
+def test_mezzanotte_italiana_non_e_mezzanotte_utc():
+    # 30/11 ore 23:30 UTC = 1/12 ore 00:30 a Roma: è già il nuovo giorno, la nuova settimana? (no: martedì) e il nuovo mese
+    inizi = inizi_periodi(datetime(2026, 11, 30, 23, 30, tzinfo=timezone.utc))
+    assert inizi["giorno"] == datetime(2026, 12, 1, 0, 0, tzinfo=FUSO)
+    assert inizi["mese"] == datetime(2026, 12, 1, 0, 0, tzinfo=FUSO)
+    assert inizi["settimana"] == datetime(2026, 11, 30, 0, 0, tzinfo=FUSO)
+
+
+def test_lunedi_e_primo_del_mese():
+    lunedi = inizi_periodi(datetime(2026, 11, 30, 0, 0, tzinfo=FUSO))  # lunedì 30 novembre, mezzanotte
+    assert lunedi["settimana"] == lunedi["giorno"] == datetime(2026, 11, 30, tzinfo=FUSO)
+    domenica = inizi_periodi(datetime(2026, 11, 29, 23, 59, tzinfo=FUSO))
+    assert domenica["settimana"] == datetime(2026, 11, 23, tzinfo=FUSO)
+    assert domenica["mese"] == datetime(2026, 11, 1, tzinfo=FUSO)
+
+
+def test_cambio_dell_ora_legale():
+    # domenica 29 marzo 2026: ora legale. L'inizio del giorno resta mezzanotte (UTC+1), non le 01:00
+    inizi = inizi_periodi(datetime(2026, 3, 29, 12, 0, tzinfo=FUSO))
+    assert inizi["giorno"].utcoffset().total_seconds() == 3600
+    assert inizi["giorno"].hour == 0
+
+
+# ---------------------------------------------------------------- tetti
+
+TETTI = Tetti(giorno=1.0, settimana=5.0, mese=None, cambio_usd_eur=0.9)
+
+
+def test_vale_il_tetto_piu_stretto_che_scatta():
+    spese = {"giorno": 0.95, "settimana": 2.0, "mese": 50.0}
+    controllo = controlla_tetti(spese, 0.10, TETTI)
+    assert controllo.stato == "blocco" and "giornaliero" in controllo.messaggio
+    # il mese non ha tetto: anche 50 € non bloccano
+    assert controlla_tetti({"giorno": 0.0, "settimana": 0.0, "mese": 50.0}, 0.1, TETTI).stato == "ok"
+
+
+def test_avviso_all_80_per_cento_del_settimanale():
+    controllo = controlla_tetti({"giorno": 0.0, "settimana": 3.9, "mese": 0.0}, 0.2, TETTI)
+    assert controllo.stato == "avviso" and "settimanale" in controllo.messaggio
+
+
+def test_nessun_tetto_nessun_blocco():
+    libero = Tetti(None, None, None, 0.9)
+    assert controlla_tetti({"giorno": 1000.0, "settimana": 1000.0, "mese": 1000.0}, 100.0, libero).stato == "ok"
+
+
+# ---------------------------------------------------------------- impostazioni locali
+
+@pytest.fixture
+def ambiente(monkeypatch):
+    for nome in ("SPESA_API_MENSILE_MAX_EUR", "CAMBIO_USD_EUR", "GEMINI_PIANO_PAGAMENTO"):
+        monkeypatch.setenv(nome, "")
+    return monkeypatch
+
+
+def test_predefiniti_piano_gratuito_e_cambio_da_aggiornare(tmp_path, ambiente):
+    imp = impostazioni.carica(tmp_path / "manca.json")
+    assert imp.piano == "gratuito" and not imp.piano_pagamento
+    assert imp.cambio_usd_eur == 0.92 and imp.cambio_da_aggiornare
+    assert (imp.tetto_giorno_eur, imp.tetto_settimana_eur, imp.tetto_mese_eur) == (None, None, None)
+
+
+def test_il_env_e_solo_il_valore_di_partenza(tmp_path, ambiente):
+    ambiente.setenv("SPESA_API_MENSILE_MAX_EUR", "20")
+    ambiente.setenv("CAMBIO_USD_EUR", "0,95")
+    imp = impostazioni.carica(tmp_path / "manca.json")
+    assert imp.tetto_mese_eur == 20 and imp.cambio_usd_eur == 0.95 and imp.origini["tetto_mese_eur"] == ".env"
+    assert not imp.cambio_da_aggiornare
+
+
+def test_le_impostazioni_hanno_la_precedenza_anche_quando_tolgono_un_tetto(tmp_path, ambiente):
+    ambiente.setenv("SPESA_API_MENSILE_MAX_EUR", "20")
+    ambiente.setenv("GEMINI_PIANO_PAGAMENTO", "true")
+    file = tmp_path / "impostazioni.json"
+    impostazioni.salva(impostazioni.Impostazioni(tetto_giorno_eur=1.5, tetto_mese_eur=None, piano="gratuito",
+                                                 cambio_usd_eur=0.93), file)
+    imp = impostazioni.carica(file)
+    assert imp.tetto_mese_eur is None and imp.origini["tetto_mese_eur"] == "impostazioni"  # tolto dal cruscotto
+    assert imp.tetto_giorno_eur == 1.5 and imp.piano == "gratuito" and imp.cambio_usd_eur == 0.93
+    assert json.loads(file.read_text(encoding="utf-8"))["piano"] == "gratuito"
+
+
+def test_valori_non_validi_rifiutati_e_file_rovinato(tmp_path, ambiente):
+    with pytest.raises(ValueError):
+        impostazioni.salva(impostazioni.Impostazioni(piano="premium"), tmp_path / "x.json")
+    with pytest.raises(ValueError):
+        impostazioni.salva(impostazioni.Impostazioni(tetto_giorno_eur=-1), tmp_path / "x.json")
+    rovinato = tmp_path / "rovinato.json"
+    rovinato.write_text("{non json", encoding="utf-8")
+    assert impostazioni.carica(rovinato).piano == "gratuito"
+
+
+def test_piano_gratuito_blocca_i_riservati(tmp_path, ambiente, monkeypatch):
+    from gare import segreti
+    from gare.llm_api import ConfigGemini
+
+    monkeypatch.setattr(segreti, "leggi_chiave", lambda f="gemini": segreti.Chiave("AIza" + "x" * 35, "keyring"))
+    file = tmp_path / "impostazioni.json"
+    monkeypatch.setattr(impostazioni, "FILE_IMPOSTAZIONI", file)
+    impostazioni.salva(impostazioni.Impostazioni(piano="gratuito"), file)
+    assert ConfigGemini.da_env().piano_pagamento is False
+    impostazioni.salva(impostazioni.Impostazioni(piano="pagamento"), file)
+    assert ConfigGemini.da_env().piano_pagamento is True
+
+
+# ---------------------------------------------------------------- cruscotto
+
+def test_quote_e_stati_della_spesa():
+    s = dati.Spesa({"giorno": 0.9, "settimana": 1.0, "mese": 2.0}, {}, {"giorno": 1.0, "settimana": 1.0, "mese": None},
+                   "gratuito", 0.92, True)
+    assert s.stato("giorno") == "oltre l'80%" and s.stato("settimana") == "superato"
+    assert s.stato("mese") == "nessun tetto" and s.quota("mese") is None
+
+
+def test_limiti_del_piano_gratuito_non_inventati():
+    limiti = prezzo_modello("gemini-2.5-flash").gratuito
+    assert limiti.verificato == "" and limiti.richieste_al_giorno is None  # finché nessuno li verifica

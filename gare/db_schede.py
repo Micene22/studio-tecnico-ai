@@ -3,7 +3,7 @@ import json
 from dataclasses import asdict
 
 from gare.calcoli import Calcoli
-from gare.costi import Tetto
+from gare.costi import Tetti
 from gare.documenti import Documento
 from gare.scheda_gara import SchedaGara
 
@@ -61,21 +61,29 @@ class ArchivioSchede:
             (bando_id, chiave, modello, versione_prompt),
         )
 
-    def spesa_mese_eur(self) -> float:
-        riga = self.conn.execute(
-            "SELECT COALESCE(SUM(costo_eur), 0) FROM chiamate_api WHERE creato >= date_trunc('month', now())"
-        ).fetchone()
-        return float(riga[0])
+    def spese_periodi(self, inizi: dict) -> dict[str, float]:
+        """Costo equivalente in EUR per periodo (giorno, settimana, mese), dagli inizi in ora italiana."""
+        return {periodo: float(self.conn.execute(
+            "SELECT COALESCE(SUM(costo_eur), 0) FROM chiamate_api WHERE creato >= %s", (inizio,)).fetchone()[0])
+            for periodo, inizio in inizi.items()}
+
+    def uso_dal(self, inizio) -> dict:
+        """Chiamate e token da un istante (per l'uso del giorno e i limiti del piano gratuito)."""
+        r = self.conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(token_ingresso), 0), COALESCE(SUM(token_uscita + token_ragionamento), 0),"
+            " COALESCE(SUM(costo_eur) FILTER (WHERE piano = 'pagamento'), 0)"
+            " FROM chiamate_api WHERE creato >= %s", (inizio,)).fetchone()
+        return {"chiamate": r[0], "token_ingresso": int(r[1]), "token_uscita": int(r[2]), "costo_reale_eur": float(r[3])}
 
     def registra_chiamata(self, compito: str, modello: str, versione_prompt: str, bando_id: int | None,
                           token_ingresso: int, token_uscita: int, token_ragionamento: int, costo_usd: float,
-                          tetto: Tetto, secondi: float, esito: str, errore: str | None) -> int:
+                          tetti: Tetti, secondi: float, esito: str, errore: str | None) -> int:
         return self.conn.execute(
             "INSERT INTO chiamate_api (compito, modello, versione_prompt, bando_id, token_ingresso, token_uscita,"
-            " token_ragionamento, costo_usd, costo_eur, cambio_usd_eur, secondi, esito, errore)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+            " token_ragionamento, costo_usd, costo_eur, cambio_usd_eur, secondi, esito, errore, piano)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
             (compito, modello, versione_prompt, bando_id, token_ingresso, token_uscita, token_ragionamento,
-             costo_usd, tetto.in_eur(costo_usd), tetto.cambio_usd_eur, secondi, esito, errore),
+             costo_usd, tetti.in_eur(costo_usd), tetti.cambio_usd_eur, secondi, esito, errore, tetti.piano),
         ).fetchone()[0]
 
     def salva_scheda(self, bando_id: int, chiave: str, modello: str, versione_prompt: str, stato: str, *,

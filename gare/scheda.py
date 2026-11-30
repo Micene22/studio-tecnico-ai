@@ -20,7 +20,7 @@ from dotenv import load_dotenv
 from pydantic import ValidationError
 
 from gare.calcoli import Calcoli, calcola
-from gare.costi import ConfigurazioneCosti, Prezzo, Tetto, controlla_tetto, costo_usd, prezzo_modello
+from gare.costi import ConfigurazioneCosti, Prezzo, Tetti, controlla_tetti, costo_usd, inizi_periodi, prezzo_modello
 from gare.documenti import Documento, DocumentoNonLeggibile, cerca_citazione, leggi_pdf
 from gare.llm_api import ClientLLM, ErroreAPI, RiservatoSuPianoGratuito, controlla_riservatezza
 from gare.router_llm import Compito, Dove, RiservatoSenzaLocale, scegli
@@ -96,7 +96,7 @@ class EsitoScheda:
 
 
 def prepara_scheda(archivio, client: ClientLLM, id_fonte: str, documenti: list[Documento], *,
-                   profilo_hardware: str, piano_pagamento: bool, tetto: Tetto, prezzo: Prezzo,
+                   profilo_hardware: str, tetti: Tetti, prezzo: Prezzo,
                    max_token_uscita: int, forza: bool = False,
                    versione_prompt: str = VERSIONE_PROMPT) -> EsitoScheda:
     riservato = any(d.riservato for d in documenti)
@@ -108,7 +108,7 @@ def prepara_scheda(archivio, client: ClientLLM, id_fonte: str, documenti: list[D
         raise SchedaNonPossibile(f"Profilo '{profilo_hardware}': la scheda del disciplinare in locale non è supportata "
                                  "(il modello locale non ha il contesto per un disciplinare). Nessun ripiego sulle API.")
     try:
-        controlla_riservatezza(riservato, piano_pagamento)
+        controlla_riservatezza(riservato, tetti.piano == "pagamento")
     except RiservatoSuPianoGratuito as e:
         raise SchedaNonPossibile(str(e)) from e
 
@@ -149,8 +149,8 @@ def prepara_scheda(archivio, client: ClientLLM, id_fonte: str, documenti: list[D
         token_previsti = client.conta_token(istruzioni, testo)
     except ErroreAPI as e:
         return da_fare(f"Conteggio dei token non riuscito: {e}")
-    preventivo_eur = tetto.in_eur(costo_usd(prezzo, token_previsti, max_token_uscita))
-    controllo = controlla_tetto(archivio.spesa_mese_eur(), preventivo_eur, tetto)
+    preventivo_eur = tetti.in_eur(costo_usd(prezzo, token_previsti, max_token_uscita))
+    controllo = controlla_tetti(archivio.spese_periodi(inizi_periodi()), preventivo_eur, tetti)
     if controllo.stato == "blocco":
         return da_fare(controllo.messaggio)
     if controllo.stato == "avviso":
@@ -164,7 +164,7 @@ def prepara_scheda(archivio, client: ClientLLM, id_fonte: str, documenti: list[D
             risposta = client.genera(istruzioni, testo, schema)
         except ErroreAPI as e:
             secondi = round(time.perf_counter() - inizio, 2)
-            archivio.registra_chiamata(COMPITO.value, modello, versione_prompt, bando_id, 0, 0, 0, 0.0, tetto,
+            archivio.registra_chiamata(COMPITO.value, modello, versione_prompt, bando_id, 0, 0, 0, 0.0, tetti,
                                        secondi, "errore", str(e))
             return da_fare(str(e))
         secondi = round(time.perf_counter() - inizio, 2)
@@ -174,7 +174,7 @@ def prepara_scheda(archivio, client: ClientLLM, id_fonte: str, documenti: list[D
         c.token_uscita += risposta.token_uscita
         c.token_ragionamento += risposta.token_ragionamento
         c.usd += usd
-        c.eur += tetto.in_eur(usd)
+        c.eur += tetti.in_eur(usd)
         c.secondi += secondi
         c.chiamate += 1
         try:
@@ -182,12 +182,12 @@ def prepara_scheda(archivio, client: ClientLLM, id_fonte: str, documenti: list[D
         except ValidationError as e:
             ultimo_errore = f"risposta non conforme allo schema: {str(e).splitlines()[0]}"
             archivio.registra_chiamata(COMPITO.value, modello, versione_prompt, bando_id, risposta.token_ingresso,
-                                       risposta.token_uscita, risposta.token_ragionamento, usd, tetto, secondi,
+                                       risposta.token_uscita, risposta.token_ragionamento, usd, tetti, secondi,
                                        "errore", ultimo_errore[:1000])
             continue
         chiamata_id = archivio.registra_chiamata(
             COMPITO.value, modello, versione_prompt, bando_id, risposta.token_ingresso, risposta.token_uscita,
-            risposta.token_ragionamento, usd, tetto, secondi, "ok", None)
+            risposta.token_ragionamento, usd, tetti, secondi, "ok", None)
         break
     else:
         return da_fare(f"Dopo 2 tentativi: {ultimo_errore}")
@@ -285,17 +285,18 @@ def main():
     load_dotenv(CARTELLA_PROGETTO / ".env")
     try:
         documenti = [leggi_pdf(f, lettera=chr(ord("A") + i), riservato=a.riservato) for i, f in enumerate(a.file)]
-        tetto, prezzo = Tetto.da_env(), prezzo_modello(config.modello)
+        from gare import impostazioni
+
+        tetti, prezzo = Tetti.da_impostazioni(impostazioni.carica()), prezzo_modello(config.modello)
         with connetti() as conn:
             applica_migrazioni(conn)
             archivio = ArchivioSchede(conn)
             esito = prepara_scheda(
                 archivio, ClientGemini(config), a.id_fonte, documenti,
-                profilo_hardware=os.getenv("PROFILO_HARDWARE", "standard"), piano_pagamento=config.piano_pagamento,
-                tetto=tetto, prezzo=prezzo, max_token_uscita=config.max_token_uscita + config.budget_ragionamento,
+                profilo_hardware=os.getenv("PROFILO_HARDWARE", "standard"), tetti=tetti, prezzo=prezzo, max_token_uscita=config.max_token_uscita + config.budget_ragionamento,
                 forza=a.forza)
             titolo = archivio.titolo_bando(esito.bando_id)
-    except (DocumentoNonLeggibile, SchedaNonPossibile, ConfigurazioneCosti, DatabaseNonDisponibile) as e:
+    except (DocumentoNonLeggibile, SchedaNonPossibile, ConfigurazioneCosti, DatabaseNonDisponibile, ValueError) as e:
         print(f"ERRORE: {e}", file=sys.stderr)
         sys.exit(2)
     except psycopg.Error as e:

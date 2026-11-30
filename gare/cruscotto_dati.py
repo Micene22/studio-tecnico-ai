@@ -108,8 +108,6 @@ class Riepilogo:
     non_pertinenti: int = 0
     da_valutare: int = 0
     scadono_7_giorni: int = 0
-    spesa_mese_eur: float = 0.0
-    tetto_eur: float | None = None
 
 
 @dataclass
@@ -172,8 +170,7 @@ class Gara:
         return lotti_in_fascia(b, profilo)
 
 
-def riepiloga(gare: list[Gara], ultima: UltimaRicerca | None, oggi: date, spesa_mese_eur: float = 0.0,
-              tetto_eur: float | None = None) -> Riepilogo:
+def riepiloga(gare: list[Gara], ultima: UltimaRicerca | None, oggi: date) -> Riepilogo:
     passano = [g for g in gare if g.passa]
     return Riepilogo(
         ultima=ultima, totale=len(gare), passano=len(passano),
@@ -181,7 +178,6 @@ def riepiloga(gare: list[Gara], ultima: UltimaRicerca | None, oggi: date, spesa_
         non_pertinenti=sum(g.giudizio == "non pertinente" for g in passano),
         da_valutare=sum(g.giudizio == "da valutare" for g in passano),
         scadono_7_giorni=sum(1 for g in passano if (d := g.giorni_mancanti(oggi)) is not None and 0 <= d <= 7),
-        spesa_mese_eur=spesa_mese_eur, tetto_eur=tetto_eur,
     )
 
 
@@ -256,13 +252,44 @@ def leggi_ultima_ricerca(conn) -> UltimaRicerca | None:
     return UltimaRicerca(*locale)
 
 
-def leggi_spesa_mese(conn) -> float:
-    r = conn.execute("SELECT to_regclass('public.chiamate_api')").fetchone()
-    if r[0] is None:  # migrazione 003 non ancora applicata
-        return 0.0
+@dataclass
+class Spesa:
+    """Costo equivalente per periodo, uso del giorno e tetti (dalle impostazioni del cruscotto)."""
+    spese_eur: dict[str, float]
+    uso_giorno: dict
+    tetti: dict[str, float | None]
+    piano: str
+    cambio_usd_eur: float
+    cambio_da_aggiornare: bool
+
+    def quota(self, periodo: str) -> float | None:
+        """Frazione del tetto già usata (None = nessun tetto)."""
+        tetto = self.tetti.get(periodo)
+        return None if not tetto else self.spese_eur.get(periodo, 0.0) / tetto
+
+    def stato(self, periodo: str) -> str:
+        q = self.quota(periodo)
+        if q is None:
+            return "nessun tetto"
+        return "superato" if q >= 1 else "oltre l'80%" if q >= 0.8 else "ok"
+
+
+def leggi_spesa(conn, imp, ora: datetime | None = None) -> Spesa:
+    from gare.costi import inizi_periodi
+
+    inizi = inizi_periodi(ora)
+    tetti = {"giorno": imp.tetto_giorno_eur, "settimana": imp.tetto_settimana_eur, "mese": imp.tetto_mese_eur}
+    vuoto = Spesa({p: 0.0 for p in inizi}, {"chiamate": 0, "token_ingresso": 0, "token_uscita": 0,
+                                           "costo_reale_eur": 0.0},
+                  tetti, imp.piano, imp.cambio_usd_eur, imp.cambio_da_aggiornare)
+    if conn.execute("SELECT to_regclass('public.chiamate_api')").fetchone()[0] is None:
+        return vuoto  # migrazione 003 non ancora applicata
     from gare.db_schede import ArchivioSchede
 
-    return ArchivioSchede(conn).spesa_mese_eur()
+    archivio = ArchivioSchede(conn)
+    vuoto.spese_eur = archivio.spese_periodi(inizi)
+    vuoto.uso_giorno = archivio.uso_dal(inizi["giorno"])
+    return vuoto
 
 
 @dataclass
@@ -295,10 +322,11 @@ def leggi_versioni(conn, id_procedura: str) -> list[Versione]:
     return [Versione(*r) for r in righe]
 
 
-def leggi_tetto() -> float | None:
-    from gare.costi import ConfigurazioneCosti, Tetto
+def limiti_gratuiti(modello: str):
+    """Limiti del piano gratuito da prezzi_modelli.toml, o None se il modello non c'è."""
+    from gare.costi import ConfigurazioneCosti, prezzo_modello
 
     try:
-        return Tetto.da_env().tetto_eur
+        return prezzo_modello(modello).gratuito
     except ConfigurazioneCosti:
         return None

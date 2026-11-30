@@ -9,7 +9,7 @@ import pandas as pd
 import streamlit as st
 
 from gare import cruscotto_dati as dati
-from gare import segreti
+from gare import impostazioni, segreti
 from gare.cerca import euro
 from gare.db import DatabaseNonDisponibile, connetti
 from gare.ricerca_fondo import Ricerca
@@ -31,7 +31,7 @@ OGGI = date.today()
 @st.cache_resource(ttl=120, show_spinner="Leggo il database…")  # niente pickle: regge le ricariche del codice
 def carica():
     with connetti() as conn:
-        return dati.leggi_gare(conn), dati.leggi_ultima_ricerca(conn), dati.leggi_spesa_mese(conn)
+        return dati.leggi_gare(conn), dati.leggi_ultima_ricerca(conn), dati.leggi_spesa(conn, impostazioni.carica())
 
 
 @st.cache_resource(ttl=60, show_spinner=False)
@@ -51,6 +51,12 @@ def ricerca() -> Ricerca:
     return Ricerca()  # una per tutto il server: una sola ricerca alla volta
 
 
+def modello_gemini() -> str:
+    import os
+
+    return os.getenv("GEMINI_MODEL", "").strip()
+
+
 def euro2(v: float) -> str:
     return f"{v:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
 
@@ -65,9 +71,9 @@ errore_db = None
 try:
     gare, ultima, spesa = carica()
 except DatabaseNonDisponibile as e:
-    gare, ultima, spesa, errore_db = [], None, 0.0, str(e)
+    gare, ultima, spesa, errore_db = [], None, None, str(e)
 except Exception as e:  # il cruscotto non deve mai mostrare un traceback
-    gare, ultima, spesa, errore_db = [], None, 0.0, f"Errore nella lettura del database: {type(e).__name__}: {e}"
+    gare, ultima, spesa, errore_db = [], None, None, f"Errore nella lettura del database: {type(e).__name__}: {e}"
 
 st.title("Gare d'appalto")
 st.caption(f"Servizi di ingegneria e architettura · profilo: {profilo.nome} ({nome_profilo}) · {OGGI:%d/%m/%Y}")
@@ -138,6 +144,39 @@ with destra:
         st.caption("La chiave resta nel Gestore credenziali di Windows di questo PC: non va in file, "
                    "nel codice o nel database. A schermo solo mascherata.")
 
+    with st.container(border=True):
+        st.markdown("##### Spesa API")
+        imp = impostazioni.carica()
+        with st.form("impostazioni_spesa", border=False):
+            piano = st.radio("Piano della chiave", ["gratuito", "pagamento"], horizontal=True,
+                             index=0 if imp.piano == "gratuito" else 1,
+                             format_func=lambda p: "Gratuito" if p == "gratuito" else "A pagamento",
+                             help="Col piano gratuito i documenti riservati non vanno mai alle API")
+            st.caption("Tetti in euro (vuoto = nessun tetto). Avviso all'80%, blocco oltre il 100%.")
+            giorno = st.number_input("Tetto giornaliero (€)", min_value=0.0, value=imp.tetto_giorno_eur,
+                                     step=0.5, format="%.2f", placeholder="nessun tetto")
+            settimana = st.number_input("Tetto settimanale (€)", min_value=0.0, value=imp.tetto_settimana_eur,
+                                        step=1.0, format="%.2f", placeholder="nessun tetto")
+            mese = st.number_input("Tetto mensile (€)", min_value=0.0, value=imp.tetto_mese_eur,
+                                   step=1.0, format="%.2f", placeholder="nessun tetto")
+            cambio = st.number_input("Cambio USD → EUR", min_value=0.01, value=imp.cambio_usd_eur, step=0.01,
+                                     format="%.4f")
+            if imp.cambio_da_aggiornare:
+                st.caption("⚠ Cambio indicativo: da aggiornare")
+            if st.form_submit_button("Salva", use_container_width=True, type="primary"):
+                try:
+                    impostazioni.salva(impostazioni.Impostazioni(
+                        tetto_giorno_eur=giorno or None, tetto_settimana_eur=settimana or None,
+                        tetto_mese_eur=mese or None, piano=piano, cambio_usd_eur=cambio))
+                    st.session_state["msg_spesa"] = ("ok", "Impostazioni salvate.")
+                    carica.clear()
+                except ValueError as e:
+                    st.session_state["msg_spesa"] = ("errore", str(e))
+                st.rerun()
+        if msg := st.session_state.pop("msg_spesa", None):
+            (st.success if msg[0] == "ok" else st.error)(msg[1])
+        st.caption("Salvate in .cruscotto/impostazioni.json, su questo PC; valgono prima del .env.")
+
 # ---------------------------------------------------------------- area principale
 
 with principale:
@@ -152,7 +191,7 @@ with scheda_riepilogo:
         with colonna:
             mostra_semaforo(s)
 
-    r = dati.riepiloga(gare, ultima, OGGI, spesa, dati.leggi_tetto())
+    r = dati.riepiloga(gare, ultima, OGGI)
     st.divider()
     st.markdown("##### Ultima ricerca")
     if r.ultima is None:
@@ -176,12 +215,38 @@ with scheda_riepilogo:
     c[2].metric("Da valutare", r.da_valutare, help="LM Studio spento o risposta non valida: si riprovano alla prossima ricerca")
     c[3].metric("Scadono entro 7 giorni", r.scadono_7_giorni)
 
-    st.markdown("##### Spesa API del mese")
-    if r.tetto_eur:
-        st.progress(min(r.spesa_mese_eur / r.tetto_eur, 1.0),
-                    text=f"{euro2(r.spesa_mese_eur)} su un tetto di {euro2(r.tetto_eur)}")
+    st.markdown("##### Spesa API")
+    if spesa is None:
+        st.markdown("Non disponibile senza database.")
     else:
-        st.markdown(f"{euro2(r.spesa_mese_eur)} · tetto non impostato (SPESA_API_MENSILE_MAX_EUR in .env)")
+        if spesa.piano == "gratuito":
+            st.caption("Piano **gratuito**: costo reale 0 €. Qui sotto il costo *equivalente* se fosse a pagamento "
+                       "(prezzi_modelli.toml); i tetti valgono su questo.")
+        else:
+            st.caption("Piano **a pagamento**: costo stimato con prezzi_modelli.toml.")
+        c = st.columns(3)
+        for colonna, periodo, nome in zip(c, ("giorno", "settimana", "mese"), ("Oggi", "Settimana", "Mese")):
+            with colonna:
+                speso, tetto = spesa.spese_eur.get(periodo, 0.0), spesa.tetti.get(periodo)
+                if tetto:
+                    stato = spesa.stato(periodo)
+                    st.progress(min(spesa.quota(periodo), 1.0), text=f"{nome}: {euro2(speso)} su {euro2(tetto)}")
+                    if stato == "superato":
+                        st.error("Tetto raggiunto: nuove chiamate bloccate", icon="⛔")
+                    elif stato == "oltre l'80%":
+                        st.warning("Oltre l'80% del tetto", icon="⚠️")
+                else:
+                    st.markdown(f"**{nome}:** {euro2(speso)}  \n<small>nessun tetto</small>", unsafe_allow_html=True)
+        u = spesa.uso_giorno
+        limiti = dati.limiti_gratuiti(modello_gemini())
+        testo_limiti = "limiti del piano gratuito: non verificati"
+        if limiti and limiti.verificato:
+            parti = [f"{v} {n}" for n, v in (("richieste/min", limiti.richieste_al_minuto),
+                                              ("richieste/giorno", limiti.richieste_al_giorno),
+                                              ("token/min", limiti.token_al_minuto)) if v]
+            testo_limiti = f"limiti del piano gratuito: {', '.join(parti)} (verificati il {limiti.verificato})"
+        st.caption(f"Uso di oggi: {u['chiamate']} chiamate, {u['token_ingresso']:,} token in ingresso, "
+                   f"{u['token_uscita']:,} in uscita · {testo_limiti}".replace(",", "."))
 
     st.divider()
     st.markdown("##### Cerca gare ora")

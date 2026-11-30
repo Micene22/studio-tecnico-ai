@@ -52,6 +52,7 @@ class ConfigGemini:
 
     @classmethod
     def da_env(cls) -> "ConfigGemini":
+        from gare import impostazioni
         from gare.segreti import leggi_chiave
 
         load_dotenv(Path(__file__).parent.parent / ".env")
@@ -68,7 +69,7 @@ class ConfigGemini:
             modello=modello,
             budget_ragionamento=int(os.getenv("GEMINI_BUDGET_RAGIONAMENTO", "4096")),
             max_token_uscita=int(os.getenv("GEMINI_MAX_TOKEN_USCITA", "32768")),
-            piano_pagamento=os.getenv("GEMINI_PIANO_PAGAMENTO", "false").strip().lower() in {"true", "1", "si", "sì"},
+            piano_pagamento=impostazioni.carica().piano_pagamento,  # dal cruscotto (precedenza sul .env)
         )
 
 

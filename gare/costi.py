@@ -1,23 +1,37 @@
-"""Costo delle chiamate alle API e tetto di spesa mensile.
+"""Costo delle chiamate alle API e tetti di spesa per giorno, settimana e mese.
 
 - Prezzi in prezzi_modelli.toml (USD per milione di token), non nel codice.
-- Costo in USD (come fattura Google) e in EUR con il cambio fisso CAMBIO_USD_EUR di .env.
-- Tetto mensile in EUR (SPESA_API_MENSILE_MAX_EUR): avviso all'80%, BLOCCO se la chiamata lo farebbe superare.
-  Si sblocca solo alzando il tetto in .env.
+- Costo in USD (come fattura Google) e in EUR con il cambio delle impostazioni del cruscotto.
+- Piano gratuito: il costo reale è 0 €, ma si registra e si mostra il costo EQUIVALENTE a pagamento.
+  I tetti si applicano al costo equivalente: così funzionano anche se la chiave passasse a pagamento.
+- Periodi in ora italiana: giorno dalle 00:00, settimana dal lunedì, mese di calendario.
+- Per ogni periodo con un tetto: avviso all'80%, BLOCCO se la chiamata lo farebbe superare.
+  Vale il tetto più stretto che scatta. Si sblocca alzando o togliendo il tetto dal cruscotto.
 """
-import os
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from pathlib import Path
-
-from dotenv import load_dotenv
+from zoneinfo import ZoneInfo
 
 FILE_PREZZI = Path(__file__).parent.parent / "prezzi_modelli.toml"
 SOGLIA_AVVISO = 0.8
+FUSO = ZoneInfo("Europe/Rome")
+PERIODI = ("giorno", "settimana", "mese")
+NOMI_PERIODI = {"giorno": "giornaliero", "settimana": "settimanale", "mese": "mensile"}
 
 
 class ConfigurazioneCosti(Exception):
-    """Prezzo, tetto o cambio mancanti: niente chiamata finché non si sistemano."""
+    """Prezzo mancante: niente chiamata finché non si aggiunge."""
+
+
+@dataclass
+class LimitiGratuiti:
+    """Limiti del piano gratuito. None = non verificato sul listino: il cruscotto lo dice."""
+    richieste_al_minuto: int | None = None
+    richieste_al_giorno: int | None = None
+    token_al_minuto: int | None = None
+    verificato: str = ""
 
 
 @dataclass
@@ -28,6 +42,7 @@ class Prezzo:
     usd_ingresso_oltre: float | None = None
     usd_uscita_oltre: float | None = None
     verificato: str = ""
+    gratuito: LimitiGratuiti = field(default_factory=LimitiGratuiti)
 
 
 def prezzo_modello(modello: str, file: Path = FILE_PREZZI) -> Prezzo:
@@ -36,7 +51,9 @@ def prezzo_modello(modello: str, file: Path = FILE_PREZZI) -> Prezzo:
     if modello not in modelli:
         raise ConfigurazioneCosti(f"Il modello '{modello}' non ha un prezzo in {file.name}: aggiungilo dal listino "
                                   "ufficiale prima di usarlo")
-    return Prezzo(**modelli[modello])
+    dati = dict(modelli[modello])
+    gratuito = LimitiGratuiti(**dati.pop("gratuito", {}))
+    return Prezzo(**dati, gratuito=gratuito)
 
 
 def costo_usd(prezzo: Prezzo, token_ingresso: int, token_uscita: int) -> float:
@@ -47,27 +64,34 @@ def costo_usd(prezzo: Prezzo, token_ingresso: int, token_uscita: int) -> float:
     return (token_ingresso * p_in + token_uscita * p_out) / 1_000_000
 
 
+def inizi_periodi(ora: datetime | None = None) -> dict[str, datetime]:
+    """Inizio di giorno, settimana (lunedì) e mese in ora italiana, come datetime con fuso."""
+    ora = (ora or datetime.now(FUSO)).astimezone(FUSO)
+    giorno = ora.replace(hour=0, minute=0, second=0, microsecond=0)
+    return {
+        "giorno": giorno,
+        "settimana": giorno - timedelta(days=giorno.weekday()),
+        "mese": giorno.replace(day=1),
+    }
+
+
 @dataclass
-class Tetto:
-    tetto_eur: float
+class Tetti:
+    giorno: float | None
+    settimana: float | None
+    mese: float | None
     cambio_usd_eur: float
+    piano: str = "gratuito"
 
     @classmethod
-    def da_env(cls) -> "Tetto":
-        load_dotenv(Path(__file__).parent.parent / ".env")
-        valori = {}
-        for nome in ("SPESA_API_MENSILE_MAX_EUR", "CAMBIO_USD_EUR"):
-            testo = os.getenv(nome, "").strip().replace(",", ".")
-            try:
-                valori[nome] = float(testo)
-            except ValueError:
-                raise ConfigurazioneCosti(f"{nome} mancante o non numerico in CodeMVP/.env (vedi .env.example)") from None
-            if valori[nome] <= 0:
-                raise ConfigurazioneCosti(f"{nome} deve essere maggiore di zero")
-        return cls(valori["SPESA_API_MENSILE_MAX_EUR"], valori["CAMBIO_USD_EUR"])
+    def da_impostazioni(cls, imp) -> "Tetti":
+        return cls(imp.tetto_giorno_eur, imp.tetto_settimana_eur, imp.tetto_mese_eur, imp.cambio_usd_eur, imp.piano)
 
     def in_eur(self, usd: float) -> float:
         return usd * self.cambio_usd_eur
+
+    def tetto(self, periodo: str) -> float | None:
+        return getattr(self, periodo)
 
 
 @dataclass
@@ -76,13 +100,25 @@ class ControlloTetto:
     messaggio: str
 
 
-def controlla_tetto(spesa_mese_eur: float, preventivo_eur: float, tetto: Tetto) -> ControlloTetto:
-    dopo = spesa_mese_eur + preventivo_eur
-    situazione = (f"spesa del mese {spesa_mese_eur:.2f} €, questa chiamata fino a {preventivo_eur:.2f} €, "
-                  f"tetto {tetto.tetto_eur:.2f} €")
-    if dopo > tetto.tetto_eur:
-        return ControlloTetto("blocco", f"Tetto di spesa mensile raggiunto: {situazione}. Nessuna chiamata. "
-                                        "Per continuare alza SPESA_API_MENSILE_MAX_EUR in CodeMVP/.env.")
-    if dopo >= SOGLIA_AVVISO * tetto.tetto_eur:
-        return ControlloTetto("avviso", f"Attenzione: oltre l'80% del tetto mensile ({situazione}).")
-    return ControlloTetto("ok", situazione)
+def controlla_tetti(spese_eur: dict[str, float], preventivo_eur: float, tetti: Tetti) -> ControlloTetto:
+    """spese_eur: speso finora per periodo (costo equivalente). Vale il tetto più stretto che scatta."""
+    blocchi, avvisi = [], []
+    for periodo in PERIODI:
+        tetto = tetti.tetto(periodo)
+        if tetto is None:
+            continue
+        speso = spese_eur.get(periodo, 0.0)
+        dopo = speso + preventivo_eur
+        frase = (f"tetto {NOMI_PERIODI[periodo]} {tetto:.2f} €: speso {speso:.2f} €, "
+                 f"questa chiamata fino a {preventivo_eur:.2f} €")
+        if dopo > tetto:
+            blocchi.append((tetto - speso, frase))
+        elif dopo >= SOGLIA_AVVISO * tetto:
+            avvisi.append(frase)
+    if blocchi:
+        _, frase = min(blocchi)  # il più stretto: quello con meno margine
+        return ControlloTetto("blocco", f"Tetto di spesa raggiunto ({frase}). Nessuna chiamata. "
+                                        "Per continuare alza o togli il tetto dal cruscotto (Spesa API).")
+    if avvisi:
+        return ControlloTetto("avviso", "Attenzione, oltre l'80%: " + "; ".join(avvisi) + ".")
+    return ControlloTetto("ok", "Entro i tetti di spesa.")
