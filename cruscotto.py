@@ -10,7 +10,8 @@ import pandas as pd
 import streamlit as st
 
 from gare import cruscotto_dati as dati
-from gare import impostazioni, segreti
+from gare import decisioni, impostazioni, segreti
+from gare import scadenziario as scad
 from gare.cerca import euro
 from gare.db import DatabaseNonDisponibile, connetti
 from gare.ricerca_fondo import Ricerca
@@ -35,13 +36,20 @@ def carica():
     imp = impostazioni.carica()
     with connetti() as conn:
         uso = dati.leggi_uso_modello(conn, imp.modello_gemini) if imp.modello_gemini else None
-        return dati.leggi_gare(conn), dati.leggi_ultima_ricerca(conn), (dati.leggi_spesa(conn, imp), uso)
+        return (dati.leggi_gare(conn), dati.leggi_ultima_ricerca(conn), (dati.leggi_spesa(conn, imp), uso),
+                (decisioni.correnti(conn), dati.leggi_schede_ultime(conn)))
 
 
 @st.cache_resource(ttl=60, show_spinner=False)
 def semafori_lenti():
     config = Configurazione.da_env()
     return dati.stato_database(connetti), dati.stato_lm_studio(config.url, config.modello)
+
+
+@st.cache_resource(ttl=30, show_spinner=False)
+def storico_decisioni(id_procedura: str):
+    with connetti() as conn:
+        return decisioni.storico(conn, "TED", id_procedura)
 
 
 @st.cache_resource(ttl=300, show_spinner=False)
@@ -77,11 +85,13 @@ def mostra_semaforo(s: dati.Semaforo):
 profilo, nome_profilo = dati.carica_profilo()
 errore_db = None
 try:
-    gare, ultima, (spesa, uso_modello) = carica()
+    gare, ultima, (spesa, uso_modello), (decisioni_correnti, schede) = carica()
 except DatabaseNonDisponibile as e:
     gare, ultima, spesa, uso_modello, errore_db = [], None, None, None, str(e)
+    decisioni_correnti, schede = {}, {}
 except Exception as e:  # il cruscotto non deve mai mostrare un traceback
     gare, ultima, spesa, uso_modello = [], None, None, None
+    decisioni_correnti, schede = {}, {}
     errore_db = f"Errore nella lettura del database: {type(e).__name__}: {e}"
 
 st.title("Gare d'appalto")
@@ -215,7 +225,11 @@ with destra:
 # ---------------------------------------------------------------- area principale
 
 with principale:
-    scheda_riepilogo, scheda_risultati = st.tabs(["Riepilogo", "Risultati"])
+    scheda_riepilogo, scheda_risultati, scheda_scadenze = st.tabs(["Riepilogo", "Risultati", "Scadenziario"])
+
+scadenze = scad.costruisci(gare, decisioni_correnti, schede)
+proroghe = scad.proroghe(gare, decisioni_correnti)
+URGENZA = {"rossa": "#c62828", "ambra": "#b26a00", "normale": "", "passata": "#9e9e9e"}
 
 # ---- riepilogo
 with scheda_riepilogo:
@@ -242,6 +256,23 @@ with scheda_riepilogo:
             st.error(f"La ricerca si è fermata con un errore: {u.errore}")
         elif u.finita is None:
             st.warning("La ricerca non risulta conclusa.")
+
+    for p_ in proroghe:
+        st.error(f"**{p_.testo}** · {p_.id_fonte} – {p_.titolo[:90]}", icon="📅")
+    st.markdown("##### Le mie decisioni")
+    conta = {k: sum(d.decisione == k for d in decisioni_correnti.values()) for k in decisioni.DECISIONI}
+    prossima = scad.prossima(scadenze, OGGI)
+    c = st.columns(4)
+    c[0].metric("Partecipo", conta["partecipo"])
+    c[1].metric("Da approfondire", conta["da_approfondire"])
+    c[2].metric("Scartate", conta["scarto"])
+    if prossima:
+        c[3].metric("Prossima scadenza", f"{prossima.data:%d/%m}",
+                    help=f"{scad.TIPI[prossima.tipo]} · {prossima.id_fonte} · tra {prossima.giorni(OGGI)} giorni")
+        st.caption(f"Prossima: **{scad.TIPI[prossima.tipo]}** di {prossima.id_fonte} il {prossima.data:%d/%m/%Y}"
+                   f"{' ore ' + prossima.ora if prossima.ora else ''} (tra {prossima.giorni(OGGI)} giorni)")
+    else:
+        c[3].metric("Prossima scadenza", "—")
 
     st.markdown("##### Gare")
     c = st.columns(4)
@@ -359,7 +390,9 @@ with scheda_risultati:
 
     tabella = pd.DataFrame([{
         "Scadenza": g.scadenza, "Giorni": g.giorni_mancanti(OGGI), "Filtro": "✔" if g.passa else "✘",
-        "Modello": g.giudizio, "Titolo": g.titolo, "Stazione appaltante": g.stazione_appaltante,
+        "Modello": g.giudizio,
+        "Decisione": decisioni_correnti[g.id_procedura].etichetta if g.id_procedura in decisioni_correnti else "",
+        "Titolo": g.titolo, "Stazione appaltante": g.stazione_appaltante,
         "Regione": g.regione_in_tabella, "Importo": importo(g), "Avviso": g.id_fonte,
     } for g in elenco])
     st.caption(f"{len(elenco)} gare · clic su una riga per il dettaglio")
@@ -400,10 +433,10 @@ with scheda_risultati:
             elif origine == "sede":
                 st.markdown(f"**Regione:** {', '.join(regioni)}, dalla sede della stazione appaltante: l'avviso indica "
                             "solo «Italia» come luogo di esecuzione")
-            for avviso in g.avvisi_filtro:
-                st.warning(avviso, icon="⚠️")
             else:
                 st.markdown("**Regione:** non indicata: verificare sul disciplinare (il filtro non l'ha scartata)")
+            for avviso in g.avvisi_filtro:
+                st.warning(avviso, icon="⚠️")
             giorni_mancanti = g.giorni_mancanti(OGGI)
             st.markdown(f"**Scadenza:** {g.scadenza:%d/%m/%Y} ({giorni_mancanti} giorni)" if g.scadenza
                         else "**Scadenza:** non indicata nell'avviso: verificarla sul disciplinare")
@@ -413,7 +446,67 @@ with scheda_risultati:
                          for i, v in enumerate(g.importi_lotti, start=1)]
                 st.markdown("**Importi per lotto** (fascia del profilo: "
                             f"{euro(profilo.importo_min)} – {euro(profilo.importo_max)})\n" + "\n".join(righe))
-            st.info("La scheda del disciplinare comparirà qui quando il compito 3 sarà concluso.")
+            dati_scheda = schede.get(g.id_procedura)
+            st.markdown("**Scheda del disciplinare**")
+            if dati_scheda is None:
+                st.caption("Nessuna scheda: si crea caricando il PDF con `python -m gare.scheda`.")
+            else:
+                evidenza, altri = dati.avvisi_scheda(dati_scheda)
+                for a in evidenza:  # il sistema sa quando non sa: in evidenza
+                    st.error(f"**{a}**", icon="⚠️")
+                k = dati_scheda.get("calcoli") or {}
+                st.caption(f"{dati_scheda['modello']} · prompt {dati_scheda['versione_prompt']} · "
+                           f"citazioni non verificate: {dati_scheda['non_verificate']}"
+                           + (" · fatta su una versione precedente dell'avviso"
+                              if dati_scheda["bando_id"] != g.id else ""))
+                righe_scheda = [f"- Base di gara del servizio: {euro(k.get('totale_servizio'))}"]
+                if k.get("totale_voci_accessorie"):
+                    righe_scheda.append(f"- Voci accessorie: {euro(k['totale_voci_accessorie'])} · totale "
+                                        f"{euro(k.get('totale_con_accessorie'))}")
+                righe_scheda.append(f"- Lavori: {euro(k.get('totale_lavori'))}")
+                for f_ in k.get("fatturato_per_lotto") or []:
+                    righe_scheda.append(f"- Fatturato richiesto{' lotto ' + f_['lotto'] if f_.get('lotto') else ''}: "
+                                        f"{euro(f_.get('importo'))}")
+                st.markdown("\n".join(righe_scheda))
+                if altri:
+                    with st.expander(f"Da verificare ({len(altri)})"):
+                        st.markdown("\n".join(f"- {a}" for a in altri))
+
+            # ---- decisione della persona
+            st.markdown("**Decisione**")
+            attuale = decisioni_correnti.get(g.id_procedura)
+            if attuale:
+                st.markdown(f"Attuale: **{attuale.etichetta}** · {attuale.chi}, "
+                            f"{attuale.creato.astimezone():%d/%m/%Y %H:%M}"
+                            + (f" · _{attuale.nota}_" if attuale.nota else ""))
+            with st.form(f"decisione_{g.id_procedura}", clear_on_submit=True):
+                scelta = st.radio("Decisione", list(decisioni.DECISIONI), horizontal=True,
+                                  format_func=decisioni.DECISIONI.get, label_visibility="collapsed")
+                motivo = st.selectbox("Motivo dello scarto (solo per Scarto)", [None, *decisioni.MOTIVI_SCARTO],
+                                      format_func=lambda m: "—" if m is None else decisioni.MOTIVI_SCARTO[m],
+                                      index=0, placeholder="Scegli un motivo")
+                nota = st.text_input("Nota", placeholder="facoltativa (obbligatoria con «Altro»)")
+                if st.form_submit_button("Registra la decisione", type="primary"):
+                    try:
+                        with connetti() as conn:
+                            decisioni.registra(conn, decisioni.Decisione(
+                                "TED", g.id_procedura, g.id, scelta, motivo if scelta == "scarto" else None, nota,
+                                "Paolo", g.scadenza))
+                        st.session_state["msg_decisione"] = ("ok", f"Registrato: {decisioni.DECISIONI[scelta]}")
+                        carica.clear()
+                        storico_decisioni.clear()
+                    except decisioni.DecisioneNonValida as e:
+                        st.session_state["msg_decisione"] = ("errore", str(e))
+                    except Exception as e:
+                        st.session_state["msg_decisione"] = ("errore", f"Non salvata: {type(e).__name__}")
+                    st.rerun()
+            if msg := st.session_state.pop("msg_decisione", None):
+                (st.success if msg[0] == "ok" else st.error)(msg[1])
+            if attuale:
+                with st.expander("Storico delle decisioni"):
+                    for d_ in storico_decisioni(g.id_procedura):
+                        st.markdown(f"- {d_.creato.astimezone():%d/%m/%Y %H:%M} · **{d_.etichetta}** · {d_.chi}"
+                                    + (f" — {d_.nota}" if d_.nota else ""))
         with d2:
             st.link_button("Apri l'avviso su TED", g.url_avviso, use_container_width=True)
             for i, url in enumerate(g.url_documenti[:5], start=1):
@@ -428,6 +521,31 @@ with scheda_risultati:
                     st.markdown(f"- {x.id_fonte} del {x.data_pubblicazione:%d/%m/%Y}"
                                 f"{', scade ' + format(x.scadenza, '%d/%m/%Y') if x.scadenza else ''} — {etichetta}"
                                 if x.data_pubblicazione else f"- {x.id_fonte} — {etichetta}")
+
+# ---- scadenziario
+with scheda_scadenze:
+    st.caption("Gare in **Partecipo** e **Da approfondire**: chiarimenti, sopralluogo e offerta. Date dalla scheda del "
+               "disciplinare se c'è, altrimenti dalla scadenza TED. Rosso: meno di 3 giorni · ambra: meno di 7.")
+    for p_ in proroghe:
+        st.error(f"**{p_.testo}** · {p_.id_fonte} – {p_.titolo[:90]}", icon="📅")
+    anche_passate = st.checkbox("Mostra anche le scadenze passate")
+    righe_sc = scad.visibili(scadenze, OGGI, anche_passate)
+    if not righe_sc:
+        st.info("Nessuna scadenza: decidi «Partecipo» o «Da approfondire» su una gara, dalla scheda Risultati.")
+    else:
+        tab_sc = pd.DataFrame([{
+            "Data": s.data, "Ora": s.ora or "", "Giorni": s.giorni(OGGI), "Tipo": scad.TIPI[s.tipo],
+            "Gara": s.titolo, "Avviso": s.id_fonte, "Decisione": decisioni.DECISIONI[s.decisione], "Fonte": s.origine,
+            "_urgenza": s.urgenza(OGGI)} for s in righe_sc])
+        colori = tab_sc.pop("_urgenza")
+        stile_sc = tab_sc.style.apply(
+            lambda riga: [f"color: {URGENZA[colori[riga.name]]}; font-weight: 600"
+                          if URGENZA[colori[riga.name]] and c in ("Data", "Giorni", "Tipo") else "" for c in riga.index],
+            axis=1)
+        st.dataframe(stile_sc, hide_index=True, use_container_width=True, column_config={
+            "Data": st.column_config.DateColumn(format="DD/MM/YYYY", width="small"),
+            "Giorni": st.column_config.NumberColumn(width="small"),
+            "Gara": st.column_config.TextColumn(width="large")})
 
 with principale:
     if st.button("Aggiorna dal database", help="Rilegge i dati (si aggiornano anche da soli ogni 2 minuti)"):

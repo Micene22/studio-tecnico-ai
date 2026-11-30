@@ -406,3 +406,30 @@ def leggi_uso_modello(conn, modello: str, ora: datetime | None = None) -> dict:
     from gare.db_schede import ArchivioSchede
 
     return ArchivioSchede(conn).uso_modello(modello, inizi_periodi(ora)["giorno"], ora)
+
+
+# ---------------------------------------------------------------- schede del disciplinare (compito 3) per il cruscotto
+
+def leggi_schede_ultime(conn) -> dict[str, dict]:
+    """id_procedura -> ultima scheda completa (anche se fatta su una versione precedente dell'avviso).
+
+    Le schede restano dizionari: così si leggono anche quelle delle versioni precedenti del prompt.
+    """
+    if conn.execute("SELECT to_regclass('public.schede_gara')").fetchone()[0] is None:
+        return {}
+    righe = conn.execute(
+        "SELECT DISTINCT ON (b.fonte, b.id_procedura) b.id_procedura, s.bando_id, s.modello, s.versione_prompt,"
+        " s.scheda, s.calcoli, s.citazioni_non_verificate, s.creato"
+        " FROM schede_gara s JOIN bandi b ON b.id = s.bando_id WHERE s.stato = 'completa'"
+        " ORDER BY b.fonte, b.id_procedura, s.id DESC").fetchall()
+    return {r[0]: {"bando_id": r[1], "modello": r[2], "versione_prompt": r[3], "scheda": r[4], "calcoli": r[5],
+                   "non_verificate": r[6], "creato": r[7]} for r in righe}
+
+
+def avvisi_scheda(dati_scheda: dict | None) -> tuple[list[str], list[str]]:
+    """(avvisi in evidenza, altri da verificare). In evidenza: requisiti presenti solo per una parte dei lotti."""
+    if not dati_scheda:
+        return [], []
+    tutti = list((dati_scheda.get("calcoli") or {}).get("da_verificare") or [])
+    evidenza = [a for a in tutti if a.startswith("Requisiti indicati solo per")]
+    return evidenza, [a for a in tutti if a not in evidenza]
