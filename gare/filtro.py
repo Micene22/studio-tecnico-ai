@@ -28,9 +28,11 @@ def valuta(bando: Bando, profilo: ProfiloStudio, oggi: date | None = None) -> Es
     if not any(c.startswith(p) for c in bando.cpv for p in profilo.cpv):
         motivi.append("CPV fuori dal profilo")
 
-    # se il bando non indica la regione (solo 'ITA') non lo scarto: decide la persona
-    if profilo.regioni and bando.regioni and not set(bando.regioni) & set(profilo.regioni):
-        motivi.append(f"Regione fuori zona ({', '.join(bando.regioni)})")
+    # luogo di esecuzione; se è solo 'ITA', la sede della stazione appaltante; se ignota non scarto: decide la persona
+    regioni, origine = bando.regioni_effettive
+    if profilo.regioni and regioni and not set(regioni) & set(profilo.regioni):
+        da_dove = "" if origine == "esecuzione" else ", dalla sede della stazione appaltante"
+        motivi.append(f"Regione fuori zona ({', '.join(regioni)}{da_dove})")
 
     # si può partecipare anche a un solo lotto: basta che UN lotto sia nella fascia del profilo
     if bando.importi_lotti and not lotti_in_fascia(bando, profilo):

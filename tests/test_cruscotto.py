@@ -131,10 +131,11 @@ def test_semaforo_database():
 # ---------------------------------------------------------------- riepilogo e filtri
 
 def gara(id_fonte, passa=True, triage=None, pertinente=None, scadenza=date(2026, 12, 20), regioni=("Lazio",),
-         importi=(200_000.0,)):
+         importi=(200_000.0,), sede=()):
     return dati.Gara(id=1, id_fonte=id_fonte, titolo=f"Gara {id_fonte}", stazione_appaltante="Comune",
                      regioni=list(regioni), importi_lotti=list(importi), scadenza=scadenza, url_avviso="",
-                     url_documenti=[], rettifica_di="", id_procedura=id_fonte, passa=passa,
+                     url_documenti=[], rettifica_di="", id_procedura=id_fonte, regioni_stazione=list(sede),
+                     citta_stazione="", passa=passa,
                      triage_stato=triage, pertinente=pertinente)
 
 
@@ -180,7 +181,7 @@ def test_lotti_in_fascia_nella_tabella():
 
 def test_riga_del_database_in_gara():
     riga = (5, "1-2026", "Titolo", "Comune", ["Lazio"], [100000], date(2026, 12, 1), "u", ["d"], "", "p",
-            True, [], "valutato", True, "Progettazione", "alta", None)
+            ["Lazio"], "Roma", True, [], "valutato", True, "Progettazione", "alta", None)
     g = dati.riga_in_gara(riga)
     assert g.importi_lotti == [100000.0] and g.giudizio == "pertinente" and g.confidenza == "alta"
 
@@ -204,3 +205,20 @@ def test_ricerca_fallita(tmp_path):
     r.processo.wait(timeout=20)
     s = r.stato()
     assert not s.riuscita and s.codice_uscita == 2 and "ERRORE database" in s.ultime_righe[-1]
+
+
+def test_regione_in_tabella_esecuzione_sede_o_non_indicata():
+    assert gara("a").regione_in_tabella == "Lazio"
+    assert gara("b", regioni=(), sede=("Lombardia",)).regione_in_tabella == "Lombardia (sede SA)"
+    assert gara("c", regioni=()).regione_in_tabella == "n.d."
+    # il filtro per regione del cruscotto usa la sede quando manca il luogo di esecuzione
+    elenco = [gara("bg", regioni=(), sede=("Lombardia",)), gara("nd", regioni=())]
+    assert [g.id_fonte for g in dati.filtra_gare(elenco, dati.Criteri(regioni=["Lazio"]), OGGI)] == ["nd"]
+
+
+def test_etichetta_delle_versioni():
+    v = dati.Versione("813274-2026", date(2026, 11, 23), date(2026, 12, 18), "6c260bf6-01", "")
+    assert dati.etichetta_versione(v, {"813274-2026"}) == "rettifica di 6c260bf6-01 (originale non scaricato)"
+    v2 = dati.Versione("800344-2026", None, None, "773201-2026", "Proroga")
+    assert dati.etichetta_versione(v2, {"773201-2026", "800344-2026"}) == "rettifica di 773201-2026: Proroga"
+    assert dati.etichetta_versione(dati.Versione("1", None, None, "", ""), set()) == "originale"

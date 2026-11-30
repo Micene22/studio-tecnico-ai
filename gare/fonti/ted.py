@@ -19,6 +19,8 @@ CAMPI = [
     # versioni: in eForms una rettifica è un nuovo avviso 'cn-standard' con lo stesso procedure-identifier
     # e change-notice-version-identifier = avviso modificato (vedi tests/dati/ted_rettifica.json)
     "procedure-identifier", "publication-date", "change-notice-version-identifier", "change-description",
+    # sede della stazione appaltante (NUTS3 e città): serve quando il luogo di esecuzione è solo 'ITA'
+    "organisation-country-sub-buyer", "organisation-city-buyer",
 ]
 PER_PAGINA = 100
 
@@ -82,6 +84,8 @@ def converti(avviso: dict) -> Bando:
         data_pubblicazione=_data(avviso.get("publication-date", "")),
         rettifica_di=avviso.get("change-notice-version-identifier", "") or "",
         motivo_modifica=_testo(avviso.get("change-description")),
+        regioni_stazione=_unici(r for r in (regione_da_nuts(c) for c in avviso.get("organisation-country-sub-buyer", [])) if r),
+        citta_stazione=", ".join(_unici(c.strip().title() for c in avviso.get("organisation-city-buyer", []) if c.strip())),
     )
 
 

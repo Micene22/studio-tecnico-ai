@@ -40,10 +40,22 @@ class Bando(BaseModel):
     data_pubblicazione: date | None = None
     rettifica_di: str = Field(default="", description="avviso che questa versione modifica ('' = originale)")
     motivo_modifica: str = ""
+    # Sede della stazione appaltante: usata per la regione quando il luogo di esecuzione è solo 'ITA'
+    regioni_stazione: list[str] = []
+    citta_stazione: str = ""
 
     @property
     def importo_totale(self) -> float | None:
         return sum(self.importi_lotti) if self.importi_lotti else None
+
+    @property
+    def regioni_effettive(self) -> tuple[list[str], str]:
+        """Regioni per filtro e cruscotto, con l'origine: 'esecuzione', 'sede' (stazione appaltante) o '' (ignota)."""
+        if self.regioni:
+            return self.regioni, "esecuzione"
+        if self.regioni_stazione:
+            return self.regioni_stazione, "sede"
+        return [], ""
 
     @property
     def chiave_procedura(self) -> tuple[str, str]:

@@ -28,22 +28,22 @@ OGGI = date.today()
 
 # ---------------------------------------------------------------- dati (con cache breve)
 
-@st.cache_data(ttl=120, show_spinner="Leggo il database…")
+@st.cache_resource(ttl=120, show_spinner="Leggo il database…")  # niente pickle: regge le ricariche del codice
 def carica():
     with connetti() as conn:
         return dati.leggi_gare(conn), dati.leggi_ultima_ricerca(conn), dati.leggi_spesa_mese(conn)
 
 
-@st.cache_data(ttl=60, show_spinner=False)
+@st.cache_resource(ttl=60, show_spinner=False)
 def semafori_lenti():
     config = Configurazione.da_env()
     return dati.stato_database(connetti), dati.stato_lm_studio(config.url, config.modello)
 
 
-@st.cache_data(ttl=300, show_spinner=False)
-def versioni(gara: dati.Gara):
+@st.cache_resource(ttl=300, show_spinner=False)
+def versioni(id_procedura: str):
     with connetti() as conn:
-        return dati.leggi_versioni(conn, gara)
+        return dati.leggi_versioni(conn, id_procedura)
 
 
 @st.cache_resource
@@ -222,7 +222,7 @@ with scheda_risultati:
     mostra = f[0].radio("Mostra", ["Solo quelle che passano", "Tutte"], label_visibility="visible")
     giudizi = f[1].multiselect("Giudizio del modello", ["pertinente", "non pertinente", "da valutare", "—"],
                                  placeholder="Tutti")
-    regioni = f[2].multiselect("Regione", sorted({x for g in gare for x in g.regioni}), placeholder="Tutte")
+    regioni = f[2].multiselect("Regione", sorted({x for g in gare for x in g.regioni_effettive[0]}), placeholder="Tutte")
     scadenza = f[3].selectbox("Scadenza", ["Qualsiasi", "Entro 7 giorni", "Entro 14 giorni", "Entro 30 giorni"])
     scadute = f[4].checkbox("Anche scadute")
     criteri = dati.Criteri(solo_passano=mostra.startswith("Solo"), giudizi=giudizi, regioni=regioni,
@@ -239,7 +239,7 @@ with scheda_risultati:
     tabella = pd.DataFrame([{
         "Scadenza": g.scadenza, "Giorni": g.giorni_mancanti(OGGI), "Filtro": "✔" if g.passa else "✘",
         "Modello": g.giudizio, "Titolo": g.titolo, "Stazione appaltante": g.stazione_appaltante,
-        "Regione": ", ".join(g.regioni) or "Italia", "Importo": importo(g), "Avviso": g.id_fonte,
+        "Regione": g.regione_in_tabella, "Importo": importo(g), "Avviso": g.id_fonte,
     } for g in elenco])
     st.caption(f"{len(elenco)} gare · clic su una riga per il dettaglio")
     if tabella.empty:
@@ -248,6 +248,7 @@ with scheda_risultati:
     else:
         evento = st.dataframe(
             tabella, hide_index=True, use_container_width=True, on_select="rerun", selection_mode="single-row",
+            key="tabella_gare",
             column_config={
                 "Scadenza": st.column_config.DateColumn(format="DD/MM/YYYY", width="small"),
                 "Giorni": st.column_config.NumberColumn(width="small"),
@@ -260,7 +261,7 @@ with scheda_risultati:
         g = elenco[selezione[0]]
         st.divider()
         st.markdown(f"#### {g.titolo[:160]}")
-        st.caption(f"{g.stazione_appaltante} · avviso {g.id_fonte} · {', '.join(g.regioni) or 'Italia'}")
+        st.caption(f"{g.stazione_appaltante}{' (' + g.citta_stazione + ')' if g.citta_stazione else ''} · avviso {g.id_fonte}")
         d1, d2 = st.columns([3, 2], gap="large")
         with d1:
             if g.triage_stato == "valutato":
@@ -270,6 +271,14 @@ with scheda_risultati:
                 st.markdown(f"**Modello:** da valutare{' — ' + g.errore_triage if g.errore_triage else ''}")
             if g.passa is False:
                 st.markdown("**Scartata dal filtro:** " + "; ".join(g.motivi_scarto))
+            regioni, origine = g.regioni_effettive
+            if origine == "esecuzione":
+                st.markdown(f"**Regione:** {', '.join(regioni)} (luogo di esecuzione)")
+            elif origine == "sede":
+                st.markdown(f"**Regione:** {', '.join(regioni)}, dalla sede della stazione appaltante: l'avviso indica "
+                            "solo «Italia» come luogo di esecuzione")
+            else:
+                st.markdown("**Regione:** non indicata: verificare sul disciplinare (il filtro non l'ha scartata)")
             giorni_mancanti = g.giorni_mancanti(OGGI)
             st.markdown(f"**Scadenza:** {g.scadenza:%d/%m/%Y} ({giorni_mancanti} giorni)" if g.scadenza
                         else "**Scadenza:** non indicata nell'avviso: verificarla sul disciplinare")
@@ -285,10 +294,12 @@ with scheda_risultati:
             for i, url in enumerate(g.url_documenti[:5], start=1):
                 st.link_button(f"Documenti di gara{f' ({i})' if len(g.url_documenti) > 1 else ''}", url,
                                use_container_width=True)
-            if g.rettifica_di or len(v := versioni(g)) > 1:
+            if g.rettifica_di or len(v := versioni(g.id_procedura)) > 1:
                 st.markdown("**Versioni dell'avviso**")
-                for x in versioni(g):
-                    etichetta = "originale" if not x.rettifica_di else f"rettifica: {x.motivo_modifica[:90] or 'motivo non indicato'}"
+                elenco_versioni = versioni(g.id_procedura)
+                scaricati = {x.id_fonte for x in elenco_versioni}
+                for x in elenco_versioni:
+                    etichetta = dati.etichetta_versione(x, scaricati)
                     st.markdown(f"- {x.id_fonte} del {x.data_pubblicazione:%d/%m/%Y}"
                                 f"{', scade ' + format(x.scadenza, '%d/%m/%Y') if x.scadenza else ''} — {etichetta}"
                                 if x.data_pubblicazione else f"- {x.id_fonte} — {etichetta}")

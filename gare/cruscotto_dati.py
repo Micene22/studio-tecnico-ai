@@ -126,6 +126,8 @@ class Gara:
     url_documenti: list[str]
     rettifica_di: str
     id_procedura: str
+    regioni_stazione: list[str]
+    citta_stazione: str
     passa: bool | None                  # None = mai filtrata
     motivi_scarto: list[str] = field(default_factory=list)
     triage_stato: str | None = None     # 'valutato' | 'da_valutare' | None
@@ -133,6 +135,19 @@ class Gara:
     motivo_modello: str | None = None
     confidenza: str | None = None
     errore_triage: str | None = None
+
+    @property
+    def regioni_effettive(self) -> tuple[list[str], str]:
+        return Bando(fonte="TED", id_fonte=self.id_fonte, titolo="", regioni=self.regioni,
+                     regioni_stazione=self.regioni_stazione).regioni_effettive
+
+    @property
+    def regione_in_tabella(self) -> str:
+        """'Lazio' (luogo di esecuzione), 'Lombardia (sede SA)' o 'n.d.'."""
+        regioni, origine = self.regioni_effettive
+        if not regioni:
+            return "n.d."
+        return ", ".join(regioni) + (" (sede SA)" if origine == "sede" else "")
 
     def giorni_mancanti(self, oggi: date) -> int | None:
         return (self.scadenza - oggi).days if self.scadenza else None
@@ -181,8 +196,9 @@ def filtra_gare(gare: list[Gara], criteri: Criteri, oggi: date) -> list[Gara]:
             continue
         if criteri.giudizi and g.giudizio not in criteri.giudizi:
             continue
-        # una gara senza regione indicata ('Italia') resta visibile con qualsiasi filtro di regione
-        if criteri.regioni and g.regioni and not set(g.regioni) & set(criteri.regioni):
+        # una gara senza regione nota resta visibile con qualsiasi filtro di regione
+        regioni = g.regioni_effettive[0]
+        if criteri.regioni and regioni and not set(regioni) & set(criteri.regioni):
             continue
         if criteri.nascondi_scadute and giorni is not None and giorni < 0:
             continue
@@ -196,7 +212,7 @@ def filtra_gare(gare: list[Gara], criteri: Criteri, oggi: date) -> list[Gara]:
 
 _SQL_GARE = """
 SELECT c.id, c.id_fonte, c.titolo, c.stazione_appaltante, c.regioni, c.importi_lotti, c.scadenza, c.url_avviso,
-       c.url_documenti, c.rettifica_di, c.id_procedura,
+       c.url_documenti, c.rettifica_di, c.id_procedura, c.regioni_stazione, c.citta_stazione,
        ef.passa, ef.motivi, vt.stato, vt.pertinente, vt.motivo, vt.confidenza, vt.errore
 FROM bandi_correnti c
 LEFT JOIN LATERAL (
@@ -212,9 +228,10 @@ LEFT JOIN LATERAL (
 def riga_in_gara(r) -> Gara:
     return Gara(id=r[0], id_fonte=r[1], titolo=r[2], stazione_appaltante=r[3], regioni=list(r[4] or []),
                 importi_lotti=[float(v) for v in (r[5] or [])], scadenza=r[6], url_avviso=r[7],
-                url_documenti=list(r[8] or []), rettifica_di=r[9], id_procedura=r[10], passa=r[11],
-                motivi_scarto=list(r[12] or []), triage_stato=r[13], pertinente=r[14], motivo_modello=r[15],
-                confidenza=r[16], errore_triage=r[17])
+                url_documenti=list(r[8] or []), rettifica_di=r[9], id_procedura=r[10],
+                regioni_stazione=list(r[11] or []), citta_stazione=r[12] or "", passa=r[13],
+                motivi_scarto=list(r[14] or []), triage_stato=r[15], pertinente=r[16], motivo_modello=r[17],
+                confidenza=r[18], errore_triage=r[19])
 
 
 def leggi_gare(conn) -> list[Gara]:
@@ -248,11 +265,23 @@ class Versione:
     motivo_modifica: str
 
 
-def leggi_versioni(conn, gara: Gara) -> list[Versione]:
+def etichetta_versione(v: Versione, scaricati: set[str]) -> str:
+    """'originale' | 'rettifica di X: motivo' | 'rettifica di X (originale non scaricato)'."""
+    if not v.rettifica_di:
+        return "originale"
+    testo = f"rettifica di {v.rettifica_di}"
+    if v.rettifica_di not in scaricati:
+        testo += " (originale non scaricato)"
+    if v.motivo_modifica:
+        testo += f": {v.motivo_modifica[:90]}"
+    return testo
+
+
+def leggi_versioni(conn, id_procedura: str) -> list[Versione]:
     righe = conn.execute(
         "SELECT id_fonte, data_pubblicazione, scadenza, rettifica_di, motivo_modifica FROM bandi"
         " WHERE fonte = 'TED' AND id_procedura = %s ORDER BY data_pubblicazione NULLS FIRST, id_fonte",
-        (gara.id_procedura,),
+        (id_procedura,),
     ).fetchall()
     return [Versione(*r) for r in righe]
 

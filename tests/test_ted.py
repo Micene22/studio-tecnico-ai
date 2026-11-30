@@ -42,3 +42,23 @@ def test_query_converte_i_prefissi_cpv_in_codici_a_8_cifre():
     assert "classification-cpv IN (71200000 71240000)" in q
     assert "notice-type IN (cn-standard)" in q
     assert "publication-date>=20261101" in q
+
+
+def test_sede_della_stazione_appaltante_quando_il_luogo_e_solo_italia():
+    """Fixture reale: 825951-2026 Provincia di Bergamo e 813274-2026 Acqua Novara VCO, luogo di esecuzione 'ITA'."""
+    from gare.filtro import valuta
+    from gare.modelli import ProfiloStudio
+
+    avvisi = {a["publication-number"]: a for a in json.loads(
+        (Path(__file__).parent / "dati" / "ted_sede_stazione.json").read_text(encoding="utf-8"))["notices"]}
+    bergamo = converti(avvisi["825951-2026"])
+    assert bergamo.regioni == [] and bergamo.regioni_stazione == ["Lombardia"] and bergamo.citta_stazione == "Bergamo"
+    assert bergamo.regioni_effettive == (["Lombardia"], "sede")
+    assert converti(avvisi["813274-2026"]).regioni_stazione == ["Piemonte"]
+
+    profilo = ProfiloStudio(nome="t", cpv=["71"], regioni=["Lazio", "Campania"])
+    motivi = valuta(bergamo, profilo, date(2026, 11, 30)).motivi
+    assert "Regione fuori zona (Lombardia, dalla sede della stazione appaltante)" in motivi
+    # sede ignota: non si scarta, decide la persona
+    ignota = bergamo.model_copy(update={"regioni_stazione": []})
+    assert not any("Regione" in m for m in valuta(ignota, profilo, date(2026, 11, 30)).motivi)

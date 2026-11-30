@@ -130,7 +130,7 @@ def salva_bandi(archivio: Archivio, bandi: list[Bando]) -> tuple[Conteggi, dict[
 _COLONNE = [
     "fonte", "id_fonte", "id_procedura", "rettifica_di", "motivo_modifica", "data_pubblicazione",
     "titolo", "descrizione", "stazione_appaltante", "cpv", "regioni", "importi_lotti", "scadenza",
-    "tipo_procedura", "url_avviso", "url_documenti", "impronta",
+    "tipo_procedura", "url_avviso", "url_documenti", "regioni_stazione", "citta_stazione", "impronta",
 ]
 _SQL_SCRIVI = f"""
 INSERT INTO bandi ({', '.join(_COLONNE)})
@@ -195,7 +195,7 @@ class ArchivioPostgres:
             bando.fonte, bando.id_fonte, bando.chiave_procedura[1], bando.rettifica_di, bando.motivo_modifica,
             bando.data_pubblicazione, bando.titolo, bando.descrizione, bando.stazione_appaltante, bando.cpv,
             bando.regioni, bando.importi_lotti, bando.scadenza, bando.tipo_procedura, bando.url_avviso,
-            bando.url_documenti, impronta,
+            bando.url_documenti, bando.regioni_stazione, bando.citta_stazione, impronta,
         )
         riga = self.conn.execute(_SQL_SCRIVI, valori).fetchone()
         if riga is None:  # esisteva già con la stessa impronta: nessuna scrittura

@@ -35,12 +35,19 @@ def descrivi_importo(b: Bando, profilo: ProfiloStudio) -> str:
     return f"{len(b.importi_lotti)} lotti, {len(in_fascia)} in fascia{dettaglio} (totale {euro(b.importo_totale)})"
 
 
+def regione_testo(b: Bando) -> str:
+    regioni, origine = b.regioni_effettive
+    if not regioni:
+        return "regione n.d."
+    return ", ".join(regioni) + (" (sede SA)" if origine == "sede" else "")
+
+
 def stampa(esiti: list[EsitoFiltro], profilo: ProfiloStudio, tutti: bool, triage: dict | None = None) -> None:
     triage = triage or {}
     for e in esiti if tutti else [e for e in esiti if e.passa]:
         b = e.bando
         segno = "✔" if e.passa else "✘"
-        print(f"{segno} {b.id_fonte} | scade {b.scadenza or 'n.d.'} | {descrivi_importo(b, profilo)} | {', '.join(b.regioni) or 'Italia'}")
+        print(f"{segno} {b.id_fonte} | scade {b.scadenza or 'n.d.'} | {descrivi_importo(b, profilo)} | {regione_testo(b)}")
         print(f"   {b.titolo[:110]}")
         print(f"   {b.stazione_appaltante[:80]}")
         if b.rettifica_di:
