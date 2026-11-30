@@ -89,16 +89,19 @@ class EsitoScheda:
     verifiche: list[Verifica] = field(default_factory=list)
     costo: Costo = field(default_factory=Costo)
     avvisi: list[str] = field(default_factory=list)
+    modello: str = ""   # il modello che ha prodotto la scheda
 
     @property
     def non_verificate(self) -> int:
         return sum(v.stato != "verificata" for v in self.verifiche)
 
 
-def registra_tentativi_falliti(archivio, client, modello, versione_prompt, bando_id, tetti) -> None:
-    """Google conta anche le richieste fallite: ognuna va in chiamate_api, a costo zero."""
-    for errore in getattr(client, "tentativi_falliti", []):
-        archivio.registra_chiamata(COMPITO.value, modello, versione_prompt, bando_id, 0, 0, 0, 0.0, tetti, 0.0,
+def registra_tentativi_falliti(archivio, client, modello, versione_prompt, bando_id, tetti,
+                               compito: str = COMPITO.value) -> None:
+    """Google conta anche le richieste fallite: ognuna va in chiamate_api, a costo zero, col modello provato."""
+    for tentativo in getattr(client, "tentativi_falliti", []):
+        modello_provato, errore = tentativo if isinstance(tentativo, tuple) else (modello, tentativo)
+        archivio.registra_chiamata(compito, modello_provato, versione_prompt, bando_id, 0, 0, 0, 0.0, tetti, 0.0,
                                    "errore", errore)
 
 
@@ -121,6 +124,8 @@ def prepara_scheda(archivio, client: ClientLLM, id_fonte: str, documenti: list[D
     except RiservatoSuPianoGratuito as e:
         raise SchedaNonPossibile(str(e)) from e
 
+    if riservato and hasattr(client, "ripiego"):
+        client.ripiego = False  # un documento riservato non cambia modello da solo
     bando = archivio.bando_corrente(id_fonte)
     if bando is None:
         raise SchedaNonPossibile(f"Il bando {id_fonte} non è nel database: prima `python -m gare.cerca --salva`.")
@@ -182,7 +187,15 @@ def prepara_scheda(archivio, client: ClientLLM, id_fonte: str, documenti: list[D
             return da_fare(str(e))
         secondi = round(time.perf_counter() - inizio, 2)
         registra_tentativi_falliti(archivio, client, modello, versione_prompt, bando_id, tetti)
-        usd = costo_usd(prezzo, risposta.token_ingresso, risposta.token_uscita + risposta.token_ragionamento)
+        usato = risposta.modello or modello
+        prezzo_usato = prezzo
+        if usato != modello:
+            esito.avvisi.append(f"{modello} sovraccarico: la scheda l'ha fatta {usato} (modello di ripiego)")
+            try:
+                prezzo_usato = prezzo_modello(usato)
+            except ConfigurazioneCosti:
+                esito.avvisi.append(f"Prezzo di {usato} non in prezzi_modelli.toml: costo calcolato col prezzo di {modello}")
+        usd = costo_usd(prezzo_usato, risposta.token_ingresso, risposta.token_uscita + risposta.token_ragionamento)
         c = esito.costo
         c.token_ingresso += risposta.token_ingresso
         c.token_uscita += risposta.token_uscita
@@ -195,12 +208,12 @@ def prepara_scheda(archivio, client: ClientLLM, id_fonte: str, documenti: list[D
             scheda = SchedaGara.model_validate_json(risposta.testo)
         except ValidationError as e:
             ultimo_errore = f"risposta non conforme allo schema: {str(e).splitlines()[0]}"
-            archivio.registra_chiamata(COMPITO.value, modello, versione_prompt, bando_id, risposta.token_ingresso,
+            archivio.registra_chiamata(COMPITO.value, usato, versione_prompt, bando_id, risposta.token_ingresso,
                                        risposta.token_uscita, risposta.token_ragionamento, usd, tetti, secondi,
                                        "errore", ultimo_errore[:1000])
             continue
         chiamata_id = archivio.registra_chiamata(
-            COMPITO.value, modello, versione_prompt, bando_id, risposta.token_ingresso, risposta.token_uscita,
+            COMPITO.value, usato, versione_prompt, bando_id, risposta.token_ingresso, risposta.token_uscita,
             risposta.token_ragionamento, usd, tetti, secondi, "ok", None)
         break
     else:
@@ -212,7 +225,8 @@ def prepara_scheda(archivio, client: ClientLLM, id_fonte: str, documenti: list[D
     with archivio.transazione():
         if forza:
             archivio.sostituisci_schede(bando_id, chiave, modello, versione_prompt)
-        archivio.salva_scheda(bando_id, chiave, modello, versione_prompt, "completa", scheda=scheda,
+        esito.modello = usato
+        archivio.salva_scheda(bando_id, chiave, usato, versione_prompt, "completa", scheda=scheda,
                               calcoli=esito.calcoli, verifiche=esito.verifiche, chiamata_id=chiamata_id)
     esito.stato = "completa"
     esito.messaggio = (f"Scheda completa: {len(esito.verifiche)} dati, "
@@ -234,14 +248,12 @@ def chiamata_di_prova(archivio, client: ClientLLM, tetti: Tetti, prezzo: Prezzo)
     try:
         r = client.genera("Rispondi in italiano, con una sola parola.", "Di che colore è il cielo sereno?", SCHEMA_PROVA)
     except ErroreAPI as e:
-        for errore in getattr(client, "tentativi_falliti", []):
-            archivio.registra_chiamata("prova", client.modello, "prova_v1", None, 0, 0, 0, 0.0, tetti, 0.0, "errore", errore)
+        registra_tentativi_falliti(archivio, client, client.modello, "prova_v1", None, tetti, compito="prova")
         archivio.registra_chiamata("prova", client.modello, "prova_v1", None, 0, 0, 0, 0.0, tetti,
                                    round(time.perf_counter() - inizio, 2), "errore", str(e))
         raise
     secondi = round(time.perf_counter() - inizio, 2)
-    for errore in getattr(client, "tentativi_falliti", []):
-        archivio.registra_chiamata("prova", client.modello, "prova_v1", None, 0, 0, 0, 0.0, tetti, 0.0, "errore", errore)
+    registra_tentativi_falliti(archivio, client, client.modello, "prova_v1", None, tetti, compito="prova")
     usd = costo_usd(prezzo, r.token_ingresso, r.token_uscita + r.token_ragionamento)
     id_chiamata = archivio.registra_chiamata("prova", client.modello, "prova_v1", None, r.token_ingresso,
                                              r.token_uscita, r.token_ragionamento, usd, tetti, secondi, "ok", None)
@@ -263,6 +275,8 @@ def _euro(v: float | None) -> str:
 def in_markdown(esito: EsitoScheda, titolo_bando: str = "") -> str:
     r = [f"# Scheda {esito.id_fonte}", "", titolo_bando, "",
          f"Stato: **{esito.stato}**. {esito.messaggio}", ""]
+    if esito.modello:
+        r += [f"Modello: {esito.modello}", ""]
     c = esito.costo
     if c.chiamate:
         r += [f"Costo: {c.eur:.4f} € ({c.usd:.4f} USD) | token: {c.token_ingresso} in ingresso, "
@@ -312,6 +326,8 @@ def main():
                                 "(quando la quota giornaliera è quasi finita)")
     argomenti.add_argument("--modello", default=None, help="modello per questa esecuzione (altrimenti quello scelto "
                                                             "nel cruscotto o GEMINI_MODEL)")
+    argomenti.add_argument("--ripiego", default=None,
+                           help="modelli di ripiego su 503, separati da virgola (altrimenti GEMINI_MODELLI_RIPIEGO)")
     argomenti.add_argument("--prova", action="store_true",
                            help="chiamata minima di prova, registrata in chiamate_api (verifica chiave, modello e costo)")
     a = argomenti.parse_args()
@@ -325,6 +341,8 @@ def main():
         sys.exit(2)
     if a.modello:
         config.modello = a.modello
+    if a.ripiego is not None:
+        config.modelli_ripiego = [m.strip() for m in a.ripiego.split(",") if m.strip() and m.strip() != config.modello]
     attese = () if a.una_chiamata else None
     nuovo_client = (lambda: ClientGemini(config, attese=())) if attese == () else (lambda: ClientGemini(config))
     if a.modelli:

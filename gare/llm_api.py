@@ -9,7 +9,7 @@
 """
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
@@ -33,6 +33,7 @@ class RispostaLLM:
     token_ingresso: int
     token_uscita: int           # solo la risposta
     token_ragionamento: int     # pensiero ("thinking"), pagato come uscita
+    modello: str = ""           # il modello che ha risposto davvero (può essere uno di ripiego)
 
 
 class ClientLLM(Protocol):
@@ -49,6 +50,7 @@ class ConfigGemini:
     budget_ragionamento: int
     max_token_uscita: int
     piano_pagamento: bool
+    modelli_ripiego: list[str] = field(default_factory=list)  # su 503 "high demand", in quest'ordine
 
     @classmethod
     def da_env(cls) -> "ConfigGemini":
@@ -71,6 +73,8 @@ class ConfigGemini:
             budget_ragionamento=int(os.getenv("GEMINI_BUDGET_RAGIONAMENTO", "4096")),
             max_token_uscita=int(os.getenv("GEMINI_MAX_TOKEN_USCITA", "32768")),
             piano_pagamento=imp.piano_pagamento,  # dal cruscotto (precedenza sul .env)
+            modelli_ripiego=[m.strip() for m in os.getenv("GEMINI_MODELLI_RIPIEGO", "").split(",")
+                             if m.strip() and m.strip() != modello],
         )
 
 
@@ -89,34 +93,47 @@ class ClientGemini:
     chiama lo registra in chiamate_api e il contatore locale torna con AI Studio.
     """
 
-    def __init__(self, config: ConfigGemini, attese: tuple[float, ...] = ATTESE_SECONDI):
+    def __init__(self, config: ConfigGemini, attese: tuple[float, ...] = ATTESE_SECONDI,
+                 ripiego: bool = True):
         from google import genai
 
         self.config = config
         self.modello = config.modello
         self.attese = attese
-        self.tentativi_falliti: list[str] = []
+        self.ripiego = ripiego  # False per i documenti riservati: niente cambio di modello
+        self.tentativi_falliti: list[tuple[str, str]] = []  # (modello, errore)
         self._client = genai.Client(api_key=config.api_key)
 
-    def _con_tentativi(self, chiamata):
+    def _con_tentativi(self, chiamata, ripiego: bool = False):
+        """chiamata(modello). Su 503 "high demand" passa al modello di ripiego successivo (1 tentativo ciascuno)
+        invece di riprovare lo stesso; su 429 nessun ripiego (la quota è dell'account): attese, poi errore."""
         from google.genai import errors
 
         self.tentativi_falliti = []
-        for tentativo, attesa in enumerate((*self.attese, None), start=1):
+        modelli = [self.modello] + (list(self.config.modelli_ripiego) if ripiego and self.ripiego else [])
+        indice, attese = 0, list(self.attese)
+        tentativo = 0
+        while True:
+            tentativo += 1
+            modello = modelli[indice]
             try:
-                return chiamata()
+                return modello, chiamata(modello)
             except errors.APIError as e:
                 motivo = ("limite di Google raggiunto (richieste o token)" if e.code == 429
                           else "modello sovraccarico" if e.code == 503 else "errore del servizio")
-                errore = f"Gemini: {motivo} (HTTP {e.code}) al tentativo {tentativo}: {str(e)[:300]}"
-                if e.code not in CODICI_DA_RIPROVARE or attesa is None:
+                errore = f"Gemini {modello}: {motivo} (HTTP {e.code}) al tentativo {tentativo}: {str(e)[:300]}"
+                if e.code == 503 and indice + 1 < len(modelli):
+                    self.tentativi_falliti.append((modello, errore))
+                    indice += 1
+                    continue
+                if e.code not in CODICI_DA_RIPROVARE or not attese:
                     raise ErroreAPI(errore) from e
-                self.tentativi_falliti.append(errore)
-                time.sleep(attesa)
+                self.tentativi_falliti.append((modello, errore))
+                time.sleep(attese.pop(0))
 
     def conta_token(self, istruzioni: str, testo: str) -> int:
-        risposta = self._con_tentativi(
-            lambda: self._client.models.count_tokens(model=self.modello, contents=istruzioni + "\n\n" + testo))
+        _, risposta = self._con_tentativi(
+            lambda modello: self._client.models.count_tokens(model=modello, contents=istruzioni + "\n\n" + testo))
         return risposta.total_tokens
 
     def genera(self, istruzioni: str, testo: str, schema: dict) -> RispostaLLM:
@@ -132,14 +149,15 @@ class ClientGemini:
             max_output_tokens=self.config.max_token_uscita,
             thinking_config=types.ThinkingConfig(thinking_budget=self.config.budget_ragionamento),
         )
-        risposta = self._con_tentativi(
-            lambda: self._client.models.generate_content(model=self.modello, contents=testo, config=config))
+        modello, risposta = self._con_tentativi(
+            lambda m: self._client.models.generate_content(model=m, contents=testo, config=config), ripiego=True)
         uso = risposta.usage_metadata
         return RispostaLLM(
             testo=risposta.text or "",
             token_ingresso=uso.prompt_token_count or 0,
             token_uscita=uso.candidates_token_count or 0,
             token_ragionamento=uso.thoughts_token_count or 0,
+            modello=modello,
         )
 
     def elenca_modelli(self) -> list[str]:

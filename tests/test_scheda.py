@@ -377,3 +377,20 @@ def test_i_tentativi_falliti_si_registrano_tutti(disciplinare):
     archivio = ArchivioFinto()
     assert esegui(archivio, client, [disciplinare]).stato == "completa"
     assert [c["esito"] for c in archivio.chiamate] == ["errore", "errore", "ok"]
+
+
+def test_scheda_fatta_dal_modello_di_ripiego_registra_quale(disciplinare):
+    class GeminiConRipiego(GeminiFinto):
+        def genera(self, istruzioni, testo, schema):
+            r = super().genera(istruzioni, testo, schema)
+            r.modello = "gemini-3.5-flash-lite"
+            return r
+
+    client = GeminiConRipiego(json.dumps(scheda_dict()))
+    client.tentativi_falliti = [("gemini-finto", "Gemini gemini-finto: modello sovraccarico (HTTP 503)")]
+    archivio = ArchivioFinto()
+    esito = esegui(archivio, client, [disciplinare])
+    assert esito.stato == "completa" and esito.modello == "gemini-3.5-flash-lite"
+    assert archivio.schede[-1]["modello"] == "gemini-3.5-flash-lite"
+    assert any("ripiego" in a for a in esito.avvisi)
+    assert "Modello: gemini-3.5-flash-lite" in in_markdown(esito)

@@ -25,6 +25,19 @@ dal = 2027-01-01
 usd_ingresso = 1.50
 usd_uscita = 7.50
 
+# Modello in uso dal 30/11/2026 (decisione del PM: il 3.8 dava 503 col piano gratuito). Testo letto per intero.
+[modelli."gemini-3.6-flash"]
+usd_ingresso = 0.75
+usd_uscita = 3.75
+verificato = "2026-11-30"
+fonte = "https://aistudio.google.com/docs/pricing"
+nota = "'Our previous generation Flash model'. Piano gratuito: 'Free of charge'; dati usati per migliorare i prodotti (Yes)."
+
+[[modelli."gemini-3.6-flash".variazioni]]
+dal = 2027-01-01
+usd_ingresso = 1.50
+usd_uscita = 7.50
+
 # Alternativa economica, stessa pagina, testo letto per intero.
 [modelli."gemini-3.5-flash-lite"]
 usd_ingresso = 0.30
