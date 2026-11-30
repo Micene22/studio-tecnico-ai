@@ -52,13 +52,19 @@ def in_markdown(id_fonte: str, titolo: str, profilo: str, esiti: list[EsitoLotto
         r += ["", "| | requisito | richiesto | studio | mancante | dettaglio |", "|---|---|---|---|---|---|"]
         for x in e.esiti:
             dettaglio = x.dettaglio + ("".join(f" · {n}" for n in x.note))
-            if x.servizi_usati:
-                dettaglio += " · servizi: " + "; ".join(x.servizi_usati)
             numeri = x.requisito.startswith(("Fatturato", "Servizi"))
             r.append(f"| {SEGNI[x.stato]} | {x.requisito} | {_euro(x.richiesto) if numeri else (x.richiesto or '')} | "
                      f"{_euro(x.disponibile) if numeri else (x.disponibile or '')} | "
                      f"{_euro(x.mancante) if numeri and x.mancante else ''} | {dettaglio.replace('|', '/')} |")
         r.append("")
+        # righe del curriculum usate, per il controllo a mano senza riaprire il profilo
+        usate = [(x.requisito, x.servizi_usati) for x in e.esiti if x.servizi_usati]
+        if usate:
+            r += ["**Righe del curriculum usate**", ""]
+            for requisito, righe in usate:
+                r.append(f"- {requisito}:")
+                r += [f"    - {riga}" for riga in righe]
+            r.append("")
     return "\n".join(r) + "\n"
 
 

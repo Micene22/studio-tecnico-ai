@@ -129,16 +129,19 @@ def confronta_fatturato(richiesto: float | None, periodo_testo: str | None, cv: 
     modo, migliori, ultimi = periodo
     anni = list(range(anno_pub - ultimi, anno_pub))
     mancanti = [a for a in anni if a not in cv.fatturato]
-    valori = sorted((cv.fatturato[a] for a in anni if a in cv.fatturato), reverse=True)[:migliori]
+    usati = sorted(((cv.fatturato[a], a) for a in anni if a in cv.fatturato), reverse=True)[:migliori]
+    valori = [v for v, _ in usati]
     disponibile = (sum(valori) / len(valori) if valori else 0.0) if modo == "media" else sum(valori)
+    righe_cv = [f"fatturato {a}: {_euro(v)}" for v, a in sorted(usati, key=lambda x: x[1])]
     dettaglio = (f"{'media' if modo == 'media' else 'somma'} dei migliori {migliori} esercizi su {anni[0]}-{anni[-1]}: "
                  f"{_euro(disponibile)}")
     if disponibile >= richiesto:
-        return EsitoRequisito(nome, lotto, SODDISFATTO, richiesto, disponibile, dettaglio)
+        return EsitoRequisito(nome, lotto, SODDISFATTO, richiesto, disponibile, dettaglio, servizi_usati=righe_cv)
     if mancanti:
         return EsitoRequisito(nome, lotto, DA_VERIFICARE, richiesto, disponibile,
-                              dettaglio + f"; mancano nel profilo gli anni {', '.join(map(str, mancanti))}")
-    esito = EsitoRequisito(nome, lotto, NON_SODDISFATTO, richiesto, disponibile, dettaglio)
+                              dettaglio + f"; mancano nel profilo gli anni {', '.join(map(str, mancanti))}",
+                              servizi_usati=righe_cv)
+    esito = EsitoRequisito(nome, lotto, NON_SODDISFATTO, richiesto, disponibile, dettaglio, servizi_usati=righe_cv)
     esito.serve_a_un_mandante = f"servono {_euro(esito.mancante)} di fatturato"
     return esito
 
@@ -174,7 +177,9 @@ def confronta_servizio(req, soglia: float | None, cv: Curriculum, eq: Equivalenz
         prest = _prestazioni_ok(s, req.prestazioni_ammesse)
         if prest == "no":
             continue
-        etichetta = f"{s.codice} {s.anno} · {_euro(s.importo_lavori)} × {s.quota:g} = {_euro(s.importo_utile)}"
+        etichetta = (f"{s.codice} · {s.descrizione or 'servizio'} ({s.committente or 'committente n.d.'}) · "
+                     f"anno {s.anno} · lavori {_euro(s.importo_lavori)} × quota {s.quota:g} = {_euro(s.importo_utile)}"
+                     f" · prestazioni: {', '.join(s.prestazioni) or 'n.d.'}")
         incerto = (rapporto == "da_verificare" or prest == "incerto" or s.anno == limite
                    or (regola_disciplinare and rapporto != "stesso"))
         (incerti if incerto else validi).append((s.importo_utile, etichetta, rapporto, s))

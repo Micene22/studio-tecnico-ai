@@ -157,3 +157,14 @@ def test_esito_complessivo_posso_raggruppamento_non_posso():
     assert vietato.esito == "non_posso"
     dubbio = unico_esito(scheda([servizio("analoghi", "IB.08", 500_000)]))
     assert dubbio.esito == "da_verificare" and "1 requisiti da verificare" in dubbio.testo
+
+
+def test_righe_del_curriculum_usate_nel_file_di_collaudo():
+    from gare.valuta_requisiti import in_markdown
+    lotto = unico_esito(scheda([servizio("di_punta", "E.20", 1_800_000)], fatturato=1_700_000))
+    fatt, serv = lotto.esiti
+    assert fatt.servizi_usati == ["fatturato 2023: 520.000,00 €", "fatturato 2024: 590.000,00 €",
+                                  "fatturato 2025: 640.000,00 €"]
+    assert any("E.08 · Adeguamento sismico" in r and "anno 2024" in r and "quota 1" in r for r in serv.servizi_usati)
+    testo = in_markdown("1-2026", "Gara", "profilo_demo_studio.toml", [lotto])
+    assert "**Righe del curriculum usate**" in testo and "Comune di Esempio Centro" in testo
