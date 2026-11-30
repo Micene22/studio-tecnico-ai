@@ -1,0 +1,266 @@
+"""Dati del cruscotto: stato dei servizi, riepilogo, tabella delle gare. La pagina Streamlit li chiama soltanto.
+
+Lettura dal database con la connessione del backend (RLS attivo: mai l'API REST di Supabase).
+Le query stanno qui; le trasformazioni e i filtri sono funzioni pure, testate senza database.
+"""
+import os
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from pathlib import Path
+
+import httpx
+from dotenv import load_dotenv
+
+from gare.filtro import lotti_in_fascia
+from gare.modelli import Bando, ProfiloStudio
+
+CARTELLA_PROGETTO = Path(__file__).parent.parent
+
+
+def carica_profilo() -> tuple[ProfiloStudio, str]:
+    percorso = CARTELLA_PROGETTO / "profilo_studio.toml"
+    if not percorso.exists():
+        percorso = CARTELLA_PROGETTO / "profilo_studio.example.toml"
+    return ProfiloStudio.da_file(percorso), percorso.name
+
+
+# ---------------------------------------------------------------- stato dei servizi
+
+@dataclass
+class Semaforo:
+    nome: str
+    colore: str         # 'verde' | 'giallo' | 'rosso'
+    frase: str
+
+
+def stato_database(connetti) -> Semaforo:
+    from gare.db import DatabaseNonDisponibile
+
+    try:
+        with connetti() as conn:
+            conn.execute("SELECT 1")
+        return Semaforo("Database", "verde", "Supabase raggiungibile")
+    except DatabaseNonDisponibile as e:
+        return Semaforo("Database", "rosso", str(e))
+    except Exception as e:
+        return Semaforo("Database", "rosso", f"Errore del database: {type(e).__name__}")
+
+
+def stato_lm_studio(url: str, modello: str, client: httpx.Client | None = None) -> Semaforo:
+    client = client or httpx.Client(timeout=3)
+    try:
+        risposta = client.get(f"{url.rstrip('/')}/models")
+        risposta.raise_for_status()
+        caricati = [m["id"] for m in risposta.json().get("data", [])]
+    except (httpx.HTTPError, ValueError, KeyError):
+        return Semaforo("LM Studio", "rosso", f"Spento o irraggiungibile su {url}: la valutazione rapida aspetta")
+    if modello in caricati:
+        return Semaforo("LM Studio", "verde", f"Acceso, modello {modello}")
+    return Semaforo("LM Studio", "giallo",
+                    f"Acceso, ma il modello {modello or '(non impostato)'} non è caricato "
+                    f"(disponibili: {', '.join(caricati) or 'nessuno'})")
+
+
+def stato_chiave(chiave, verificata: bool | None) -> Semaforo:
+    """verificata: True/False dopo il pulsante Verifica, None se non ancora provata in questa sessione."""
+    from gare.segreti import maschera
+
+    if chiave is None:
+        return Semaforo("Chiave Gemini", "rosso", "Assente: inseriscila nel pannello a destra")
+    dove = "Gestore credenziali di Windows" if chiave.origine == "keyring" else "variabile d'ambiente"
+    if verificata is False:
+        return Semaforo("Chiave Gemini", "rosso", f"{maschera(chiave.valore)} ({dove}): rifiutata alla verifica")
+    if verificata:
+        return Semaforo("Chiave Gemini", "verde", f"{maschera(chiave.valore)} ({dove}): verificata")
+    return Semaforo("Chiave Gemini", "giallo", f"{maschera(chiave.valore)} ({dove}): presente, non ancora verificata")
+
+
+def stato_profilo() -> Semaforo:
+    from gare.router_llm import PROFILI
+
+    load_dotenv(CARTELLA_PROGETTO / ".env")
+    profilo = os.getenv("PROFILO_HARDWARE", "standard")
+    if profilo not in PROFILI:
+        return Semaforo("Profilo hardware", "rosso", f"'{profilo}' non valido (validi: {', '.join(PROFILI)})")
+    return Semaforo("Profilo hardware", "verde", f"{profilo}: valutazione rapida in locale, schede via API"
+                    if profilo == "standard" else profilo)
+
+
+# ---------------------------------------------------------------- riepilogo
+
+@dataclass
+class UltimaRicerca:
+    iniziata: datetime | None = None
+    finita: datetime | None = None
+    trovati: int | None = None
+    nuovi: int | None = None
+    rettifiche: int | None = None
+    aggiornati: int | None = None
+    errore: str | None = None
+
+
+@dataclass
+class Riepilogo:
+    ultima: UltimaRicerca | None
+    totale: int = 0
+    passano: int = 0
+    pertinenti: int = 0
+    non_pertinenti: int = 0
+    da_valutare: int = 0
+    scadono_7_giorni: int = 0
+    spesa_mese_eur: float = 0.0
+    tetto_eur: float | None = None
+
+
+@dataclass
+class Gara:
+    """Una riga della tabella: ultima versione di una procedura con esito del filtro e giudizio del modello."""
+    id: int
+    id_fonte: str
+    titolo: str
+    stazione_appaltante: str
+    regioni: list[str]
+    importi_lotti: list[float]
+    scadenza: date | None
+    url_avviso: str
+    url_documenti: list[str]
+    rettifica_di: str
+    id_procedura: str
+    passa: bool | None                  # None = mai filtrata
+    motivi_scarto: list[str] = field(default_factory=list)
+    triage_stato: str | None = None     # 'valutato' | 'da_valutare' | None
+    pertinente: bool | None = None
+    motivo_modello: str | None = None
+    confidenza: str | None = None
+    errore_triage: str | None = None
+
+    def giorni_mancanti(self, oggi: date) -> int | None:
+        return (self.scadenza - oggi).days if self.scadenza else None
+
+    @property
+    def giudizio(self) -> str:
+        """Il giudizio del modello in una parola, per la tabella e i filtri."""
+        if self.triage_stato == "valutato":
+            return "pertinente" if self.pertinente else "non pertinente"
+        if self.triage_stato == "da_valutare" or self.passa:
+            return "da valutare"
+        return "—"  # scartata dal filtro: il modello non la guarda
+
+    def lotti_in_fascia(self, profilo: ProfiloStudio) -> list[float]:
+        b = Bando(fonte="TED", id_fonte=self.id_fonte, titolo=self.titolo, importi_lotti=self.importi_lotti)
+        return lotti_in_fascia(b, profilo)
+
+
+def riepiloga(gare: list[Gara], ultima: UltimaRicerca | None, oggi: date, spesa_mese_eur: float = 0.0,
+              tetto_eur: float | None = None) -> Riepilogo:
+    passano = [g for g in gare if g.passa]
+    return Riepilogo(
+        ultima=ultima, totale=len(gare), passano=len(passano),
+        pertinenti=sum(g.giudizio == "pertinente" for g in passano),
+        non_pertinenti=sum(g.giudizio == "non pertinente" for g in passano),
+        da_valutare=sum(g.giudizio == "da valutare" for g in passano),
+        scadono_7_giorni=sum(1 for g in passano if (d := g.giorni_mancanti(oggi)) is not None and 0 <= d <= 7),
+        spesa_mese_eur=spesa_mese_eur, tetto_eur=tetto_eur,
+    )
+
+
+@dataclass
+class Criteri:
+    solo_passano: bool = True
+    giudizi: list[str] = field(default_factory=list)    # vuoto = tutti
+    regioni: list[str] = field(default_factory=list)    # vuoto = tutte
+    entro_giorni: int | None = None                     # None = qualsiasi scadenza
+    nascondi_scadute: bool = True
+
+
+def filtra_gare(gare: list[Gara], criteri: Criteri, oggi: date) -> list[Gara]:
+    risultato = []
+    for g in gare:
+        giorni = g.giorni_mancanti(oggi)
+        if criteri.solo_passano and not g.passa:
+            continue
+        if criteri.giudizi and g.giudizio not in criteri.giudizi:
+            continue
+        # una gara senza regione indicata ('Italia') resta visibile con qualsiasi filtro di regione
+        if criteri.regioni and g.regioni and not set(g.regioni) & set(criteri.regioni):
+            continue
+        if criteri.nascondi_scadute and giorni is not None and giorni < 0:
+            continue
+        if criteri.entro_giorni is not None and (giorni is None or giorni > criteri.entro_giorni):
+            continue
+        risultato.append(g)
+    return sorted(risultato, key=lambda g: (g.scadenza or date.max, g.id_fonte))
+
+
+# ---------------------------------------------------------------- query
+
+_SQL_GARE = """
+SELECT c.id, c.id_fonte, c.titolo, c.stazione_appaltante, c.regioni, c.importi_lotti, c.scadenza, c.url_avviso,
+       c.url_documenti, c.rettifica_di, c.id_procedura,
+       ef.passa, ef.motivi, vt.stato, vt.pertinente, vt.motivo, vt.confidenza, vt.errore
+FROM bandi_correnti c
+LEFT JOIN LATERAL (
+    SELECT passa, motivi FROM esiti_filtro WHERE bando_id = c.id ORDER BY esecuzione_id DESC LIMIT 1
+) ef ON true
+LEFT JOIN LATERAL (
+    SELECT stato, pertinente, motivo, confidenza, errore FROM valutazioni_triage WHERE bando_id = c.id
+    ORDER BY (stato = 'valutato') DESC, creato DESC LIMIT 1
+) vt ON true
+"""
+
+
+def riga_in_gara(r) -> Gara:
+    return Gara(id=r[0], id_fonte=r[1], titolo=r[2], stazione_appaltante=r[3], regioni=list(r[4] or []),
+                importi_lotti=[float(v) for v in (r[5] or [])], scadenza=r[6], url_avviso=r[7],
+                url_documenti=list(r[8] or []), rettifica_di=r[9], id_procedura=r[10], passa=r[11],
+                motivi_scarto=list(r[12] or []), triage_stato=r[13], pertinente=r[14], motivo_modello=r[15],
+                confidenza=r[16], errore_triage=r[17])
+
+
+def leggi_gare(conn) -> list[Gara]:
+    return [riga_in_gara(r) for r in conn.execute(_SQL_GARE).fetchall()]
+
+
+def leggi_ultima_ricerca(conn) -> UltimaRicerca | None:
+    r = conn.execute("SELECT iniziata, finita, trovati, nuovi, rettifiche, aggiornati, errore FROM esecuzioni"
+                     " ORDER BY iniziata DESC LIMIT 1").fetchone()
+    if not r:
+        return None
+    locale = [v.astimezone() if isinstance(v, datetime) and v.tzinfo else v for v in r]  # Supabase è in UTC
+    return UltimaRicerca(*locale)
+
+
+def leggi_spesa_mese(conn) -> float:
+    r = conn.execute("SELECT to_regclass('public.chiamate_api')").fetchone()
+    if r[0] is None:  # migrazione 003 non ancora applicata
+        return 0.0
+    from gare.db_schede import ArchivioSchede
+
+    return ArchivioSchede(conn).spesa_mese_eur()
+
+
+@dataclass
+class Versione:
+    id_fonte: str
+    data_pubblicazione: date | None
+    scadenza: date | None
+    rettifica_di: str
+    motivo_modifica: str
+
+
+def leggi_versioni(conn, gara: Gara) -> list[Versione]:
+    righe = conn.execute(
+        "SELECT id_fonte, data_pubblicazione, scadenza, rettifica_di, motivo_modifica FROM bandi"
+        " WHERE fonte = 'TED' AND id_procedura = %s ORDER BY data_pubblicazione NULLS FIRST, id_fonte",
+        (gara.id_procedura,),
+    ).fetchall()
+    return [Versione(*r) for r in righe]
+
+
+def leggi_tetto() -> float | None:
+    from gare.costi import ConfigurazioneCosti, Tetto
+
+    try:
+        return Tetto.da_env().tetto_eur
+    except ConfigurazioneCosti:
+        return None

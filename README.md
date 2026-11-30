@@ -15,9 +15,10 @@ e filtra, la persona approva**.
 | Router dei modelli locale/API per profilo hardware (solo la decisione) | ✅ |
 | Salvataggio su Supabase (Postgres): nessun doppione, rettifiche come nuove versioni della procedura, log delle esecuzioni | ✅ codice e test (collaudo sul database da fare) |
 | Valutazione rapida con il modello locale (LM Studio, client compatibile OpenAI) | ✅ codice e test (collaudo sui 20 bandi da fare) |
-| Scheda del disciplinare (output strutturato con le pagine citate) via API | ⏳ |
+| Scheda del disciplinare (output strutturato con le pagine citate) via API | 🟡 parziale: codice e test, manca la prova reale |
 | Confronto dei requisiti con il profilo, punteggio, approvazione (LangGraph `interrupt`) | ⏳ |
-| Cruscotto (Streamlit provvisorio), esecuzione programmata alle 6:00 | ⏳ |
+| Cruscotto Streamlit (riepilogo, chiavi API, risultati) | ✅ |
+| Esecuzione programmata alle 6:00 | ⏳ |
 | Gare sotto soglia (PVL ANAC) | ❓ nessuna API ufficiale: da decidere |
 
 ## Avvio
@@ -73,3 +74,21 @@ tests/            pytest; dati/ted_esempio.json sono risposte TED reali salvate
 - Tabella `valutazioni_triage` (migrazione 002): modello, versione del prompt, secondi, tentativi, token, errore.
   Un bando già valutato con lo stesso modello e la stessa versione del prompt non si rivaluta.
 - Per cambiare il prompt si crea `triage_v2.txt` e si aggiorna `VERSIONE_PROMPT`: i bandi verranno rivalutati.
+
+## Cruscotto
+
+```powershell
+.venv\Scripts\python -m streamlit run cruscotto.py --server.address localhost --server.port 8501
+```
+
+Solo in locale, senza login (configurazione "cruscotto" in `.claude/launch.json`). Tre aree:
+- **Riepilogo**: stato di database, LM Studio, chiave Gemini e profilo hardware; ultima ricerca; conteggi delle gare;
+  spesa API del mese rispetto al tetto; pulsante **Cerca gare ora** (la stessa ricerca di `cerca --salva --valuta`,
+  in un processo separato: la pagina resta usabile e mostra l'avanzamento).
+- **Chiavi API** (a destra): la chiave di Gemini si salva, si verifica e si elimina dalla pagina. Sta nel
+  **Gestore credenziali di Windows** (`keyring`, servizio `gestionale-gare`), mai in `.env`, nel codice o nel database.
+  Il codice la legge solo da `gare/segreti.py`: keyring, poi la variabile d'ambiente `GOOGLE_API_KEY` (per i server).
+- **Risultati**: ultima versione di ogni procedura con esito del filtro e giudizio del modello; filtri; dettaglio al clic
+  con lotti in fascia, versioni (rettifiche) e link a TED e ai documenti.
+
+La logica sta in `gare/cruscotto_dati.py`, `gare/segreti.py`, `gare/ricerca_fondo.py` (testati); `cruscotto.py` li chiama soltanto.

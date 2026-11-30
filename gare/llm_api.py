@@ -52,11 +52,15 @@ class ConfigGemini:
 
     @classmethod
     def da_env(cls) -> "ConfigGemini":
+        from gare.segreti import leggi_chiave
+
         load_dotenv(Path(__file__).parent.parent / ".env")
-        chiave = os.getenv("GOOGLE_API_KEY", "").strip()
+        chiave = leggi_chiave("gemini")
         modello = os.getenv("GEMINI_MODEL", "").strip()
-        if not chiave:
-            raise ErroreAPI("GOOGLE_API_KEY è vuota in CodeMVP/.env: serve la chiave di Gemini.")
+        if chiave is None:
+            raise ErroreAPI("Manca la chiave di Gemini: inseriscila dal cruscotto (pannello Chiavi API), "
+                            "che la salva nel Gestore credenziali di Windows.")
+        chiave = chiave.valore
         if not modello:
             raise ErroreAPI("GEMINI_MODEL è vuoto in CodeMVP/.env.")
         return cls(
