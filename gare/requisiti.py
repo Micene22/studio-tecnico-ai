@@ -1,0 +1,316 @@
+"""Requisiti dello studio contro requisiti della gara, PER LOTTO. I numeri e i confronti li fa il codice.
+
+Esito di ogni requisito: soddisfatto / non_soddisfatto / da_verificare, con la cifra mancante.
+Principio (decisione di Paolo): nel dubbio "da verificare", MAI "non soddisfatto" — zero gare buone perse.
+
+Regole (risposte del PM del 30/11/2026, "da verificare" finché Paolo non le conferma):
+- equivalenze: stessa categoria e grado G pari o superiore (equivalenze_opere.toml); IA e IB separati: un servizio IB
+  per un IA (o viceversa) rende il requisito "da verificare"; se il disciplinare ha una sua regola, vale quella
+  (qui: soddisfatto solo con lo stesso ID, altrimenti "da verificare");
+- servizi: importo dei lavori × quota; qualsiasi prestazione SIA salvo prestazioni_ammesse nella scheda;
+  periodo: anno di conclusione ≥ anno di pubblicazione − anni; al limite esatto "da verificare";
+- servizi di punta: i migliori 2 (o numero_servizi); con "unico servizio ammesso" basta 1;
+- fatturato: migliori N degli ultimi M esercizi chiusi prima dell'anno di pubblicazione, sommati (media se il testo
+  dice media); testo non interpretabile → "da verificare".
+"""
+import re
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from gare.calcoli import Calcoli, calcola
+from gare.curriculum import Curriculum, ServizioSvolto, categoria_prestazione
+from gare.scheda_gara import SchedaGara
+
+FILE_EQUIVALENZE = Path(__file__).parent.parent / "equivalenze_opere.toml"
+SODDISFATTO, NON_SODDISFATTO, DA_VERIFICARE = "soddisfatto", "non_soddisfatto", "da_verificare"
+PERIODO_PREDEFINITO = 10
+NUMERI = {"uno": 1, "due": 2, "tre": 3, "quattro": 4, "cinque": 5, "sei": 6, "sette": 7, "otto": 8, "nove": 9,
+          "dieci": 10}
+
+
+def _euro(v: float | None) -> str:
+    return "n.d." if v is None else f"{v:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+# ---------------------------------------------------------------- equivalenze
+
+@dataclass
+class Equivalenze:
+    gradi: dict[str, float]
+    destinazioni: dict[str, str]
+    separate: list[set[str]]  # categorie della stessa famiglia tenute separate (IA / IB)
+
+    @classmethod
+    def da_file(cls, percorso: Path = FILE_EQUIVALENZE) -> "Equivalenze":
+        dati = tomllib.loads(percorso.read_text(encoding="utf-8"))
+        return cls({k: v["G"] for k, v in dati["id"].items()}, {k: v.get("destinazione", "") for k, v in dati["id"].items()},
+                   [set(c) for c in dati["regola"].get("categorie_da_verificare_tra_loro", [])])
+
+    @staticmethod
+    def categoria(codice: str) -> str:
+        return codice.split(".")[0]
+
+    def confronta(self, svolto: str, richiesto: str) -> str:
+        """'stesso' | 'equivalente' | 'da_verificare' | 'no'."""
+        if svolto == richiesto:
+            return "stesso"
+        if svolto not in self.gradi or richiesto not in self.gradi:
+            return "da_verificare" if self.categoria(svolto) == self.categoria(richiesto) else "no"
+        cs, cr = self.categoria(svolto), self.categoria(richiesto)
+        if cs == cr:
+            return "equivalente" if self.gradi[svolto] >= self.gradi[richiesto] else "no"
+        if any({cs, cr} <= gruppo for gruppo in self.separate):
+            return "da_verificare" if self.gradi[svolto] >= self.gradi[richiesto] else "no"
+        return "no"
+
+
+# ---------------------------------------------------------------- esiti
+
+@dataclass
+class EsitoRequisito:
+    requisito: str
+    lotto: str | None
+    stato: str
+    richiesto: float | None = None
+    disponibile: float | None = None
+    dettaglio: str = ""
+    note: list[str] = field(default_factory=list)
+    servizi_usati: list[str] = field(default_factory=list)
+    serve_a_un_mandante: str = ""
+
+    @property
+    def mancante(self) -> float | None:
+        if self.richiesto is None or self.disponibile is None:
+            return None
+        return max(self.richiesto - self.disponibile, 0.0)
+
+
+@dataclass
+class EsitoLotto:
+    lotto: str | None
+    esiti: list[EsitoRequisito]
+    esito: str = ""                 # 'posso' | 'raggruppamento' | 'non_posso' | 'da_verificare'
+    testo: str = ""
+    condizioni: list[str] = field(default_factory=list)
+
+
+# ---------------------------------------------------------------- fatturato
+
+def _numero(parola: str) -> int | None:
+    parola = parola.lower()
+    return int(parola) if parola.isdigit() else NUMERI.get(parola)
+
+
+def leggi_periodo_fatturato(testo: str | None) -> tuple[str, int, int] | None:
+    """('somma'|'media', migliori N, ultimi M) oppure None se il testo non si interpreta con sicurezza."""
+    if not testo:
+        return None
+    t = testo.lower()
+    m = re.search(r"migliori\s+(\w+)\s+(?:esercizi|anni)[^.]*?ultimi\s+(\w+)", t)
+    if m and _numero(m.group(1)) and _numero(m.group(2)):
+        return ("media" if "media" in t else "somma"), _numero(m.group(1)), _numero(m.group(2))
+    m = re.search(r"ultimi\s+(\w+)\s+(?:esercizi|anni)", t)
+    if m and _numero(m.group(1)):
+        n = _numero(m.group(1))
+        return ("media" if "media" in t else "somma"), n, n
+    return None
+
+
+def confronta_fatturato(richiesto: float | None, periodo_testo: str | None, cv: Curriculum, anno_pub: int,
+                        lotto: str | None) -> EsitoRequisito | None:
+    if richiesto is None:
+        return None
+    nome = "Fatturato globale"
+    periodo = leggi_periodo_fatturato(periodo_testo)
+    if periodo is None:
+        return EsitoRequisito(nome, lotto, DA_VERIFICARE, richiesto, None,
+                              f"periodo non interpretato in modo sicuro: «{periodo_testo or 'non indicato'}»")
+    modo, migliori, ultimi = periodo
+    anni = list(range(anno_pub - ultimi, anno_pub))
+    mancanti = [a for a in anni if a not in cv.fatturato]
+    valori = sorted((cv.fatturato[a] for a in anni if a in cv.fatturato), reverse=True)[:migliori]
+    disponibile = (sum(valori) / len(valori) if valori else 0.0) if modo == "media" else sum(valori)
+    dettaglio = (f"{'media' if modo == 'media' else 'somma'} dei migliori {migliori} esercizi su {anni[0]}-{anni[-1]}: "
+                 f"{_euro(disponibile)}")
+    if disponibile >= richiesto:
+        return EsitoRequisito(nome, lotto, SODDISFATTO, richiesto, disponibile, dettaglio)
+    if mancanti:
+        return EsitoRequisito(nome, lotto, DA_VERIFICARE, richiesto, disponibile,
+                              dettaglio + f"; mancano nel profilo gli anni {', '.join(map(str, mancanti))}")
+    esito = EsitoRequisito(nome, lotto, NON_SODDISFATTO, richiesto, disponibile, dettaglio)
+    esito.serve_a_un_mandante = f"servono {_euro(esito.mancante)} di fatturato"
+    return esito
+
+
+# ---------------------------------------------------------------- servizi analoghi e di punta
+
+def _prestazioni_ok(servizio: ServizioSvolto, ammesse: list[str] | None) -> str:
+    """'si' | 'no' | 'incerto'."""
+    if not ammesse:
+        return "si"
+    richieste = {categoria_prestazione(p) for p in ammesse}
+    if None in richieste:
+        return "incerto"
+    return "si" if servizio.categorie_prestazione & richieste else "no"
+
+
+def confronta_servizio(req, soglia: float | None, cv: Curriculum, eq: Equivalenze, anno_pub: int, lotto: str | None,
+                       regola_disciplinare: str | None, unico_ammesso: bool | None) -> EsitoRequisito:
+    codice = (req.id_opera or "").strip().upper()
+    nome = f"Servizi {'di punta' if req.tipo == 'di_punta' else 'analoghi'} {codice or '(senza ID)'}"
+    if not codice or soglia is None:
+        return EsitoRequisito(nome, lotto, DA_VERIFICARE, soglia, None,
+                              "importo richiesto o ID non determinati dalla scheda")
+    anni = req.periodo_anni or PERIODO_PREDEFINITO
+    limite = anno_pub - anni
+    note = [] if req.periodo_anni else [f"periodo non indicato: considerati {PERIODO_PREDEFINITO} anni"]
+
+    validi, incerti = [], []   # (importo utile, etichetta, equivalenza)
+    for s in cv.servizi:
+        rapporto = eq.confronta(s.codice, codice)
+        if rapporto == "no" or s.anno < limite:
+            continue
+        prest = _prestazioni_ok(s, req.prestazioni_ammesse)
+        if prest == "no":
+            continue
+        etichetta = f"{s.codice} {s.anno} · {_euro(s.importo_lavori)} × {s.quota:g} = {_euro(s.importo_utile)}"
+        incerto = (rapporto == "da_verificare" or prest == "incerto" or s.anno == limite
+                   or (regola_disciplinare and rapporto != "stesso"))
+        (incerti if incerto else validi).append((s.importo_utile, etichetta, rapporto, s))
+
+    def valuta(candidati):
+        candidati = sorted(candidati, key=lambda c: c[0], reverse=True)
+        if req.tipo == "di_punta":
+            quanti = req.numero_servizi or 2
+            scelti = candidati[:1] if unico_ammesso and candidati and candidati[0][0] >= soglia else candidati[:quanti]
+        else:
+            scelti = candidati
+        return sum(c[0] for c in scelti), scelti
+
+    totale, scelti = valuta(validi)
+    totale_con_incerti, scelti_incerti = valuta(validi + incerti)
+    quanti = req.numero_servizi or 2
+    pochi = req.tipo == "di_punta" and not unico_ammesso and 0 < len(scelti) < quanti
+
+    def descrivi(lista):
+        return [c[1] for c in lista]
+
+    for c in scelti:
+        if c[2] == "equivalente":
+            note.append(f"qualificato per equivalenza ({c[3].codice} → {codice}): verificare che il disciplinare "
+                        "non richieda la stessa destinazione")
+    if req.prestazioni_ammesse:
+        note.append(f"prestazioni ammesse dal disciplinare: {', '.join(req.prestazioni_ammesse)}")
+    dettaglio = (f"{'migliori ' + str(quanti) + ' servizi' if req.tipo == 'di_punta' else 'somma dei servizi'} "
+                 f"dal {limite}: {_euro(totale)} su {_euro(soglia)} richiesti")
+
+    if totale >= soglia and not pochi:
+        return EsitoRequisito(nome, lotto, SODDISFATTO, soglia, totale, dettaglio, note, descrivi(scelti))
+    if totale_con_incerti >= soglia or pochi:
+        motivo = ("servizi validi solo con un'interpretazione da verificare (ID equivalente incerto, regola del "
+                  "disciplinare, prestazione o anno al limite)" if not pochi else
+                  f"servono {quanti} servizi e il profilo ne ha {len(scelti)} validi: verificare se è ammesso un unico servizio")
+        return EsitoRequisito(nome, lotto, DA_VERIFICARE, soglia, totale_con_incerti, dettaglio + f"; {motivo}", note,
+                              descrivi(scelti_incerti))
+    esito = EsitoRequisito(nome, lotto, NON_SODDISFATTO, soglia, totale, dettaglio, note, descrivi(scelti))
+    esito.serve_a_un_mandante = f"servono {_euro(esito.mancante)} di servizi in {codice}"
+    return esito
+
+
+# ---------------------------------------------------------------- personale e abilitazioni
+
+PAROLE_ABILITAZIONI = [
+    (r"81/2008|81/08|coordinat\w* (della )?sicurezza|\bcs[ep]\b", r"81/2008|cs[ep]"),
+    (r"antincendio|prevenzione incendi|139/2006|818/84", r"incendi|antincendio"),
+    (r"\bbim\b|11337", r"\bbim\b|11337"),
+    (r"collaud\w* static", r"collaudatore statico|collaud"),
+]
+
+
+def confronta_abilitazione(testo: str, cv: Curriculum) -> EsitoRequisito:
+    t = testo.lower()
+    abilitazioni = " | ".join(cv.organico.abilitazioni + cv.organico.albi).lower()
+    for richiesta, nel_profilo in PAROLE_ABILITAZIONI:
+        if re.search(richiesta, t):
+            if re.search(nel_profilo, abilitazioni):
+                return EsitoRequisito(f"Abilitazione: {testo[:80]}", None, SODDISFATTO, dettaglio="presente nel profilo")
+            return EsitoRequisito(f"Abilitazione: {testo[:80]}", None, DA_VERIFICARE,
+                                  dettaglio="non trovata nel profilo: verificare o coprire con un mandante")
+    if re.search(r"geolog", t):
+        stato = SODDISFATTO if cv.organico.geologi > 0 else DA_VERIFICARE
+        return EsitoRequisito(f"Abilitazione: {testo[:80]}", None, stato,
+                              dettaglio=f"geologi nell'organico: {cv.organico.geologi}")
+    if re.search(r"albo|ordine|iscrizion", t):
+        return EsitoRequisito(f"Iscrizione: {testo[:80]}", None, SODDISFATTO if cv.organico.albi else DA_VERIFICARE,
+                              dettaglio=f"albi del profilo: {', '.join(cv.organico.albi) or 'nessuno'}")
+    return EsitoRequisito(f"Abilitazione: {testo[:80]}", None, DA_VERIFICARE,
+                          dettaglio="nessuna corrispondenza certa con il profilo")
+
+
+def confronta_personale(testo: str | None, cv: Curriculum, lotto: str | None) -> EsitoRequisito | None:
+    if not testo:
+        return None
+    m = re.search(r"(\d+)\s*(?:unità|tecnici|professionisti|persone|addetti)", testo.lower())
+    if not m:
+        return EsitoRequisito("Personale", lotto, DA_VERIFICARE, dettaglio=f"requisito non interpretato: «{testo[:90]}»")
+    richiesto, disponibile = float(m.group(1)), float(cv.organico.tecnici)
+    stato = SODDISFATTO if disponibile >= richiesto else NON_SODDISFATTO
+    esito = EsitoRequisito("Personale", lotto, stato, richiesto, disponibile,
+                           f"tecnici nell'organico: {int(disponibile)} su {int(richiesto)} richiesti")
+    if stato == NON_SODDISFATTO:
+        esito.serve_a_un_mandante = f"servono {int(richiesto - disponibile)} tecnici in più"
+    return esito
+
+
+# ---------------------------------------------------------------- confronto completo
+
+def confronta(scheda: SchedaGara, cv: Curriculum, anno_pubblicazione: int, eq: Equivalenze | None = None,
+              calcoli: Calcoli | None = None) -> list[EsitoLotto]:
+    eq = eq or Equivalenze.da_file()
+    calcoli = calcoli or calcola(scheda)
+    gen = scheda.requisiti_generali
+    regola = gen.regola_equivalenza.valore
+    soglie = iter(calcoli.servizi_richiesti)  # stesso ordine dei requisiti (calcoli.py)
+
+    abilitazioni = [confronta_abilitazione(v.testo, cv) for v in gen.iscrizioni_abilitazioni]
+    risultato = []
+    for req in scheda.requisiti:
+        lotto = req.lotto
+        esiti = []
+        if (f := confronta_fatturato(req.fatturato_globale.valore, req.fatturato_periodo.valore, cv,
+                                     anno_pubblicazione, lotto)):
+            esiti.append(f)
+        for s in req.servizi:
+            calcolato = next(soglie)
+            soglia = s.importo_richiesto if s.importo_richiesto is not None else calcolato.importo_calcolato
+            esiti.append(confronta_servizio(s, soglia, cv, eq, anno_pubblicazione, lotto, regola,
+                                            req.unico_servizio_ammesso.valore))
+        if (p := confronta_personale(req.personale.valore, cv, lotto)):
+            esiti.append(p)
+        esiti += abilitazioni
+        risultato.append(esito_lotto(lotto, esiti, scheda))
+    return risultato
+
+
+def esito_lotto(lotto: str | None, esiti: list[EsitoRequisito], scheda: SchedaGara) -> EsitoLotto:
+    gen = scheda.requisiti_generali
+    mancanti = [e for e in esiti if e.stato == NON_SODDISFATTO]
+    dubbi = [e for e in esiti if e.stato == DA_VERIFICARE]
+    e = EsitoLotto(lotto, esiti)
+    if gen.giovane_professionista.valore:
+        e.condizioni.append("in raggruppamento serve un giovane professionista (requisito della gara)")
+    if gen.regola_servizi_in_raggruppamento.valore:
+        e.condizioni.append(f"servizi in raggruppamento: {gen.regola_servizi_in_raggruppamento.valore}")
+    if not mancanti:
+        e.esito = "posso" if not dubbi else "da_verificare"
+        e.testo = ("Posso partecipare" if not dubbi
+                   else f"Posso partecipare, con {len(dubbi)} requisiti da verificare")
+        return e
+    if gen.raggruppamenti_ammessi.valore is False:
+        e.esito, e.testo = "non_posso", "Non posso: mancano requisiti e il disciplinare vieta i raggruppamenti"
+        return e
+    e.esito = "raggruppamento"
+    e.testo = "Solo in raggruppamento (manca: " + "; ".join(m.serve_a_un_mandante or m.requisito for m in mancanti) + ")"
+    e.condizioni.append("da verificare la ripartizione dei requisiti tra mandataria e mandanti")
+    return e
