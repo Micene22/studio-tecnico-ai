@@ -1,0 +1,316 @@
+# Equivalenze tra ID opere per i requisiti di servizi analoghi e di punta (compito 5).
+#
+# REGOLA: un servizio svolto su un ID qualifica per un ID richiesto della STESSA CATEGORIA con grado di complessità
+#         G PARI O SUPERIORE a quello richiesto. Se il disciplinare scrive una regola propria, vale quella
+#         (scheda: requisiti_generali.regola_equivalenza).
+# FONTI:  D.Lgs. 36/2023, Allegato II.12 (requisiti per i servizi di ingegneria e architettura);
+#         DM 17/06/2016, tavola Z-1 (ID e gradi di complessità); prassi già nelle Linee guida ANAC n. 1.
+#         Il comma esatto non è indicato: va verificato sul testo ufficiale.
+# STATO:  DA VERIFICARE sul testo ufficiale (decisione del PM, 30/11/2026): la conferma spetta a Paolo.
+#
+# Impianti: IA e IB sono tenuti SEPARATI (interpretazione prudente). Un servizio IB per un ID IA, o viceversa,
+# dà esito "da verificare", mai "non soddisfatto".
+#
+# Gradi G: estratti il 30/11/2026 da due copie indipendenti della tavola Z-1, con risultato identico (61 ID):
+#  - allegato del DM 17/06/2016 (copia dell'Istituto Poligrafico):
+#    https://www.bosettiegatti.eu/INFO/norme/statali/2016_dm_17_06_tariffe_allegato.pdf
+#  - copia del Ministero della Difesa: https://www.difesa.it/assets/allegati/34180/b4_tavola_z_1.pdf
+# Controllo incrociato automatico con i G scritti nei disciplinari reali: tests/test_equivalenze.py.
+
+[regola]
+descrizione = "stessa categoria e grado di complessità G pari o superiore"
+fonte = "D.Lgs. 36/2023, Allegato II.12; DM 17/06/2016, tavola Z-1; Linee guida ANAC n. 1"
+stato = "da verificare sul testo ufficiale"
+categorie_da_verificare_tra_loro = [["IA", "IB"]]   # stessa macro-categoria Impianti, tenute separate
+
+
+[categorie.edilizia]
+nome = "EDILIZIA"
+prefisso = "E"
+
+
+[categorie.strutture]
+nome = "STRUTTURE"
+prefisso = "S"
+
+
+[categorie.impianti_IA]
+nome = "IMPIANTI (IA)"
+prefisso = "IA"
+
+
+[categorie.impianti_IB]
+nome = "IMPIANTI (IB)"
+prefisso = "IB"
+
+
+[categorie.mobilita]
+nome = "INFRASTRUTTURE PER LA MOBILITÀ"
+prefisso = "V"
+
+
+[categorie.idraulica]
+nome = "IDRAULICA"
+prefisso = "D"
+
+
+[categorie.tic]
+nome = "TECNOLOGIE DELL'INFORMAZIONE E DELLA COMUNICAZIONE"
+prefisso = "T"
+
+
+[categorie.paesaggio]
+nome = "PAESAGGIO, AMBIENTE, NATURALIZZAZIONE, AGROALIMENTARE, ZOOTECNICA, RURALITÀ, FORESTE"
+prefisso = "P"
+
+
+[categorie.territorio]
+nome = "TERRITORIO E URBANISTICA"
+prefisso = "U"
+
+
+# ID opere: categoria (prefisso), G, destinazione funzionale (riassunta dalla tavola)
+
+[id."D.01"]
+G = 0.65
+destinazione = "Opere di navigazione interna e portuali"
+
+[id."D.02"]
+G = 0.45
+destinazione = "Bonifiche ed irrigazioni a deflusso naturale, sistemazione di corsi d'acqua e di bacini montani"
+
+[id."D.03"]
+G = 0.55
+destinazione = "Bonifiche ed irrigazioni con sollevamento meccanico di acqua (esclusi i macchinari) - Derivazioni d'"
+
+[id."D.04"]
+G = 0.65
+destinazione = "VIII III Impianti per provvista, condotta, distribuzione d'acqua, improntate a grande semplicità - F"
+
+[id."D.05"]
+G = 0.80
+destinazione = "Impianti per provvista, condotta, distribuzione d'acqua - Fognature urbane - Condotte subacquee in g"
+
+[id."E.01"]
+G = 0.65
+destinazione = "Edifici rurali per l'attività agricola con corredi tecnici di tipo semplice (quali tettoie, depositi"
+
+[id."E.02"]
+G = 0.95
+destinazione = "Edifici rurali per l'attività agricola con corredi tecnici di tipo complesso - Edifici industriali o"
+
+[id."E.03"]
+G = 0.95
+destinazione = "Ostelli, Pensioni, Case albergo – Ristoranti - Motel e stazioni di servizio - negozi - mercati coper"
+
+[id."E.04"]
+G = 1.20
+destinazione = "Alberghi, Villaggi turistici - Mercati e Centri commerciali complessi"
+
+[id."E.05"]
+G = 0.65
+destinazione = "Edifici, pertinenze, autorimesse semplici, senza particolari esigenze tecniche. Edifici provvisori d"
+
+[id."E.06"]
+G = 0.95
+destinazione = "Edilizia residenziale privata e pubblica di tipo corrente con costi di costruzione nella media di me"
+
+[id."E.07"]
+G = 1.20
+destinazione = "Edifici residenziali di tipo pregiato con costi di costruzione eccedenti la media di mercato e con t"
+
+[id."E.08"]
+G = 0.95
+destinazione = "Sede Azienda Sanitaria, Distretto sanitario, Ambulatori di base. Asilo Nido, Scuola Materna, Scuola "
+
+[id."E.09"]
+G = 1.15
+destinazione = "Scuole secondarie di primo grado oltre 24 classi-Istituti scolastici superiori oltre 25 classi- Case"
+
+[id."E.10"]
+G = 1.20
+destinazione = "Poliambulatori, Ospedali, Istituti di ricerca, Centri di riabilitazione, Poli scolastici, Università"
+
+[id."E.11"]
+G = 0.95
+destinazione = "Padiglioni provvisori per esposizioni - Costruzioni relative ad opere cimiteriali di tipo normale (c"
+
+[id."E.12"]
+G = 1.15
+destinazione = "Aree ed attrezzature per lo sport all'aperto, Campo sportivo e servizi annessi, di tipo complesso- P"
+
+[id."E.13"]
+G = 1.20
+destinazione = "Biblioteca, Cinema, Teatro, Pinacoteca, Centro Culturale, Sede congressuale, Auditorium, Museo, Gall"
+
+[id."E.14"]
+G = 0.65
+destinazione = "Edifici provvisori di modesta importanza a servizio di caserme"
+
+[id."E.15"]
+G = 0.95
+destinazione = "Caserme con corredi tecnici di importanza corrente"
+
+[id."E.16"]
+G = 1.20
+destinazione = "Sedi ed Uffici di Società ed Enti, Sedi ed Uffici comunali, Sedi ed Uffici provinciali, Sedi ed Uffi"
+
+[id."E.17"]
+G = 0.65
+destinazione = "Verde ed opere di arredo urbano improntate a grande semplicità, pertinenziali agli edifici ed alla v"
+
+[id."E.18"]
+G = 0.95
+destinazione = "Arredamenti con elementi acquistati dal mercato, Giardini, Parchi gioco, Piazze e spazi pubblici all"
+
+[id."E.19"]
+G = 1.20
+destinazione = "Arredamenti con elementi singolari, Parchi urbani, Parchi ludici attrezzati, Giardini e piazze stori"
+
+[id."E.20"]
+G = 0.95
+destinazione = "Interventi di manutenzione straordinaria, ristrutturazione, riqualificazione, su edifici e manufatti"
+
+[id."E.21"]
+G = 1.20
+destinazione = "Interventi di manutenzione straordinaria, restauro, ristrutturazione, riqualificazione, su edifici e"
+
+[id."E.22"]
+G = 1.55
+destinazione = "Interventi di manutenzione, restauro, risanamento conservativo, riqualificazione, su edifici e manuf"
+
+[id."IA.01"]
+G = 0.75
+destinazione = "1 Impianti per l'approvvigionamento, la preparazione e la distribuzione di acqua nell'interno di edi"
+
+[id."IA.02"]
+G = 0.85
+destinazione = "Impianti di riscaldamento - Impianto di raffrescamento, climatizzazione, trattamento dell’aria - Imp"
+
+[id."IA.03"]
+G = 1.15
+destinazione = "1 Impianti elettrici in genere, impianti di illuminazione, telefonici, di rivelazione incendi, fotov"
+
+[id."IA.04"]
+G = 1.30
+destinazione = "Impianti elettrici in genere, impianti di illuminazione, telefonici, di sicurezza , di rivelazione i"
+
+[id."IB.04"]
+G = 0.55
+destinazione = "Depositi e discariche senza trattamento dei rifiuti."
+
+[id."IB.05"]
+G = 0.70
+destinazione = "Impianti per le industrie molitorie, cartarie, alimentari, delle fibre tessili naturali, del legno, "
+
+[id."IB.06"]
+G = 0.70
+destinazione = "Impianti della industria chimica inorganica - Impianti della preparazione e distillazione dei combus"
+
+[id."IB.07"]
+G = 0.75
+destinazione = "Gli impianti precedentemente esposti quando siano di complessità particolarmente rilevante o comport"
+
+[id."IB.08"]
+G = 0.50
+destinazione = "Impianti di linee e reti per trasmissioni e distribuzione di energia elettrica, telegrafia, telefoni"
+
+[id."IB.09"]
+G = 0.60
+destinazione = "Centrali idroelettriche ordinarie - Stazioni di trasformazioni e di conversione impianti di trazione"
+
+[id."IB.10"]
+G = 0.75
+destinazione = "Impianti termoelettrici-Impianti dell'elettrochimica - Impianti della elettrometallurgia - Laborator"
+
+[id."IB.11"]
+G = 0.90
+destinazione = "Campi fotovoltaici - Parchi eolici"
+
+[id."IB.12"]
+G = 1.00
+destinazione = "Micro Centrali idroelettriche-Impianti termoelettrici-Impianti della elettrometallurgia di tipo comp"
+
+[id."P.01"]
+G = 0.85
+destinazione = "Parte IV sez. I Opere relative alla sistemazione di ecosistemi naturali o naturalizzati, alle aree n"
+
+[id."P.02"]
+G = 0.85
+destinazione = "Opere a verde sia su piccola scala o grande scala dove la rilevanza dell’opera è prevalente rispetto"
+
+[id."P.03"]
+G = 0.85
+destinazione = "Opere di riqualificazione e risanamento di ambiti naturali, rurali e forestali o urbani finalizzati "
+
+[id."P.04"]
+G = 0.85
+destinazione = "Opere di utilizzazione di bacini estrattivi a parete o a fossa"
+
+[id."P.05"]
+G = 0.85
+destinazione = "Cat II sez IV Cat III sez II –III – Parte III sez. II Opere di assetto ed utilizzazione forestale no"
+
+[id."P.06"]
+G = 0.85
+destinazione = "Cat II sez II –III – Parte IV sez. VI Opere di intervento per la realizzazione di infrastrutture e d"
+
+[id."S.01"]
+G = 0.70
+destinazione = "Strutture o parti di strutture in cemento armato, non soggette ad azioni sismiche - riparazione o in"
+
+[id."S.02"]
+G = 0.50
+destinazione = "Strutture o parti di strutture in muratura, legno, metallo, non soggette ad azioni sismiche - ripara"
+
+[id."S.03"]
+G = 0.95
+destinazione = "Strutture o parti di strutture in cemento armato - Verifiche strutturali relative - Ponteggi, centin"
+
+[id."S.04"]
+G = 0.90
+destinazione = "Strutture o parti di strutture in muratura, legno, metallo - Verifiche strutturali relative - Consol"
+
+[id."S.05"]
+G = 1.05
+destinazione = "Dighe, Conche, Elevatori, Opere di ritenuta e di difesa, rilevati, colmate. Gallerie, Opere sotterra"
+
+[id."S.06"]
+G = 1.15
+destinazione = "Opere strutturali di notevole importanza costruttiva e richiedenti calcolazioni particolari - Verifi"
+
+[id."T.01"]
+G = 0.95
+destinazione = "Sistemi informativi, gestione elettronica del flusso documentale, dematerializzazione e gestione arc"
+
+[id."T.02"]
+G = 0.70
+destinazione = "Reti locali e geografiche, cablaggi strutturati, impianti in fibra ottica, Impianti di videosorvegli"
+
+[id."T.03"]
+G = 1.20
+destinazione = "Elettronica Industriale Sistemi a controllo numerico, Sistemi di automazione, Robotica."
+
+[id."U.01"]
+G = 0.90
+destinazione = "Parte III – sez. I - Opere ed infrastrutture complesse, anche a carattere immateriale, volte a migli"
+
+[id."U.02"]
+G = 0.95
+destinazione = "Parte IV sez. I Interventi di valorizzazione degli ambiti naturali sia di tipo vegetazionale che fau"
+
+[id."U.03"]
+G = 1.00
+destinazione = "Strumenti di pianificazione generale ed attuativa e di pianificazione di settore"
+
+[id."V.01"]
+G = 0.40
+destinazione = "Interventi di manutenzione su viabilità ordinaria"
+
+[id."V.02"]
+G = 0.45
+destinazione = "Strade, linee tramviarie, ferrovie, strade ferrate, di tipo ordinario, escluse le opere d'arte da co"
+
+[id."V.03"]
+G = 0.75
+destinazione = "Strade, linee tramviarie, ferrovie, strade ferrate, con particolari difficoltà di studio, escluse le"
