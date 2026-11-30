@@ -13,6 +13,7 @@ from gare import cruscotto_dati as dati
 from gare import decisioni, impostazioni, segreti
 from gare import scadenziario as scad
 from gare.cerca import euro
+from gare.modulo_decisione import modulo_decisione
 from gare.db import DatabaseNonDisponibile, connetti
 from gare.ricerca_fondo import Ricerca
 from gare.costi import FUSO
@@ -46,8 +47,8 @@ def semafori_lenti():
     return dati.stato_database(connetti), dati.stato_lm_studio(config.url, config.modello)
 
 
-@st.cache_resource(ttl=30, show_spinner=False)
-def storico_decisioni(id_procedura: str):
+def leggi_storico(id_procedura: str):
+    """Senza cache: dopo una decisione la pagina deve mostrare subito quella nuova."""
     with connetti() as conn:
         return decisioni.storico(conn, "TED", id_procedura)
 
@@ -131,25 +132,25 @@ with destra:
         with st.form("chiave_gemini", clear_on_submit=True, border=False):
             st.text_input("Nuova chiave", type="password", key="nuova_chiave", placeholder="AIza…",
                           help="Si copia da Google AI Studio → Get API key")
-            st.form_submit_button("Salva", on_click=salva, use_container_width=True, type="primary")
+            st.form_submit_button("Salva", on_click=salva, width="stretch", type="primary")
         c2, c3 = st.columns(2)
-        if c2.button("Verifica", use_container_width=True, disabled=chiave is None):
+        if c2.button("Verifica", width="stretch", disabled=chiave is None):
             with st.spinner("Chiedo a Google l'elenco dei modelli…"):
                 ok, messaggio, modelli = segreti.verifica_gemini(chiave.valore)
             st.session_state["verifica_gemini"] = (segreti.maschera(chiave.valore), ok, messaggio, modelli)
             st.rerun()
-        if c3.button("Elimina", use_container_width=True, disabled=chiave is None or chiave.origine != "keyring"):
+        if c3.button("Elimina", width="stretch", disabled=chiave is None or chiave.origine != "keyring"):
             st.session_state["conferma_elimina"] = True
         if st.session_state.get("conferma_elimina"):
             st.warning("Eliminare la chiave dal Gestore credenziali?")
             s1, s2 = st.columns(2)
-            if s1.button("Sì, elimina", use_container_width=True):
+            if s1.button("Sì, elimina", width="stretch"):
                 segreti.elimina_chiave("gemini")
                 st.session_state.pop("verifica_gemini", None)
                 st.session_state["msg_chiave"] = ("ok", "Chiave eliminata.")
                 st.session_state["conferma_elimina"] = False
                 st.rerun()
-            if s2.button("Annulla", use_container_width=True):
+            if s2.button("Annulla", width="stretch"):
                 st.session_state["conferma_elimina"] = False
                 st.rerun()
 
@@ -179,7 +180,7 @@ with destra:
                                       help="Modelli di testo Flash, Flash-Lite e Pro disponibili con questa chiave")
                 st.caption(dati.descrivi_prezzo(scelto)
                            + ("" if attuale in disponibili or not attuale else " · ⚠ il modello salvato non è più nell'elenco"))
-                if scelto != attuale and st.button("Usa questo modello", use_container_width=True):
+                if scelto != attuale and st.button("Usa questo modello", width="stretch"):
                     impostazioni.salva(replace(imp_modello, modello_gemini=scelto))
                     st.session_state["msg_chiave"] = ("ok", f"Modello impostato: {scelto}")
                     st.rerun()
@@ -206,7 +207,7 @@ with destra:
                                      format="%.4f")
             if imp.cambio_da_aggiornare:
                 st.caption("⚠ Cambio indicativo: da aggiornare")
-            if st.form_submit_button("Salva", use_container_width=True, type="primary"):
+            if st.form_submit_button("Salva", width="stretch", type="primary"):
                 try:
                     # il modello resta quello scelto nel pannello (se viene dal .env non lo si copia nel file)
                     modello = imp.modello_gemini if imp.origini.get("modello_gemini") == "impostazioni" else None
@@ -403,7 +404,7 @@ with scheda_risultati:
         stile = tabella.style.map(lambda v: "color: #b26a00; font-weight: 600" if str(v).startswith("⚠") else "",
                                   subset=["Regione"])
         evento = st.dataframe(
-            stile, hide_index=True, use_container_width=True, on_select="rerun", selection_mode="single-row",
+            stile, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
             key="tabella_gare",
             column_config={
                 "Scadenza": st.column_config.DateColumn(format="DD/MM/YYYY", width="small"),
@@ -472,46 +473,30 @@ with scheda_risultati:
                     with st.expander(f"Da verificare ({len(altri)})"):
                         st.markdown("\n".join(f"- {a}" for a in altri))
 
-            # ---- decisione della persona
-            st.markdown("**Decisione**")
-            attuale = decisioni_correnti.get(g.id_procedura)
-            if attuale:
-                st.markdown(f"Attuale: **{attuale.etichetta}** · {attuale.chi}, "
-                            f"{attuale.creato.astimezone():%d/%m/%Y %H:%M}"
-                            + (f" · _{attuale.nota}_" if attuale.nota else ""))
-            with st.form(f"decisione_{g.id_procedura}", clear_on_submit=True):
-                scelta = st.radio("Decisione", list(decisioni.DECISIONI), horizontal=True,
-                                  format_func=decisioni.DECISIONI.get, label_visibility="collapsed")
-                motivo = st.selectbox("Motivo dello scarto (solo per Scarto)", [None, *decisioni.MOTIVI_SCARTO],
-                                      format_func=lambda m: "—" if m is None else decisioni.MOTIVI_SCARTO[m],
-                                      index=0, placeholder="Scegli un motivo")
-                nota = st.text_input("Nota", placeholder="facoltativa (obbligatoria con «Altro»)")
-                if st.form_submit_button("Registra la decisione", type="primary"):
-                    try:
-                        with connetti() as conn:
-                            decisioni.registra(conn, decisioni.Decisione(
-                                "TED", g.id_procedura, g.id, scelta, motivo if scelta == "scarto" else None, nota,
-                                "Paolo", g.scadenza))
-                        st.session_state["msg_decisione"] = ("ok", f"Registrato: {decisioni.DECISIONI[scelta]}")
-                        carica.clear()
-                        storico_decisioni.clear()
-                    except decisioni.DecisioneNonValida as e:
-                        st.session_state["msg_decisione"] = ("errore", str(e))
-                    except Exception as e:
-                        st.session_state["msg_decisione"] = ("errore", f"Non salvata: {type(e).__name__}")
-                    st.rerun()
-            if msg := st.session_state.pop("msg_decisione", None):
-                (st.success if msg[0] == "ok" else st.error)(msg[1])
-            if attuale:
-                with st.expander("Storico delle decisioni"):
-                    for d_ in storico_decisioni(g.id_procedura):
+            # ---- decisione della persona (componente testato: gare/modulo_decisione.py)
+            storia = leggi_storico(g.id_procedura)  # lettura fresca: "Attuale" giusto subito dopo il salvataggio
+
+            def registra_decisione(d):
+                with connetti() as conn:
+                    decisioni.registra(conn, d)
+
+            def dopo_salvataggio():
+                carica.clear()
+
+            modulo_decisione(fonte="TED", id_procedura=g.id_procedura, bando_id=g.id, id_fonte=g.id_fonte,
+                             descrizione_gara=f"{g.stazione_appaltante} – {g.titolo}", scadenza=g.scadenza,
+                             attuale=storia[0] if storia else None, registra=registra_decisione,
+                             dopo_salvataggio=dopo_salvataggio)
+            if storia:
+                with st.expander(f"Storico delle decisioni ({len(storia)})"):
+                    for d_ in storia:
                         st.markdown(f"- {d_.creato.astimezone():%d/%m/%Y %H:%M} · **{d_.etichetta}** · {d_.chi}"
                                     + (f" — {d_.nota}" if d_.nota else ""))
         with d2:
-            st.link_button("Apri l'avviso su TED", g.url_avviso, use_container_width=True)
+            st.link_button("Apri l'avviso su TED", g.url_avviso, width="stretch")
             for i, url in enumerate(g.url_documenti[:5], start=1):
                 st.link_button(f"Documenti di gara{f' ({i})' if len(g.url_documenti) > 1 else ''}", url,
-                               use_container_width=True)
+                               width="stretch")
             if g.rettifica_di or len(v := versioni(g.id_procedura)) > 1:
                 st.markdown("**Versioni dell'avviso**")
                 elenco_versioni = versioni(g.id_procedura)
@@ -542,7 +527,7 @@ with scheda_scadenze:
             lambda riga: [f"color: {URGENZA[colori[riga.name]]}; font-weight: 600"
                           if URGENZA[colori[riga.name]] and c in ("Data", "Giorni", "Tipo") else "" for c in riga.index],
             axis=1)
-        st.dataframe(stile_sc, hide_index=True, use_container_width=True, column_config={
+        st.dataframe(stile_sc, hide_index=True, width="stretch", column_config={
             "Data": st.column_config.DateColumn(format="DD/MM/YYYY", width="small"),
             "Giorni": st.column_config.NumberColumn(width="small"),
             "Gara": st.column_config.TextColumn(width="large")})
