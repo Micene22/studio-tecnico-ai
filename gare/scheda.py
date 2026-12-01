@@ -19,9 +19,10 @@ from pathlib import Path
 from dotenv import load_dotenv
 from pydantic import ValidationError
 
+from gare.percorsi import file_collaudo
 from gare.calcoli import Calcoli, calcola
 from gare.costi import ConfigurazioneCosti, Prezzo, Tetti, controlla_tetti, costo_usd, inizi_periodi, prezzo_modello
-from gare.documenti import Documento, DocumentoNonLeggibile, cerca_citazione, leggi_pdf
+from gare.documenti import VERIFICATE, Documento, DocumentoNonLeggibile, cerca_citazione, leggi_pdf
 from gare.llm_api import ClientLLM, ErroreAPI, RiservatoSuPianoGratuito, controlla_riservatezza
 from gare.router_llm import Compito, Dove, RiservatoSenzaLocale, scegli
 from gare.scheda_gara import SchedaGara, schema_json, tutte_le_fonti
@@ -93,7 +94,7 @@ class EsitoScheda:
 
     @property
     def non_verificate(self) -> int:
-        return sum(v.stato != "verificata" for v in self.verifiche)
+        return sum(v.stato not in VERIFICATE for v in self.verifiche)
 
 
 def registra_tentativi_falliti(archivio, client, modello, versione_prompt, bando_id, tetti,
@@ -290,7 +291,7 @@ def chiamata_di_prova(archivio, client: ClientLLM, tetti: Tetti, prezzo: Prezzo)
 
 # ---------------------------------------------------------------- scheda leggibile
 
-_SEGNO = {"verificata": "✔", "altra_pagina": "⚠", "non_trovata": "✘", "senza_fonte": "✘"}
+_SEGNO = {"verificata": "✔", "verificata_abbreviata": "✔…", "altra_pagina": "⚠", "non_trovata": "✘", "senza_fonte": "✘"}
 
 
 def _euro(v: float | None) -> str:
@@ -421,7 +422,7 @@ def main():
             print(f"ERRORE: {e}", file=sys.stderr)
             sys.exit(2)
         testo = in_markdown(esito, titolo)
-        uscita = CARTELLA_PROGETTO / "collaudo" / f"scheda_{esito.id_fonte}.md"
+        uscita = file_collaudo(f"scheda_{esito.id_fonte}.md")
         uscita.write_text(testo, encoding="utf-8")
         print(testo)
         print(f"Scheda riverificata salvata in {uscita}")
@@ -456,7 +457,7 @@ def main():
     if prezzo.verificato == "":
         esito.avvisi.append(f"Prezzo di {config.modello} non ancora verificato sul listino (prezzi_modelli.toml)")
     testo = in_markdown(esito, titolo)
-    uscita = CARTELLA_PROGETTO / "collaudo" / f"scheda_{esito.id_fonte}.md"
+    uscita = file_collaudo(f"scheda_{esito.id_fonte}.md")
     uscita.parent.mkdir(exist_ok=True)
     uscita.write_text(testo, encoding="utf-8")
     print(testo)

@@ -14,6 +14,7 @@ import sys
 import time
 from pathlib import Path
 
+from gare.percorsi import CARTELLA_COLLAUDO, file_collaudo
 from gare.curriculum import Curriculum
 from gare.requisiti import DA_VERIFICARE, NON_SODDISFATTO, SODDISFATTO, EsitoLotto, Equivalenze, _euro, confronta
 from gare.scheda_gara import SchedaGara
@@ -28,7 +29,7 @@ def profilo_predefinito() -> Path:
     vero = CARTELLA_PROGETTO / "profilo_studio.toml"
     if vero.exists() and "[[servizi]]" in vero.read_text(encoding="utf-8"):
         return vero
-    return CARTELLA_PROGETTO.parent / "collaudo" / "profilo_demo_studio.toml"
+    return CARTELLA_COLLAUDO / "profilo_demo_studio.toml"
 
 
 def impronta_file(percorso: Path) -> str:
@@ -108,7 +109,7 @@ def main():
         sys.exit(f"ERRORE database: {e}")
 
     testo = in_markdown(bando[1], riga[1], percorso.name, esiti, sintesi)
-    uscita = CARTELLA_PROGETTO / "collaudo" / f"requisiti_{bando[1]}.md"
+    uscita = file_collaudo(f"requisiti_{bando[1]}.md")
     uscita.write_text(testo, encoding="utf-8")
     print(testo)
     print(f"Salvato in {uscita}")

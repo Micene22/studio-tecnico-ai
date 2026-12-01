@@ -87,10 +87,48 @@ def normalizza(testo: str) -> str:
     return "".join(c for c in testo.lower() if c.isalnum() and not unicodedata.combining(c))
 
 
+VERIFICATE = ("verificata", "verificata_abbreviata")
+PUNTINI = re.compile(r"\[\s*(?:\.{3}|…)\s*\]|\.{3,}|…")
+PEZZO_CORTO = 4          # un pezzo più corto (es. il "7" di "B.1 ... 7") deve stare vicino al pezzo precedente
+VICINANZA_PEZZO_CORTO = 400  # caratteri normalizzati: es. il punteggio a fine riga dopo la descrizione
+
+
 @dataclass
 class EsitoCitazione:
-    stato: str                  # 'verificata' | 'altra_pagina' | 'non_trovata' | 'senza_fonte'
+    stato: str                  # 'verificata' | 'verificata_abbreviata' | 'altra_pagina' | 'non_trovata' | 'senza_fonte'
     pagina_trovata: int | None = None
+
+
+def pezzi_in_ordine(pezzi: list[str], testo: str) -> bool:
+    """Tutti i pezzi (già normalizzati) nell'ordine, nel testo; i pezzi corti solo vicino al precedente."""
+    posizione = 0
+    for i, pezzo in enumerate(pezzi):
+        trovato = testo.find(pezzo, posizione)
+        if trovato < 0:
+            return False
+        if i > 0 and len(pezzo) < PEZZO_CORTO and trovato - posizione > VICINANZA_PEZZO_CORTO:
+            return False
+        posizione = trovato + len(pezzo)
+    return True
+
+
+def _cerca_abbreviata(citazione: str, pagine: list[str], pagina: int) -> EsitoCitazione | None:
+    """Citazione accorciata con "..." (tipico di Flash Lite): si verifica pezzo per pezzo, nell'ordine,
+    sulla pagina indicata più la successiva. None se la citazione non è abbreviata."""
+    if not PUNTINI.search(citazione):
+        return None
+    pezzi = [p for p in (normalizza(x) for x in PUNTINI.split(citazione)) if p]
+    if not pezzi or sum(len(p) for p in pezzi) < PEZZO_CORTO * 2:
+        return EsitoCitazione("non_trovata")
+    if 1 <= pagina <= len(pagine):
+        seguente = re.sub(r"^\d{1,4}", "", "".join(pagine[pagina:pagina + 1]))
+        if pezzi_in_ordine(pezzi, pagine[pagina - 1] + seguente) and pagine[pagina - 1].find(pezzi[0]) >= 0:
+            return EsitoCitazione("verificata_abbreviata", pagina)
+    for n, p in enumerate(pagine, start=1):
+        seguente = re.sub(r"^\d{1,4}", "", "".join(pagine[n:n + 1]))
+        if p.find(pezzi[0]) >= 0 and pezzi_in_ordine(pezzi, p + seguente):
+            return EsitoCitazione("altra_pagina", n)
+    return EsitoCitazione("non_trovata")
 
 
 def cerca_citazione(citazione: str, documento: Documento | None, pagina: int | None) -> EsitoCitazione:
@@ -99,6 +137,9 @@ def cerca_citazione(citazione: str, documento: Documento | None, pagina: int | N
     if documento is None or pagina is None or len(ago) < 4:
         return EsitoCitazione("senza_fonte")
     pagine = [normalizza(p) for p in documento.pagine]
+    abbreviata = _cerca_abbreviata(citazione, pagine, pagina)
+    if abbreviata is not None and abbreviata.stato != "non_trovata":
+        return abbreviata
     if 1 <= pagina <= len(pagine):
         # anche a cavallo con la pagina successiva (frase spezzata dal cambio pagina), purché INIZI qui.
         # La pagina successiva spesso comincia col suo numero ("46 netto della…"): lo si toglie.

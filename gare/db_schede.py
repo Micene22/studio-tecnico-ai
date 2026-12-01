@@ -4,7 +4,7 @@ from dataclasses import asdict
 
 from gare.calcoli import Calcoli
 from gare.costi import Tetti
-from gare.documenti import Documento
+from gare.documenti import VERIFICATE, Documento
 from gare.scheda_gara import SchedaGara
 
 
@@ -71,7 +71,7 @@ class ArchivioSchede:
             "UPDATE schede_gara SET calcoli = %s::jsonb, verifiche = %s::jsonb, citazioni_non_verificate = %s"
             " WHERE id = %s",
             (calcoli.model_dump_json(), _json([asdict(v) for v in verifiche]),
-             sum(v.stato != "verificata" for v in verifiche), scheda_id))
+             sum(v.stato not in VERIFICATE for v in verifiche), scheda_id))
 
     def sostituisci_schede(self, bando_id: int, chiave: str, modello: str, versione_prompt: str) -> None:
         """Con --forza la scheda precedente resta nello storico come 'sostituita'."""
@@ -119,7 +119,7 @@ class ArchivioSchede:
     def salva_scheda(self, bando_id: int, chiave: str, modello: str, versione_prompt: str, stato: str, *,
                      scheda: SchedaGara | None = None, calcoli: Calcoli | None = None, verifiche=None,
                      chiamata_id: int | None = None, errore: str | None = None) -> int:
-        non_verificate = sum(v.stato != "verificata" for v in verifiche) if verifiche is not None else None
+        non_verificate = sum(v.stato not in VERIFICATE for v in verifiche) if verifiche is not None else None
         return self.conn.execute(
             "INSERT INTO schede_gara (bando_id, chiave_documenti, modello, versione_prompt, stato, scheda, calcoli,"
             " verifiche, citazioni_non_verificate, chiamata_id, errore)"
