@@ -14,9 +14,10 @@ EQ = rq.Equivalenze.da_file()
 ANNO = 2026
 
 
-def servizio(tipo, id_opera, importo, numero=2, periodo=10, prestazioni=None):
+def servizio(tipo, id_opera, importo, numero=2, periodo=10, prestazioni=None, citazione="x"):
     return {"tipo": tipo, "id_opera": id_opera, "coefficiente": None, "importo_richiesto": importo,
-            "numero_servizi": numero, "periodo_anni": periodo, "prestazioni_ammesse": prestazioni, "fonte": fonte(2, "x")}
+            "numero_servizi": numero, "periodo_anni": periodo, "prestazioni_ammesse": prestazioni,
+            "fonte": fonte(2, citazione)}
 
 
 def scheda(servizi=(), fatturato=None, periodo="migliori tre esercizi degli ultimi cinque", personale=None,
@@ -211,3 +212,63 @@ def test_scheda_di_qualita_ridotta_mai_un_posso_pulito():
                              "rifare con il modello principale)")
     rtp = rq.confronta(scheda([servizio("analoghi", "S.03", 2_000_000)]), CV, ANNO, EQ, qualita="ridotta")[0]
     assert rtp.esito == "raggruppamento" and rtp.condizioni[0].startswith("scheda di qualità ridotta")
+
+
+# ---------------------------------------------------------------- correzioni dal collaudo su 766723 e 771601
+
+REGOLA_771601 = ("sono ritenute idonee a comprovare i requisiti qualora siano riferite a opere aventi un grado di "
+                 "complessità almeno pari a quello della ID")
+CIASCUNO_766723 = "Ciascun servizio dichiarato dovrà avere un importo lavori almeno pari a € 5.000.000"
+
+
+def test_requisito_senza_id_caso_piu_favorevole_non_basta_rosso():
+    # 766723 lotto 1: DL o progettazione, nessun ID. Somma di tutti i servizi ammessi (V.02 collaudo escluso):
+    # 1,85 + 1,38 + 0,98 + 0,64 + 1,25 + 0,64 + 2,1 = 8,84 M < 13,83 M
+    req = servizio("analoghi", None, 13_831_646.5, prestazioni=["direttore dei lavori", "progettista"])
+    [e] = unico_esito(scheda([req])).esiti
+    assert e.stato == rq.NON_SODDISFATTO and e.disponibile == pytest.approx(8_840_000)
+    assert e.mancante == pytest.approx(4_991_646.5) and "caso più favorevole" in e.dettaglio
+    assert e.serve_a_un_mandante == "servono 4.991.646,50 € di servizi"
+    # lotto 2, CSP/CSE: E.08 + IA.03 + E.20 = 3,74 M
+    [e] = unico_esito(scheda([servizio("analoghi", None, 13_831_646.5, prestazioni=["CSP", "CSE"])])).esiti
+    assert e.stato == rq.NON_SODDISFATTO and e.disponibile == pytest.approx(3_740_000)
+
+
+def test_requisito_senza_id_che_puo_bastare_resta_da_verificare():
+    [e] = unico_esito(scheda([servizio("analoghi", None, 5_000_000, prestazioni=["direzione lavori"])])).esiti
+    assert e.stato == rq.DA_VERIFICARE and "ID opere non indicato" in e.dettaglio
+
+
+def test_di_punta_ciascun_servizio_nessuno_raggiunge_la_soglia_rosso():
+    req = servizio("di_punta", None, 5_000_000, prestazioni=["direttore dei lavori", "progettista"],
+                   citazione=CIASCUNO_766723)
+    [e] = unico_esito(scheda([req])).esiti
+    assert e.stato == rq.NON_SODDISFATTO and e.disponibile == pytest.approx(2_100_000)  # D.04, il migliore
+    assert e.serve_a_un_mandante == "serve un servizio da almeno 5.000.000,00 € (nessuno nel profilo)"
+    # soglia 2 M: un solo servizio la raggiunge (D.04) e ne servono 2 -> da verificare, non rosso
+    req = servizio("di_punta", None, 2_000_000, prestazioni=["direttore dei lavori"], citazione=CIASCUNO_766723)
+    [e] = unico_esito(scheda([req])).esiti
+    assert e.stato == rq.DA_VERIFICARE
+
+
+def test_di_punta_con_id_pochi_servizi_troppo_piccoli_rosso():
+    # D.04: un solo servizio (2.100.000) e soglia 3.000.000: nemmeno con un unico servizio basterebbe
+    [e] = unico_esito(scheda([servizio("di_punta", "D.04", 3_000_000)])).esiti
+    assert e.stato == rq.NON_SODDISFATTO
+
+
+def test_regola_del_disciplinare_grado_almeno_pari_e_la_regola_generale():
+    assert rq.regola_generale(REGOLA_771601)
+    assert not rq.regola_generale(REGOLA_771601 + ", purché della medesima destinazione funzionale")
+    assert not rq.regola_generale("solo servizi nello stesso ID")
+    [e] = unico_esito(scheda([servizio("di_punta", "E.20", 1_800_000)], regola=REGOLA_771601)).esiti
+    assert e.stato == rq.SODDISFATTO
+    assert any("equivalenza (E.08 → E.20)" in n and "regola del disciplinare: grado almeno pari" in n for n in e.note)
+    restrittiva = REGOLA_771601 + " e della medesima destinazione funzionale"
+    [e] = unico_esito(scheda([servizio("di_punta", "E.20", 1_800_000)], regola=restrittiva)).esiti
+    assert e.stato == rq.DA_VERIFICARE
+
+
+def test_prestazioni_scritte_come_figure_professionali():
+    assert categoria_prestazione("direttore dei lavori") == "direzione_lavori"
+    assert categoria_prestazione("progettista") == "progettazione"

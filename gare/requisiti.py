@@ -158,20 +158,41 @@ def _prestazioni_ok(servizio: ServizioSvolto, ammesse: list[str] | None) -> str:
     return "si" if servizio.categorie_prestazione & richieste else "no"
 
 
+# regola del disciplinare sulle equivalenze: "grado di complessità almeno pari" senza restrizioni = regola generale
+REGOLA_GRADO = r"almeno pari|pari o superiore|uguale o superiore|non inferiore"
+REGOLA_RESTRITTIVA = (r"\bsolo\b|\bsoltanto\b|esclusivamente|unicamente|medesima destinazione|stessa destinazione|"
+                      r"\bstess[oa] id\b|\bmedesim[oa] id\b")
+# importo dei servizi di punta riferito a ogni singolo servizio ("ciascun servizio dovrà avere un importo...")
+PER_CIASCUN_SERVIZIO = r"ciascun|ognun|ogni servizio|singolo servizio|cadauno"
+
+
+def regola_generale(testo: str | None) -> bool:
+    """True se la regola del disciplinare coincide con l'equivalenza generale (grado almeno pari, nessuna restrizione)."""
+    t = (testo or "").lower()
+    return bool(re.search(REGOLA_GRADO, t)) and not re.search(REGOLA_RESTRITTIVA, t)
+
+
 def confronta_servizio(req, soglia: float | None, cv: Curriculum, eq: Equivalenze, anno_pub: int, lotto: str | None,
                        regola_disciplinare: str | None, unico_ammesso: bool | None) -> EsitoRequisito:
+    """Regola: "da verificare" solo se un'interpretazione favorevole può riuscire; se non basta nemmeno il caso
+    più favorevole, "non soddisfatto" con il mancante (collaudo del PM su 766723)."""
     codice = (req.id_opera or "").strip().upper()
     nome = f"Servizi {'di punta' if req.tipo == 'di_punta' else 'analoghi'} {codice or '(senza ID)'}"
-    if not codice or soglia is None:
-        return EsitoRequisito(nome, lotto, DA_VERIFICARE, soglia, None,
-                              "importo richiesto o ID non determinati dalla scheda")
+    if soglia is None:
+        return EsitoRequisito(nome, lotto, DA_VERIFICARE, soglia, None, "importo richiesto non determinato dalla scheda")
     anni = req.periodo_anni or PERIODO_PREDEFINITO
     limite = anno_pub - anni
     note = [] if req.periodo_anni else [f"periodo non indicato: considerati {PERIODO_PREDEFINITO} anni"]
+    generale = regola_generale(regola_disciplinare)
+    restrittiva = bool(regola_disciplinare) and not generale
+    citazione = (req.fonte.citazione if req.fonte else "") or ""
+    per_ciascuno = req.tipo == "di_punta" and bool(re.search(PER_CIASCUN_SERVIZIO, citazione.lower()))
+    if not codice:
+        note.append("ID opere non indicato: considerati tutti i servizi ammessi (caso più favorevole)")
 
     validi, incerti = [], []   # (importo utile, etichetta, equivalenza)
     for s in cv.servizi:
-        rapporto = eq.confronta(s.codice, codice)
+        rapporto = eq.confronta(s.codice, codice) if codice else "da_verificare"
         if rapporto == "no" or s.anno < limite:
             continue
         prest = _prestazioni_ok(s, req.prestazioni_ammesse)
@@ -181,11 +202,14 @@ def confronta_servizio(req, soglia: float | None, cv: Curriculum, eq: Equivalenz
                      f"anno {s.anno} · lavori {_euro(s.importo_lavori)} × quota {s.quota:g} = {_euro(s.importo_utile)}"
                      f" · prestazioni: {', '.join(s.prestazioni) or 'n.d.'}")
         incerto = (rapporto == "da_verificare" or prest == "incerto" or s.anno == limite
-                   or (regola_disciplinare and rapporto != "stesso"))
+                   or (restrittiva and rapporto != "stesso"))
         (incerti if incerto else validi).append((s.importo_utile, etichetta, rapporto, s))
 
     def valuta(candidati):
         candidati = sorted(candidati, key=lambda c: c[0], reverse=True)
+        if per_ciascuno:   # conta il servizio migliore: ognuno deve raggiungere la soglia da solo
+            scelti = [c for c in candidati if c[0] >= soglia] or candidati[:1]
+            return (scelti[0][0] if scelti else 0.0), scelti
         if req.tipo == "di_punta":
             quanti = req.numero_servizi or 2
             scelti = candidati[:1] if unico_ammesso and candidati and candidati[0][0] >= soglia else candidati[:quanti]
@@ -197,17 +221,24 @@ def confronta_servizio(req, soglia: float | None, cv: Curriculum, eq: Equivalenz
     totale_con_incerti, scelti_incerti = valuta(validi + incerti)
     quanti = req.numero_servizi or 2
     pochi = req.tipo == "di_punta" and not unico_ammesso and 0 < len(scelti) < quanti
+    if per_ciascuno:
+        pochi = not unico_ammesso and totale >= soglia and len(scelti) < quanti
 
     def descrivi(lista):
         return [c[1] for c in lista]
 
     for c in scelti:
-        if c[2] == "equivalente":
+        if c[2] == "equivalente" and generale:
+            note.append(f"qualificato per equivalenza ({c[3].codice} → {codice}): regola del disciplinare: "
+                        "grado almeno pari")
+        elif c[2] == "equivalente":
             note.append(f"qualificato per equivalenza ({c[3].codice} → {codice}): verificare che il disciplinare "
                         "non richieda la stessa destinazione")
     if req.prestazioni_ammesse:
         note.append(f"prestazioni ammesse dal disciplinare: {', '.join(req.prestazioni_ammesse)}")
-    if req.tipo == "di_punta" and unico_ammesso and len(scelti) == 1 and totale >= soglia:
+    if per_ciascuno:
+        come = f"servizio singolo migliore (ciascuno dei {quanti} servizi deve raggiungere la soglia)"
+    elif req.tipo == "di_punta" and unico_ammesso and len(scelti) == 1 and totale >= soglia:
         come = "servizio unico ammesso"
     elif req.tipo == "di_punta":
         come = f"migliori {quanti} servizi"
@@ -217,14 +248,25 @@ def confronta_servizio(req, soglia: float | None, cv: Curriculum, eq: Equivalenz
 
     if totale >= soglia and not pochi:
         return EsitoRequisito(nome, lotto, SODDISFATTO, soglia, totale, dettaglio, note, descrivi(scelti))
-    if totale_con_incerti >= soglia or pochi:
-        motivo = ("servizi validi solo con un'interpretazione da verificare (ID equivalente incerto, regola del "
-                  "disciplinare, prestazione o anno al limite)" if not pochi else
-                  f"servono {quanti} servizi e il profilo ne ha {len(scelti)} validi: verificare se è ammesso un unico servizio")
+    if totale_con_incerti >= soglia:
+        if pochi:
+            motivo = f"servono {quanti} servizi e il profilo ne ha {len(scelti)} validi: verificare se è ammesso un unico servizio"
+        elif not codice:
+            motivo = "ID opere non indicato dalla scheda: verificare sul disciplinare quali servizi valgono"
+        else:
+            motivo = ("servizi validi solo con un'interpretazione da verificare (ID equivalente incerto, regola del "
+                      "disciplinare, prestazione o anno al limite)")
         return EsitoRequisito(nome, lotto, DA_VERIFICARE, soglia, totale_con_incerti, dettaglio + f"; {motivo}", note,
                               descrivi(scelti_incerti))
+    if totale_con_incerti > totale:   # nemmeno il caso più favorevole basta: si mostra quello
+        totale, scelti = totale_con_incerti, scelti_incerti
+        dettaglio = f"{come} dal {limite}, anche nel caso più favorevole: {_euro(totale)} su {_euro(soglia)} richiesti"
     esito = EsitoRequisito(nome, lotto, NON_SODDISFATTO, soglia, totale, dettaglio, note, descrivi(scelti))
-    esito.serve_a_un_mandante = f"servono {_euro(esito.mancante)} di servizi in {codice}"
+    if per_ciascuno:
+        esito.serve_a_un_mandante = (f"serve un servizio da almeno {_euro(soglia)}"
+                                     + (f" in {codice}" if codice else "") + " (nessuno nel profilo)")
+    else:
+        esito.serve_a_un_mandante = f"servono {_euro(esito.mancante)} di servizi" + (f" in {codice}" if codice else "")
     return esito
 
 

@@ -8,7 +8,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from gare.requisiti import EsitoLotto
+from gare.requisiti import EsitoLotto, _euro
 
 VERSIONE_PROMPT = "sintesi_v1"
 SCHEMA = {"type": "object", "properties": {"sintesi": {"type": "string"}}, "required": ["sintesi"]}
@@ -43,13 +43,23 @@ def valori(testo: str) -> set[float]:
 
 def dati_per_sintesi(titolo: str, esiti: list[EsitoLotto]) -> str:
     """Il solo materiale che il modello può usare (JSON)."""
+    def importo(r, v):
+        if v is None:
+            return None
+        return f"{v:g}" if r.requisito == "Personale" else _euro(v)   # all'italiana: "13.831.646,50 €"
+
     lotti = []
     for e in esiti:
-        lotti.append({
-            "lotto": e.lotto, "esito": e.testo, "condizioni": e.condizioni,
-            "requisiti": [{k: v for k, v in asdict(r).items() if v not in (None, "", [])} | {"mancante": r.mancante}
-                          for r in e.esiti],
-        })
+        requisiti = []
+        for r in e.esiti:
+            d = {k: v for k, v in asdict(r).items() if v not in (None, "", [])}
+            for k in ("richiesto", "disponibile"):
+                if k in d:
+                    d[k] = importo(r, d[k])
+            if r.mancante is not None:
+                d["mancante"] = importo(r, r.mancante)
+            requisiti.append(d)
+        lotti.append({"lotto": e.lotto, "esito": e.testo, "condizioni": e.condizioni, "requisiti": requisiti})
     return json.dumps({"gara": titolo, "lotti": lotti}, ensure_ascii=False, indent=1)
 
 

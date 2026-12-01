@@ -12,8 +12,8 @@ from pydantic import BaseModel, Field
 
 # prestazione scritta nel profilo -> categoria normalizzata (parole chiave, minuscolo)
 CATEGORIE_PRESTAZIONE = {
-    "progettazione": ["pfte", "fattibilit", "definitiv", "esecutiv", "progettazione", "progetto"],
-    "direzione_lavori": ["dl", "direzione lavori", "direzione dei lavori", "direzione operativa"],
+    "progettazione": ["pfte", "fattibilit", "definitiv", "esecutiv", "progettazione", "progetto", "progettist"],
+    "direzione_lavori": ["dl", "direzione lavori", "direzione dei lavori", "direzione operativa", "direttore"],
     "csp": ["csp", "sicurezza in fase di progettazione", "coordinamento sicurezza in progettazione"],
     "cse": ["cse", "sicurezza in fase di esecuzione", "coordinamento sicurezza in esecuzione"],
     "collaudo": ["collaudo"],

@@ -47,8 +47,8 @@ def test_il_modello_riceve_solo_gli_esiti_calcolati():
     scrivi_sintesi(modello, "Gara di prova", esiti_rtp())
     materiale = json.loads(modello.richieste[0])
     assert materiale["lotti"][0]["esito"].startswith("Solo in raggruppamento")
-    assert any(r["requisito"] == "Servizi analoghi S.03" and r["mancante"] == 620000.0
-               for r in materiale["lotti"][0]["requisiti"])
+    assert any(r["requisito"] == "Servizi analoghi S.03" and r["mancante"] == "620.000,00 €"
+               and r["richiesto"] == "2.000.000,00 €" for r in materiale["lotti"][0]["requisiti"])
 
 
 def test_errore_api_nessun_crash():
@@ -64,3 +64,15 @@ def test_controllo_numeri_ammette_i_conteggi_semplici():
 def test_un_numero_troncato_non_passa_per_somiglianza():
     materiale = dati_per_sintesi("Gara", esiti_rtp())  # contiene 620.000,00 € (mancante)
     assert not controlla_numeri("Servono 620 € in S.03.", materiale).ok
+
+
+def test_importi_all_italiana_nel_materiale_e_accettati_dal_controllo():
+    esiti = [unico_esito(scheda([servizio("analoghi", None, 13_831_646.5, prestazioni=["CSP", "CSE"])],
+                                personale="5"))]
+    materiale = dati_per_sintesi("Gara", esiti)
+    assert "13.831.646,50 €" in materiale and "13831646.5" not in materiale
+    personale = next(r for r in json.loads(materiale)["lotti"][0]["requisiti"] if r["requisito"] == "Personale")
+    assert personale["richiesto"] == "5"                     # un numero di persone, non euro
+    sintesi = ("Servono 13.831.646,50 € di servizi in CSP/CSE: lo studio ne ha 3.740.000,00 €, "
+               "mancano 10.091.646,50 €.")
+    assert controlla_numeri(sintesi, materiale).ok
