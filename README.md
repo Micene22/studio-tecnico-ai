@@ -92,3 +92,20 @@ Solo in locale, senza login (configurazione "cruscotto" in `.claude/launch.json`
   con lotti in fascia, versioni (rettifiche) e link a TED e ai documenti.
 
 La logica sta in `gare/cruscotto_dati.py`, `gare/segreti.py`, `gare/ricerca_fondo.py` (testati); `cruscotto.py` li chiama soltanto.
+
+## Schede col piano gratuito (coda)
+
+```powershell
+.venv\Scripts\python -m gare.coda_schede --aggiungi 795324-2026 disciplinare.pdf   # carica i PDF e mette in coda
+.venv\Scripts\python -m gare.coda_schede                                           # elabora la coda (fino a ~1 ora)
+.venv\Scripts\python -m gare.coda_schede --elenco                                  # coda e richieste usate oggi
+```
+
+- Prima i modelli Flash (3.6, poi 3.8), una richiesta per scheda e per modello a ogni giro; se sono sovraccarichi
+  (503) attese di 5, 10 e 20 minuti, entro un'ora. Su 429 (quota) quel modello si ferma per la giornata.
+- Mai oltre 15 richieste su 20 al giorno per modello, contando anche i 503 (Google li conta). Il giorno della quota
+  comincia a mezzanotte del Pacifico, cioè alle 09:00 in Italia.
+- Poi Flash Lite come ripiego: la scheda è marcata **qualità ridotta** e nel cruscotto c'è il pulsante
+  "Rifai con il modello principale". Una scheda Flash sostituisce quella ridotta per gli stessi documenti.
+- Le citazioni abbreviate con "..." si verificano pezzo per pezzo ("verificata (abbreviata)").
+- I file per il collaudo (`scheda_<id>.md`, `requisiti_<id>.md`) vanno sempre in `GestionaleING/collaudo/`.
