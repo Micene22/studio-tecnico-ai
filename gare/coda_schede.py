@@ -12,7 +12,11 @@ Regole (decisione di Paolo: nessuna spesa):
 - su 429 (quota) quel modello si ferma per il resto della giornata;
 - mai oltre 15 richieste su 20 al giorno per modello, contando anche i 503 (Google li conta);
   il giorno della quota comincia a mezzanotte del Pacifico (le 09:00 in Italia);
-- alla fine, per quello che resta, il modello di ripiego (Flash Lite): la scheda è marcata "qualità ridotta";
+- a ogni giro e per ogni modello UNA scheda "sonda" (la più vicina alla scadenza, poi la più piccola): se va,
+  le altre una alla volta fino al primo 503; se la sonda dà 503 si passa all'altro Flash, poi si attende
+  (un giro a vuoto costa 2 richieste invece di una per scheda e modello);
+- alla fine, per chi non ha ancora nessuna scheda, il modello di ripiego (Flash Lite): la scheda è marcata
+  "qualità ridotta" e la richiesta RESTA in coda finché non arriva quella Flash;
 - una scheda di qualità piena sostituisce quella ridotta per gli stessi documenti.
 """
 import argparse
@@ -20,7 +24,7 @@ import os
 import sys
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 PRINCIPALI = ["gemini-3.6-flash", "gemini-3.8-flash"]
@@ -95,32 +99,66 @@ def elabora(elementi: list[dict], prova, richieste_oggi, piano: Piano, aggiorna=
             return False
         return True
 
-    def tenta(elemento, modelli: list[str], qualita: str) -> bool:
-        for modello in modelli:
-            if not disponibile(modello):
-                continue
-            try:
-                t = prova(elemento, modello, qualita)
-            except Exception as e:  # una scheda difettosa non deve fermare tutta la coda
-                t = Tentativo("errore", f"{type(e).__name__}: {e}")
-            aggiorna(elemento, tentativo=True, errore=None if t.esito == "ok" else t.messaggio[:500])
-            if t.esito == "ok":
-                aggiorna(elemento, stato="fatta", qualita=qualita, scheda_id=t.scheda_id)
-                (r.piene if qualita == "piena" else r.ridotte).append(elemento["id_fonte"])
-                r.log(f"  {elemento['id_fonte']}: scheda {'di qualità ' + qualita} con {modello}")
-                return True
+    def ordine(e):  # scadenza più vicina, a parità la scheda più piccola (meno token)
+        return (e.get("scadenza") or date.max, e.get("caratteri") or 0, e["id_fonte"])
+
+    def una(elemento, modello: str, qualita: str) -> Tentativo:
+        """Una richiesta. 'ok' chiude (qualità piena) o aggiorna (ridotta: l'elemento resta in coda per il Flash)."""
+        try:
+            t = prova(elemento, modello, qualita)
+        except Exception as e:  # una scheda difettosa non deve fermare tutta la coda
+            t = Tentativo("errore", f"{type(e).__name__}: {e}")
+        aggiorna(elemento, tentativo=True, errore=None if t.esito == "ok" else t.messaggio[:500])
+        if t.esito == "ok":
+            if qualita == "piena":
+                aggiorna(elemento, stato="fatta", qualita="piena", scheda_id=t.scheda_id)
+                r.piene.append(elemento["id_fonte"])
+            else:
+                aggiorna(elemento, qualita="ridotta", scheda_id=t.scheda_id)  # resta in coda: l'obiettivo è il Flash
+                elemento["qualita"] = "ridotta"
+                r.ridotte.append(elemento["id_fonte"])
+            r.log(f"  {elemento['id_fonte']}: scheda di qualità {qualita} con {modello}")
+        else:
             r.log(f"  {elemento['id_fonte']}: {modello} → {t.esito} {t.messaggio[:120]}")
             if t.esito == "429":
                 esauriti.add(modello)  # quota dell'account: inutile insistere oggi
-        return False
+        return t
 
-    # 1) modelli principali, con attese lunghe tra un giro e l'altro
+    def giro_con_sonda(modelli: list[str], qualita: str, candidati: list[dict]) -> set[int]:
+        """Per ogni modello: UNA scheda sonda (la più urgente); se va, le altre una alla volta fino al primo 503.
+        Se la sonda dà 503, si passa al modello successivo. Restituisce gli id riusciti."""
+        riusciti: set[int] = set()
+        for modello in modelli:
+            restanti = [e for e in sorted(candidati, key=ordine)
+                        if e["id"] not in riusciti and (e["id"], modello) not in scartati]
+            if not restanti:
+                break
+            if not disponibile(modello):
+                continue
+            for i, elemento in enumerate(restanti):
+                if not disponibile(modello):
+                    break
+                t = una(elemento, modello, qualita)
+                if t.esito == "ok":
+                    riusciti.add(elemento["id"])
+                    continue
+                if t.esito == "errore":
+                    scartati.add((elemento["id"], modello))  # errore della scheda con questo modello: non fa più da sonda
+                    continue
+                break  # 503 o 429: inutile insistere con questo modello in questo giro
+        return riusciti
+
+    scartati: set[tuple[int, str]] = set()
+
+    # 1) modelli principali, con una sonda per giro e attese lunghe
     attese = list(piano.attese_minuti)
     giro = 1
     while da_fare:
         r.log(f"Giro {giro} con i modelli principali ({', '.join(piano.principali)}): {len(da_fare)} schede")
-        da_fare = [e for e in da_fare if not tenta(e, piano.principali, "piena")]
-        if not da_fare or not attese or not any(m not in esauriti for m in piano.principali):
+        fatti = giro_con_sonda(piano.principali, "piena", da_fare)
+        da_fare = [e for e in da_fare if e["id"] not in fatti]
+        utili = [e for e in da_fare if any((e["id"], m) not in scartati for m in piano.principali)]
+        if not utili or not attese or not any(m not in esauriti for m in piano.principali):
             break
         attesa = attese.pop(0)
         if (adesso() - inizio) + attesa * 60 > piano.durata_massima_minuti * 60:
@@ -129,13 +167,14 @@ def elabora(elementi: list[dict], prova, richieste_oggi, piano: Piano, aggiorna=
         dormi(attesa * 60)
         giro += 1
 
-    # 2) ripiego per quello che resta: qualità ridotta, marcata
-    if da_fare and piano.ripiego:
-        r.log(f"Ripiego ({', '.join(piano.ripiego)}) per {len(da_fare)} schede: qualità ridotta")
-        da_fare = [e for e in da_fare if not tenta(e, piano.ripiego, "ridotta")]
+    # 2) ripiego solo per chi non ha ancora nessuna scheda: qualità ridotta, l'elemento resta in coda per il Flash
+    senza_scheda = [e for e in da_fare if e.get("qualita") != "ridotta"]
+    if senza_scheda and piano.ripiego:
+        r.log(f"Ripiego ({', '.join(piano.ripiego)}) per {len(senza_scheda)} schede: qualità ridotta")
+        giro_con_sonda(piano.ripiego, "ridotta", senza_scheda)
     r.restano = [e["id_fonte"] for e in da_fare]
     if r.restano:
-        r.log(f"Restano in coda: {', '.join(r.restano)} (si riprova alla prossima esecuzione)")
+        r.log(f"Restano in coda per il Flash: {', '.join(r.restano)} (si riprova alla prossima esecuzione)")
     return r
 
 

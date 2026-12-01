@@ -163,10 +163,12 @@ class ArchivioSchede:
 
     def in_coda(self) -> list[dict]:
         righe = self.conn.execute(
-            "SELECT q.id, q.bando_id, b.id_fonte, q.documenti_ids, q.motivo, q.tentativi FROM coda_schede q"
-            " JOIN bandi b ON b.id = q.bando_id WHERE q.stato = 'in_attesa' ORDER BY q.creato").fetchall()
+            "SELECT q.id, q.bando_id, b.id_fonte, q.documenti_ids, q.motivo, q.tentativi, b.scadenza, q.qualita,"
+            " (SELECT COALESCE(SUM(d.caratteri), 0) FROM documenti d WHERE d.id = ANY(q.documenti_ids))"
+            " FROM coda_schede q JOIN bandi b ON b.id = q.bando_id WHERE q.stato = 'in_attesa' ORDER BY q.creato"
+        ).fetchall()
         return [{"id": r[0], "bando_id": r[1], "id_fonte": r[2], "documenti_ids": list(r[3]), "motivo": r[4],
-                 "tentativi": r[5]} for r in righe]
+                 "tentativi": r[5], "scadenza": r[6], "qualita": r[7], "caratteri": int(r[8])} for r in righe]
 
     def aggiorna_coda(self, coda_id: int, *, stato: str | None = None, qualita: str | None = None,
                       scheda_id: int | None = None, errore: str | None = None, tentativo: bool = False) -> None:

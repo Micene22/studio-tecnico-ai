@@ -123,3 +123,52 @@ def test_giorno_della_quota_dalle_9_italiane():
     assert inizio_giorno_quota(datetime(2026, 12, 1, 10, 0, tzinfo=ROMA)).astimezone(ROMA).hour == 9
     prima = inizio_giorno_quota(datetime(2026, 12, 1, 8, 30, tzinfo=ROMA)).astimezone(ROMA)
     assert (prima.day, prima.hour) == (30, 9)   # alle 8:30 vale ancora il giorno iniziato ieri alle 9
+
+
+# ---------------------------------------------------------------- regola della sonda (PM, 01/12/2026)
+
+from datetime import date  # noqa: E402
+
+TRE = [{"id": 1, "id_fonte": "795324-2026", "scadenza": date(2026, 12, 21), "caratteri": 120_000, "qualita": "ridotta"},
+       {"id": 2, "id_fonte": "766723-2026", "scadenza": date(2026, 12, 4), "caratteri": 180_000, "qualita": None},
+       {"id": 3, "id_fonte": "771601-2026", "scadenza": date(2026, 12, 10), "caratteri": 280_000, "qualita": "ridotta"}]
+
+
+def tre():
+    return [dict(e) for e in TRE]
+
+
+def test_giro_a_vuoto_costa_due_richieste_invece_di_sei():
+    m = Mondo({"gemini-3.6-flash": ["503"], "gemini-3.8-flash": ["503"], "gemini-3.5-flash-lite": ["ok"]})
+    m.esegui(tre())
+    flash = [c for c in m.chiamate if c[2] == "piena"]
+    assert len(flash) == 8                           # 4 giri × 2 modelli × 1 sonda
+    assert {c[0] for c in flash} == {"766723-2026"}  # la sonda è la gara che scade prima (04/12)
+
+
+def test_sonda_riuscita_poi_le_altre_in_ordine_fino_al_primo_503():
+    m = Mondo({"gemini-3.6-flash": ["ok", "503"], "gemini-3.8-flash": ["ok"], "gemini-3.5-flash-lite": ["ok"]})
+    r = m.esegui(tre())
+    assert [c[:2] for c in m.chiamate] == [("766723-2026", "gemini-3.6-flash"),   # sonda: scade il 4/12
+                                           ("771601-2026", "gemini-3.6-flash"),   # 503: ci si ferma col 3.6
+                                           ("771601-2026", "gemini-3.8-flash"),   # sonda del 3.8
+                                           ("795324-2026", "gemini-3.8-flash")]
+    assert sorted(r.piene) == ["766723-2026", "771601-2026", "795324-2026"] and m.dormito == []
+
+
+def test_a_parita_di_scadenza_prima_la_scheda_piu_piccola():
+    elementi = [{"id": 1, "id_fonte": "grande", "scadenza": date(2026, 12, 10), "caratteri": 300_000},
+                {"id": 2, "id_fonte": "piccola", "scadenza": date(2026, 12, 10), "caratteri": 50_000}]
+    m = Mondo({"gemini-3.6-flash": ["503"], "gemini-3.8-flash": ["503"], "gemini-3.5-flash-lite": ["503"]})
+    m.esegui(elementi, Piano(attese_minuti=[]))
+    assert m.chiamate[0][0] == "piccola"
+
+
+def test_le_ridotte_restano_in_coda_per_il_flash_e_non_rifanno_il_lite():
+    m = Mondo({"gemini-3.6-flash": ["503"], "gemini-3.8-flash": ["503"], "gemini-3.5-flash-lite": ["ok"]})
+    r = m.esegui(tre(), Piano(attese_minuti=[]))
+    lite = [c[0] for c in m.chiamate if c[1] == "gemini-3.5-flash-lite"]
+    assert lite == ["766723-2026"]                       # solo chi non ha ancora nessuna scheda
+    assert r.ridotte == ["766723-2026"]
+    assert sorted(r.restano) == ["766723-2026", "771601-2026", "795324-2026"]   # tutte restano in coda per il Flash
+    assert not any(campi.get("stato") == "fatta" for _, campi in m.aggiornamenti)
