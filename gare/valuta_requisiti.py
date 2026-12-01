@@ -36,6 +36,11 @@ def impronta_file(percorso: Path) -> str:
     return hashlib.sha256(percorso.read_bytes()).hexdigest()[:16]
 
 
+def _intero(v) -> str:
+    """5.0 -> "5"; None -> ""."""
+    return "" if v is None else (f"{v:g}" if isinstance(v, float) else str(v))
+
+
 def in_markdown(id_fonte: str, titolo: str, profilo: str, esiti: list[EsitoLotto], sintesi=None) -> str:
     r = [f"# Requisiti – {id_fonte}", "", titolo, "", f"Profilo: {profilo}", ""]
     if sintesi is not None:
@@ -54,8 +59,8 @@ def in_markdown(id_fonte: str, titolo: str, profilo: str, esiti: list[EsitoLotto
         for x in e.esiti:
             dettaglio = x.dettaglio + ("".join(f" · {n}" for n in x.note))
             numeri = x.requisito.startswith(("Fatturato", "Servizi"))
-            r.append(f"| {SEGNI[x.stato]} | {x.requisito} | {_euro(x.richiesto) if numeri else (x.richiesto or '')} | "
-                     f"{_euro(x.disponibile) if numeri else (x.disponibile or '')} | "
+            r.append(f"| {SEGNI[x.stato]} | {x.requisito} | {_euro(x.richiesto) if numeri else _intero(x.richiesto)} | "
+                     f"{_euro(x.disponibile) if numeri else _intero(x.disponibile)} | "
                      f"{_euro(x.mancante) if numeri and x.mancante else ''} | {dettaglio.replace('|', '/')} |")
         r.append("")
         # righe del curriculum usate, per il controllo a mano senza riaprire il profilo
@@ -100,7 +105,8 @@ def main():
             if dati is None or dati["versione_prompt"] != VERSIONE_SCHEDA or scheda_id is None:
                 sys.exit(f"ERRORE: serve una scheda {VERSIONE_SCHEDA} per {args.id_fonte} (python -m gare.scheda ...)")
             anno = riga[2].year if riga[2] else time.localtime().tm_year
-            esiti = confronta(SchedaGara.model_validate(dati["scheda"]), cv, anno, Equivalenze.da_file())
+            esiti = confronta(SchedaGara.model_validate(dati["scheda"]), cv, anno, Equivalenze.da_file(),
+                              qualita=dati.get("qualita") or "piena")
 
             sintesi = None
             if args.sintesi:

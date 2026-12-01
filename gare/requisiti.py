@@ -207,8 +207,13 @@ def confronta_servizio(req, soglia: float | None, cv: Curriculum, eq: Equivalenz
                         "non richieda la stessa destinazione")
     if req.prestazioni_ammesse:
         note.append(f"prestazioni ammesse dal disciplinare: {', '.join(req.prestazioni_ammesse)}")
-    dettaglio = (f"{'migliori ' + str(quanti) + ' servizi' if req.tipo == 'di_punta' else 'somma dei servizi'} "
-                 f"dal {limite}: {_euro(totale)} su {_euro(soglia)} richiesti")
+    if req.tipo == "di_punta" and unico_ammesso and len(scelti) == 1 and totale >= soglia:
+        come = "servizio unico ammesso"
+    elif req.tipo == "di_punta":
+        come = f"migliori {quanti} servizi"
+    else:
+        come = "somma dei servizi"
+    dettaglio = f"{come} dal {limite}: {_euro(totale)} su {_euro(soglia)} richiesti"
 
     if totale >= soglia and not pochi:
         return EsitoRequisito(nome, lotto, SODDISFATTO, soglia, totale, dettaglio, note, descrivi(scelti))
@@ -233,9 +238,23 @@ PAROLE_ABILITAZIONI = [
 ]
 
 
+# iscrizioni che riguardano la forma societaria, non l'albo del professionista: mai verdi in automatico
+NON_ALBO = r"registro (delle |)imprese|camera di commercio|c\.?c\.?i\.?a\.?a|\bsoa\b|white ?list|elenco (dei |)fornitori"
+# professione richiesta nel testo -> parola che deve esserci negli albi del profilo
+ALBI = [(r"ingegner", "ingegner"), (r"architett", "architett"), (r"geometr", "geometr"), (r"perit", "perit"),
+        (r"agronom", "agronom")]
+
+
 def confronta_abilitazione(testo: str, cv: Curriculum) -> EsitoRequisito:
+    """Corrispondenza per parole chiave SPECIFICHE. Una corrispondenza generica ("iscrizione", "abilitazione")
+    non basta mai per un verde (collaudo del PM, 01/12/2026)."""
     t = testo.lower()
     abilitazioni = " | ".join(cv.organico.abilitazioni + cv.organico.albi).lower()
+    albi = " | ".join(cv.organico.albi).lower()
+    if re.search(NON_ALBO, t):
+        return EsitoRequisito(f"Iscrizione: {testo[:80]}", None, DA_VERIFICARE,
+                              dettaglio="riguarda la forma societaria (registro imprese, CCIAA, SOA, white list), "
+                                        "non un albo professionale: verificare")
     for richiesta, nel_profilo in PAROLE_ABILITAZIONI:
         if re.search(richiesta, t):
             if re.search(nel_profilo, abilitazioni):
@@ -246,8 +265,13 @@ def confronta_abilitazione(testo: str, cv: Curriculum) -> EsitoRequisito:
         stato = SODDISFATTO if cv.organico.geologi > 0 else DA_VERIFICARE
         return EsitoRequisito(f"Abilitazione: {testo[:80]}", None, stato,
                               dettaglio=f"geologi nell'organico: {cv.organico.geologi}")
-    if re.search(r"albo|ordine|iscrizion", t):
-        return EsitoRequisito(f"Iscrizione: {testo[:80]}", None, SODDISFATTO if cv.organico.albi else DA_VERIFICARE,
+    if re.search(r"\balb[oi]\b|\bordin[ei]\b", t):
+        professioni = [(r, p) for r, p in ALBI if re.search(r, t)]
+        if professioni:  # es. "iscrizione all'albo degli ingegneri": serve proprio quell'albo
+            ok = all(p in albi for _, p in professioni)
+        else:            # "albi professionali previsti per l'attività": basta un albo professionale nel profilo
+            ok = bool(re.search(r"professional", t)) and bool(cv.organico.albi)
+        return EsitoRequisito(f"Iscrizione: {testo[:80]}", None, SODDISFATTO if ok else DA_VERIFICARE,
                               dettaglio=f"albi del profilo: {', '.join(cv.organico.albi) or 'nessuno'}")
     return EsitoRequisito(f"Abilitazione: {testo[:80]}", None, DA_VERIFICARE,
                           dettaglio="nessuna corrispondenza certa con il profilo")
@@ -256,7 +280,9 @@ def confronta_abilitazione(testo: str, cv: Curriculum) -> EsitoRequisito:
 def confronta_personale(testo: str | None, cv: Curriculum, lotto: str | None) -> EsitoRequisito | None:
     if not testo:
         return None
-    m = re.search(r"(\d+)\s*(?:unità|tecnici|professionisti|persone|addetti)", testo.lower())
+    t = testo.lower().strip()
+    m = (re.search(r"(\d+)\s*(?:\(\s*[a-z]+\s*\)\s*)?(?:unità|tecnici|professionisti|persone|addetti|figure)", t)
+         or re.fullmatch(r"\D{0,25}?(?:n\.\s*)?(\d+)(?:\s*\(\s*[a-z]+\s*\))?\D{0,25}", t))  # "5", "almeno n. 5"
     if not m:
         return EsitoRequisito("Personale", lotto, DA_VERIFICARE, dettaglio=f"requisito non interpretato: «{testo[:90]}»")
     richiesto, disponibile = float(m.group(1)), float(cv.organico.tecnici)
@@ -271,7 +297,8 @@ def confronta_personale(testo: str | None, cv: Curriculum, lotto: str | None) ->
 # ---------------------------------------------------------------- confronto completo
 
 def confronta(scheda: SchedaGara, cv: Curriculum, anno_pubblicazione: int, eq: Equivalenze | None = None,
-              calcoli: Calcoli | None = None) -> list[EsitoLotto]:
+              calcoli: Calcoli | None = None, qualita: str = "piena") -> list[EsitoLotto]:
+    """qualita='ridotta' (scheda di un modello di ripiego): l'esito non può essere un "Posso partecipare" pulito."""
     eq = eq or Equivalenze.da_file()
     calcoli = calcoli or calcola(scheda)
     gen = scheda.requisiti_generali
@@ -294,11 +321,15 @@ def confronta(scheda: SchedaGara, cv: Curriculum, anno_pubblicazione: int, eq: E
         if (p := confronta_personale(req.personale.valore, cv, lotto)):
             esiti.append(p)
         esiti += abilitazioni
-        risultato.append(esito_lotto(lotto, esiti, scheda))
+        risultato.append(esito_lotto(lotto, esiti, scheda, qualita))
     return risultato
 
 
-def esito_lotto(lotto: str | None, esiti: list[EsitoRequisito], scheda: SchedaGara) -> EsitoLotto:
+QUALITA_RIDOTTA = "scheda di qualità ridotta: requisiti forse incompleti, rifare con il modello principale"
+
+
+def esito_lotto(lotto: str | None, esiti: list[EsitoRequisito], scheda: SchedaGara,
+                qualita: str = "piena") -> EsitoLotto:
     gen = scheda.requisiti_generali
     mancanti = [e for e in esiti if e.stato == NON_SODDISFATTO]
     dubbi = [e for e in esiti if e.stato == DA_VERIFICARE]
@@ -307,10 +338,15 @@ def esito_lotto(lotto: str | None, esiti: list[EsitoRequisito], scheda: SchedaGa
         e.condizioni.append("in raggruppamento serve un giovane professionista (requisito della gara)")
     if gen.regola_servizi_in_raggruppamento.valore:
         e.condizioni.append(f"servizi in raggruppamento: {gen.regola_servizi_in_raggruppamento.valore}")
+    if qualita == "ridotta":
+        e.condizioni.insert(0, QUALITA_RIDOTTA)
     if not mancanti:
         e.esito = "posso" if not dubbi else "da_verificare"
         e.testo = ("Posso partecipare" if not dubbi
                    else f"Posso partecipare, con {len(dubbi)} requisiti da verificare")
+        if qualita == "ridotta":  # mai un verde pieno su dati forse incompleti (collaudo del PM, 01/12/2026)
+            e.esito = "da_verificare"
+            e.testo += f" ({QUALITA_RIDOTTA})"
         return e
     if gen.raggruppamenti_ammessi.valore is False:
         e.esito, e.testo = "non_posso", "Non posso: mancano requisiti e il disciplinare vieta i raggruppamenti"

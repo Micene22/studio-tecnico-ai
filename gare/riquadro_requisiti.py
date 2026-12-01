@@ -23,7 +23,8 @@ def riquadro_requisiti(dati_scheda: dict, oggi: date, profilo: Path | None = Non
         percorso = profilo or profilo_predefinito()
         cv = Curriculum.da_file(percorso)
         anno = (dati_scheda.get("data_pubblicazione") or oggi).year
-        esiti = confronta(SchedaGara.model_validate(dati_scheda["scheda"]), cv, anno, Equivalenze.da_file())
+        esiti = confronta(SchedaGara.model_validate(dati_scheda["scheda"]), cv, anno, Equivalenze.da_file(),
+                          qualita=dati_scheda.get("qualita") or "piena")
     except Exception as e:  # il cruscotto non deve mai mostrare un traceback
         st.error(f"Confronto non riuscito: {type(e).__name__}: {e}")
         return

@@ -65,7 +65,9 @@ class Organico(BaseModel):
 
     @property
     def tecnici(self) -> int:
-        return self.ingegneri + self.architetti + self.geologi + self.geometri
+        """Ingegneri, architetti, geologi, geometri e giovani professionisti (nel profilo del PM sono righe distinte:
+        il giovane si somma, come nel collaudo del 01/12/2026)."""
+        return self.ingegneri + self.architetti + self.geologi + self.geometri + self.giovani_professionisti
 
 
 class Curriculum(BaseModel):

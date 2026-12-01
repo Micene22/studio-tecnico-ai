@@ -43,7 +43,7 @@ def unico_esito(sch):
 # ---------------------------------------------------------------- profilo
 
 def test_profilo_del_pm_letto_con_le_prestazioni_normalizzate():
-    assert CV.fatturato[2025] == 640_000 and CV.organico.tecnici == 8 and len(CV.servizi) == 8
+    assert CV.fatturato[2025] == 640_000 and CV.organico.tecnici == 9 and len(CV.servizi) == 8  # 4+2+2+1 giovane
     s03 = next(s for s in CV.servizi if s.codice == "S.03")
     assert s03.importo_utile == pytest.approx(1_380_000)  # 2.300.000 × 0,6
     assert s03.categorie_prestazione == {"progettazione", "direzione_lavori"}
@@ -168,3 +168,46 @@ def test_righe_del_curriculum_usate_nel_file_di_collaudo():
     assert any("E.08 · Adeguamento sismico" in r and "anno 2024" in r and "quota 1" in r for r in serv.servizi_usati)
     testo = in_markdown("1-2026", "Gara", "profilo_demo_studio.toml", [lotto])
     assert "**Righe del curriculum usate**" in testo and "Comune di Esempio Centro" in testo
+
+
+# ---------------------------------------------------------------- correzioni dal collaudo del PM (01/12/2026)
+
+@pytest.mark.parametrize("testo", ["5", "almeno n. 5 (cinque) unità", "n. 5 unità di personale tecnico",
+                                   "almeno 5 (cinque) tecnici"])
+def test_personale_numero_da_solo_o_scritto_per_esteso(testo):
+    [e] = unico_esito(scheda(personale=testo)).esiti
+    assert e.stato == rq.SODDISFATTO and e.richiesto == 5 and e.disponibile == 9
+
+
+def test_registro_imprese_cciaa_soa_mai_verdi():
+    for testo in ["Iscrizione nel registro delle imprese tenuto dalla Camera di commercio industria, artigianato e agricoltura",
+                  "Iscrizione alla CCIAA", "Attestazione SOA per progettazione e costruzione", "Iscrizione nella white list"]:
+        e = rq.confronta_abilitazione(testo, CV)
+        assert e.stato == rq.DA_VERIFICARE, testo
+
+
+def test_corrispondenza_generica_mai_verde_albo_specifico_si():
+    assert rq.confronta_abilitazione("Iscrizione", CV).stato == rq.DA_VERIFICARE
+    assert rq.confronta_abilitazione("Abilitazione all'esercizio", CV).stato == rq.DA_VERIFICARE
+    assert rq.confronta_abilitazione("Iscrizione all'albo degli ingegneri", CV).stato == rq.SODDISFATTO
+    assert rq.confronta_abilitazione("Iscrizione all'albo dei periti industriali", CV).stato == rq.DA_VERIFICARE
+    assert rq.confronta_abilitazione("Iscrizione agli albi professionali previsti per l'esercizio dell'attività",
+                                     CV).stato == rq.SODDISFATTO
+
+
+def test_servizio_unico_ammesso_detto_nel_dettaglio():
+    [e] = unico_esito(scheda([servizio("di_punta", "E.20", 1_800_000)], unico=True)).esiti
+    assert e.stato == rq.SODDISFATTO and e.dettaglio.startswith("servizio unico ammesso")
+    assert e.disponibile == pytest.approx(1_850_000) and len(e.servizi_usati) == 1
+
+
+def test_scheda_di_qualita_ridotta_mai_un_posso_pulito():
+    sch = scheda([servizio("di_punta", "E.20", 1_800_000)], fatturato=1_700_000)
+    [piena] = rq.confronta(sch, CV, ANNO, EQ)
+    [ridotta] = rq.confronta(sch, CV, ANNO, EQ, qualita="ridotta")
+    assert piena.esito == "posso" and piena.testo == "Posso partecipare"
+    assert ridotta.esito == "da_verificare"
+    assert ridotta.testo == ("Posso partecipare (scheda di qualità ridotta: requisiti forse incompleti, "
+                             "rifare con il modello principale)")
+    rtp = rq.confronta(scheda([servizio("analoghi", "S.03", 2_000_000)]), CV, ANNO, EQ, qualita="ridotta")[0]
+    assert rtp.esito == "raggruppamento" and rtp.condizioni[0].startswith("scheda di qualità ridotta")
