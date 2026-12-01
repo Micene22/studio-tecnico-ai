@@ -109,3 +109,20 @@ La logica sta in `gare/cruscotto_dati.py`, `gare/segreti.py`, `gare/ricerca_fond
   "Rifai con il modello principale". Una scheda Flash sostituisce quella ridotta per gli stessi documenti.
 - Le citazioni abbreviate con "..." si verificano pezzo per pezzo ("verificata (abbreviata)").
 - I file per il collaudo (`scheda_<id>.md`, `requisiti_<id>.md`) vanno sempre in `GestionaleING/collaudo/`.
+
+## Esecuzione automatica (Utilità di pianificazione di Windows)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File automazione\installa_pianificazione.ps1     # crea le due attività
+powershell -ExecutionPolicy Bypass -File automazione\disinstalla_pianificazione.ps1  # le toglie
+powershell -ExecutionPolicy Bypass -File automazione\giro.ps1 -Giro sera             # un giro a mano
+```
+
+- **GestionaleING – mattina** (06:00): LM Studio (`lms server start`, `lms load <MODELLO_LOCALE> --gpu max -y`),
+  ricerca TED di 7 giorni con salvataggio e valutazione rapida, poi la coda delle schede.
+- **GestionaleING – sera** (22:00): solo la coda delle schede.
+- Solo con l'utente connesso (nessuna password salvata), parte appena possibile se un orario è saltato, nessuna
+  riattivazione del PC dalla sospensione, nessun privilegio di amministratore, un giro alla volta (`logs/giro.lock`).
+- Log giornalieri in `logs/giro_<AAAAMMGG>_<giro>.log` (cancellati dopo 30 giorni) e riepilogo in
+  `logs/ultimo_giro_<giro>.json`, che il cruscotto mostra nel riquadro "Esecuzione automatica" (avviso rosso se il
+  giro del mattino manca da più di 26 ore).

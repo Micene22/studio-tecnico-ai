@@ -4,13 +4,14 @@ Avvio:  .venv\\Scripts\\python -m streamlit run cruscotto.py --server.address lo
 La pagina chiama soltanto i moduli di gare/ (cruscotto_dati, segreti, ricerca_fondo): lì c'è la logica, testata.
 """
 from dataclasses import replace
+from pathlib import Path
 from datetime import date, datetime
 
 import pandas as pd
 import streamlit as st
 
 from gare import cruscotto_dati as dati
-from gare import decisioni, impostazioni, segreti
+from gare import automazione, decisioni, impostazioni, segreti
 from gare import scadenziario as scad
 from gare.cerca import euro
 from gare.riquadro_requisiti import riquadro_requisiti
@@ -68,6 +69,11 @@ def modelli_della_chiave(_maschera: str) -> list[str]:
         return []
     ok, _, modelli = segreti.verifica_gemini(chiave.valore)
     return dati.modelli_per_scheda(modelli) if ok else []
+
+
+@st.cache_resource(ttl=60, show_spinner=False)
+def attivita_pianificate():
+    return automazione.leggi_attivita()
 
 
 @st.cache_resource
@@ -241,6 +247,33 @@ with scheda_riepilogo:
     for colonna, s in zip(colonne, [db, lm, dati.stato_chiave(chiave, verificata), dati.stato_profilo()]):
         with colonna:
             mostra_semaforo(s)
+
+    # ---- esecuzione automatica (compito 7)
+    st.markdown("##### Esecuzione automatica")
+    attivita, errore_attivita = attivita_pianificate()
+    giri = automazione.leggi_ultimi_giri()
+    if (avviso := automazione.avviso_mattina(giri)):
+        st.error(avviso, icon="⏰")
+    if errore_attivita:
+        st.caption(f"Stato delle attività non leggibile: {errore_attivita}")
+    elif not attivita:
+        st.warning("Attività non installate: lanciare `automazione/installa_pianificazione.ps1` (lo fa Paolo).")
+    c = st.columns(2)
+    for colonna, nome_giro, ora in zip(c, ("mattina", "sera"), ("06:00", "22:00")):
+        with colonna:
+            a_ = next((x for x in attivita if x.giro == nome_giro), None)
+            g_ = giri.get(nome_giro)
+            righe = [f"**Giro {nome_giro}** ({ora})"]
+            if a_:
+                righe.append(f"Attività: {a_.stato}" + (f" · prossima {a_.prossima:%d/%m %H:%M}" if a_.prossima else ""))
+            if g_ and g_.inizio:
+                segno = "🟢" if g_.esito == "ok" else "🔴"
+                righe.append(f"{segno} ultimo giro {g_.inizio:%d/%m %H:%M}, {g_.esito}"
+                             + (f" ({', '.join(f'{k}: {v}' for k, v in g_.passi.items())})" if g_.esito != "ok" else ""))
+                righe.append(f"<small>log: {Path(g_.log).name}</small>")
+            else:
+                righe.append("nessun giro registrato")
+            st.markdown("  \n".join(righe), unsafe_allow_html=True)
 
     r = dati.riepiloga(gare, ultima, OGGI)
     st.divider()

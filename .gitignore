@@ -5,3 +5,4 @@ __pycache__/
 profilo_studio.toml
 *.pyc
 .cruscotto/
+logs/
