@@ -63,7 +63,7 @@ class ConfigGemini:
         modello = imp.modello_gemini or ""  # dal cruscotto, altrimenti GEMINI_MODEL del .env
         if chiave is None:
             raise ErroreAPI("Manca la chiave di Gemini: inseriscila dal cruscotto (pannello Chiavi API), "
-                            "che la salva nel Gestore credenziali di Windows.")
+                            "che la salva nel file del progetto .cruscotto/segreti.json.")
         chiave = chiave.valore
         if not modello:
             raise ErroreAPI("GEMINI_MODEL è vuoto in CodeMVP/.env.")

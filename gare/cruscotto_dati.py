@@ -67,7 +67,7 @@ def stato_chiave(chiave, verificata: bool | None) -> Semaforo:
 
     if chiave is None:
         return Semaforo("Chiave Gemini", "rosso", "Assente: inseriscila nel pannello a destra")
-    dove = "Gestore credenziali di Windows" if chiave.origine == "keyring" else "variabile d'ambiente"
+    dove = "file del progetto (.cruscotto)" if chiave.origine == "file" else "variabile d'ambiente"
     if verificata is False:
         return Semaforo("Chiave Gemini", "rosso", f"{maschera(chiave.valore)} ({dove}): rifiutata alla verifica")
     if verificata:

@@ -1,4 +1,6 @@
-﻿# Giro automatico del gestionale gare, lanciato dall'Utilità di pianificazione di Windows (compito 7).
+﻿# Giro automatico del gestionale gare (compito 7). Lo lancia il pianificatore interno (gare/pianificatore.py,
+# avviato da Avvia_gestionale.bat) oppure lo si lancia a mano. Scrive solo dentro CodeMVP\logs: nessuna modifica
+# al sistema (PowerShell con -ExecutionPolicy Bypass vale solo per questo processo).
 #
 #   giro.ps1 -Giro mattina   06:00: avvia LM Studio e carica il modello, ricerca TED (7 giorni) con salvataggio e
 #                            valutazione rapida, poi un giro della coda delle schede

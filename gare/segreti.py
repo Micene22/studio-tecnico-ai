@@ -1,13 +1,23 @@
 """Chiavi API: un solo punto di lettura e scrittura.
 
-Ordine di lettura: Gestore credenziali di Windows (keyring) -> variabile d'ambiente (per i server futuri).
-La chiave NON sta nel codice, NON in .env, NON nel database. Si mostra solo mascherata.
+La chiave sta in un file DENTRO il progetto, CodeMVP/.cruscotto/segreti.json (escluso da git): si cancella con la
+cartella, come chiede la regola "nessuna modifica al sistema" (decisione di Paolo, 01/12/2026).
+Ordine di lettura: file .cruscotto/segreti.json -> variabile d'ambiente del processo (per i server futuri).
+Mai nel codice, in .env, nel database o nei log. A schermo solo mascherata.
+
+Migrazione una tantum: se il file non c'è e nel Gestore credenziali di Windows c'è ancora la voce "gestionale-gare"
+(dove la teneva la versione precedente), la chiave si copia nel file e la voce si CANCELLA dal Gestore credenziali.
 Struttura pronta per altri fornitori (Claude, OpenAI): per ora solo Gemini.
 """
+import json
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
-SERVIZIO_KEYRING = "gestionale-gare"
+from gare.percorsi import CARTELLA_PROGETTO
+
+FILE_SEGRETI = CARTELLA_PROGETTO / ".cruscotto" / "segreti.json"
+SERVIZIO_KEYRING_VECCHIO = "gestionale-gare"   # solo per la migrazione
 
 # fornitore -> (nome leggibile, variabile d'ambiente di riserva)
 FORNITORI = {
@@ -19,12 +29,6 @@ class ChiaveNonValida(Exception):
     pass
 
 
-def _keyring():
-    import keyring  # importato qui: nei test si sostituisce con un finto
-
-    return keyring
-
-
 def _controlla_fornitore(fornitore: str) -> None:
     if fornitore not in FORNITORI:
         raise ValueError(f"fornitore sconosciuto: {fornitore} (validi: {', '.join(FORNITORI)})")
@@ -33,36 +37,98 @@ def _controlla_fornitore(fornitore: str) -> None:
 @dataclass
 class Chiave:
     valore: str
-    origine: str        # 'keyring' | 'ambiente'
+    origine: str        # 'file' | 'ambiente'
+
+    def __repr__(self) -> str:  # mai la chiave intera nei log o nei messaggi di errore
+        return f"Chiave({maschera(self.valore)}, {self.origine})"
+
+    __str__ = __repr__
 
 
-def leggi_chiave(fornitore: str = "gemini") -> Chiave | None:
-    _controlla_fornitore(fornitore)
+def _file(file: Path | None) -> Path:
+    return file or FILE_SEGRETI
+
+
+def _leggi_file(file: Path | None = None) -> dict:
+    f = _file(file)
+    if not f.exists():
+        return {}
     try:
-        valore = _keyring().get_password(SERVIZIO_KEYRING, fornitore)
-    except Exception:  # keyring non disponibile (es. server senza Gestore credenziali): si passa all'ambiente
-        valore = None
+        return json.loads(f.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return {}
+
+
+def _scrivi_file(dati: dict, file: Path | None = None) -> None:
+    f = _file(file)
+    f.parent.mkdir(exist_ok=True)
+    temporaneo = f.with_suffix(".tmp")
+    temporaneo.write_text(json.dumps(dati, indent=2), encoding="utf-8")
+    temporaneo.replace(f)  # scrittura atomica: niente file a metà
+
+
+def _keyring():
+    """Il Gestore credenziali, solo per la migrazione. None se la libreria non c'è più."""
+    try:
+        import keyring
+    except ImportError:
+        return None
+    return keyring
+
+
+def migra_dal_gestore_credenziali(file: Path | None = None, keyring_modulo=None) -> list[str]:
+    """Copia nel file le chiavi rimaste nel Gestore credenziali e le cancella da lì. Restituisce i fornitori migrati."""
+    k = keyring_modulo if keyring_modulo is not None else _keyring()
+    if k is None:
+        return []
+    dati, migrati = _leggi_file(file), []
+    for fornitore in FORNITORI:
+        try:
+            valore = k.get_password(SERVIZIO_KEYRING_VECCHIO, fornitore)
+        except Exception:
+            continue
+        if not valore:
+            continue
+        if not dati.get(fornitore):
+            dati[fornitore] = valore
+            _scrivi_file(dati, file)
+        try:
+            k.delete_password(SERVIZIO_KEYRING_VECCHIO, fornitore)  # fuori dalla cartella non deve restare nulla
+        except Exception:
+            pass
+        migrati.append(fornitore)
+    return migrati
+
+
+def leggi_chiave(fornitore: str = "gemini", file: Path | None = None) -> Chiave | None:
+    _controlla_fornitore(fornitore)
+    if not _file(file).exists():
+        migra_dal_gestore_credenziali(file)
+    valore = (_leggi_file(file).get(fornitore) or "").strip()
     if valore:
-        return Chiave(valore, "keyring")
+        return Chiave(valore, "file")
     valore = os.getenv(FORNITORI[fornitore][1], "").strip()
     return Chiave(valore, "ambiente") if valore else None
 
 
-def salva_chiave(chiave: str, fornitore: str = "gemini") -> None:
+def salva_chiave(chiave: str, fornitore: str = "gemini", file: Path | None = None) -> None:
     _controlla_fornitore(fornitore)
     chiave = (chiave or "").strip()
     if len(chiave) < 20 or any(c.isspace() for c in chiave):
         raise ChiaveNonValida("La chiave sembra incompleta: copiala di nuovo per intero, senza spazi.")
-    _keyring().set_password(SERVIZIO_KEYRING, fornitore, chiave)
+    dati = _leggi_file(file)
+    dati[fornitore] = chiave
+    _scrivi_file(dati, file)
 
 
-def elimina_chiave(fornitore: str = "gemini") -> bool:
-    """True se c'era una chiave nel Gestore credenziali. La variabile d'ambiente non si tocca."""
+def elimina_chiave(fornitore: str = "gemini", file: Path | None = None) -> bool:
+    """True se c'era una chiave nel file. La variabile d'ambiente non si tocca."""
     _controlla_fornitore(fornitore)
-    k = _keyring()
-    if not k.get_password(SERVIZIO_KEYRING, fornitore):
+    dati = _leggi_file(file)
+    if not dati.get(fornitore):
         return False
-    k.delete_password(SERVIZIO_KEYRING, fornitore)
+    del dati[fornitore]
+    _scrivi_file(dati, file)
     return True
 
 

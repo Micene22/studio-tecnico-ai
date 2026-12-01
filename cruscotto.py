@@ -71,11 +71,6 @@ def modelli_della_chiave(_maschera: str) -> list[str]:
     return dati.modelli_per_scheda(modelli) if ok else []
 
 
-@st.cache_resource(ttl=60, show_spinner=False)
-def attivita_pianificate():
-    return automazione.leggi_attivita()
-
-
 @st.cache_resource
 def ricerca() -> Ricerca:
     return Ricerca()  # una per tutto il server: una sola ricerca alla volta
@@ -119,7 +114,7 @@ with destra:
         verifica = st.session_state.get("verifica_gemini")  # (maschera, riuscita, messaggio, modelli)
         verificata = verifica[1] if verifica and chiave and verifica[0] == segreti.maschera(chiave.valore) else None
         if chiave:
-            dove = "Gestore credenziali di Windows" if chiave.origine == "keyring" else "variabile d'ambiente"
+            dove = "file del progetto (.cruscotto)" if chiave.origine == "file" else "variabile d'ambiente"
             st.markdown(f"Attuale: `{segreti.maschera(chiave.valore)}`  \n<small>{dove}</small>",
                         unsafe_allow_html=True)
         else:
@@ -128,7 +123,7 @@ with destra:
         def salva():
             try:
                 segreti.salva_chiave(st.session_state.get("nuova_chiave", ""), "gemini")
-                st.session_state["msg_chiave"] = ("ok", "Chiave salvata nel Gestore credenziali di Windows.")
+                st.session_state["msg_chiave"] = ("ok", "Chiave salvata nel file del progetto.")
                 st.session_state.pop("verifica_gemini", None)
             except segreti.ChiaveNonValida as e:
                 st.session_state["msg_chiave"] = ("errore", str(e))
@@ -146,10 +141,10 @@ with destra:
                 ok, messaggio, modelli = segreti.verifica_gemini(chiave.valore)
             st.session_state["verifica_gemini"] = (segreti.maschera(chiave.valore), ok, messaggio, modelli)
             st.rerun()
-        if c3.button("Elimina", width="stretch", disabled=chiave is None or chiave.origine != "keyring"):
+        if c3.button("Elimina", width="stretch", disabled=chiave is None or chiave.origine != "file"):
             st.session_state["conferma_elimina"] = True
         if st.session_state.get("conferma_elimina"):
-            st.warning("Eliminare la chiave dal Gestore credenziali?")
+            st.warning("Eliminare la chiave dal file del progetto?")
             s1, s2 = st.columns(2)
             if s1.button("Sì, elimina", width="stretch"):
                 segreti.elimina_chiave("gemini")
@@ -168,8 +163,8 @@ with destra:
             if verifica[3]:
                 with st.expander("Modelli disponibili"):
                     st.code("\n".join(verifica[3]), language=None)
-        st.caption("La chiave resta nel Gestore credenziali di Windows di questo PC: non va in file, "
-                   "nel codice o nel database. A schermo solo mascherata.")
+        st.caption("La chiave resta in CodeMVP/.cruscotto/segreti.json (escluso da git): si cancella con la "
+                   "cartella del progetto. Mai nel codice, nei log o nel database. A schermo solo mascherata.")
 
         # scelta del modello: solo con una chiave valida, dall'elenco che restituisce Google
         if chiave is not None:
@@ -248,24 +243,25 @@ with scheda_riepilogo:
         with colonna:
             mostra_semaforo(s)
 
-    # ---- esecuzione automatica (compito 7)
+    # ---- esecuzione automatica (compito 7): pianificatore interno, nessuna modifica al sistema
     st.markdown("##### Esecuzione automatica")
-    attivita, errore_attivita = attivita_pianificate()
+    pianificatore = automazione.leggi_stato_pianificatore()
     giri = automazione.leggi_ultimi_giri()
     if (avviso := automazione.avviso_mattina(giri)):
         st.error(avviso, icon="⏰")
-    if errore_attivita:
-        st.caption(f"Stato delle attività non leggibile: {errore_attivita}")
-    elif not attivita:
-        st.warning("Attività non installate: lanciare `automazione/installa_pianificazione.ps1` (lo fa Paolo).")
+    if pianificatore.attivo:
+        stato_p = (f"🟢 Pianificatore attivo · giro in corso: **{pianificatore.in_corso}**" if pianificatore.in_corso else
+                   f"🟢 Pianificatore attivo · prossimo giro: **{pianificatore.prossimo}** "
+                   f"{pianificatore.prossimo_alle:%d/%m %H:%M}" if pianificatore.prossimo_alle else "🟢 Pianificatore attivo")
+    else:
+        stato_p = ("🔴 Pianificatore non attivo: i giri automatici partono solo aprendo il gestionale con "
+                   "`Avvia_gestionale.bat` (doppio clic) e restano attivi finché la sua finestra è aperta.")
+    st.markdown(stato_p)
     c = st.columns(2)
     for colonna, nome_giro, ora in zip(c, ("mattina", "sera"), ("06:00", "22:00")):
         with colonna:
-            a_ = next((x for x in attivita if x.giro == nome_giro), None)
             g_ = giri.get(nome_giro)
             righe = [f"**Giro {nome_giro}** ({ora})"]
-            if a_:
-                righe.append(f"Attività: {a_.stato}" + (f" · prossima {a_.prossima:%d/%m %H:%M}" if a_.prossima else ""))
             if g_ and g_.inizio:
                 segno = "🟢" if g_.esito == "ok" else "🔴"
                 righe.append(f"{segno} ultimo giro {g_.inizio:%d/%m %H:%M}, {g_.esito}"

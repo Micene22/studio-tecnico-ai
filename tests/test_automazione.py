@@ -1,23 +1,67 @@
-"""Esecuzione automatica (compito 7): lettura delle attività, ultimi giri, avviso delle 26 ore, script PowerShell."""
+"""Esecuzione automatica SENZA modifiche al sistema (compito 7): pianificatore interno, recupero dei giri saltati,
+stato per il cruscotto, avviso delle 26 ore, script dentro la cartella del progetto."""
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 
 from gare import automazione as au
+from gare import pianificatore as pf
 
 BASE = Path(__file__).parent.parent
 
 
-def test_attivita_lette_dal_json_di_powershell():
-    uno = au.leggi_attivita_json(json.dumps({"nome": "GestionaleING – sera", "stato": "Ready",
-                                             "prossima": "2026-12-02T22:00:00", "ultima": "", "risultato": 267011}))
-    assert len(uno) == 1 and uno[0].giro == "sera" and uno[0].prossima == datetime(2026, 12, 2, 22) and uno[0].ultima is None
-    due = au.leggi_attivita_json(json.dumps([{"nome": "GestionaleING – mattina", "stato": "Ready", "prossima": "",
-                                              "ultima": "2026-12-02T06:00:01", "risultato": 0},
-                                             {"nome": "GestionaleING – sera", "stato": "Running"}]))
-    assert [a.giro for a in due] == ["mattina", "sera"] and due[0].risultato == 0
-    assert au.leggi_attivita_json("") == []
-    assert au.Attivita("GestionaleING - mattina", "Ready", None, None, None).giro == "mattina"  # trattino normale
+def giro(nome, inizio, esito="ok"):
+    return au.UltimoGiro(nome, inizio, inizio, esito, {}, "")
+
+
+# ---------------------------------------------------------------- quale giro fare
+
+def test_giro_del_mattino_alle_6_e_recupero_se_saltato():
+    ieri = {"mattina": giro("mattina", datetime(2026, 12, 1, 6, 0))}
+    assert pf.giro_da_fare(datetime(2026, 12, 2, 5, 59), ieri, {}) is None        # prima delle 6
+    assert pf.giro_da_fare(datetime(2026, 12, 2, 6, 0), ieri, {}) == "mattina"
+    assert pf.giro_da_fare(datetime(2026, 12, 2, 10, 30), ieri, {}) == "mattina"  # PC acceso alle 10: recupero
+    assert pf.giro_da_fare(datetime(2026, 12, 2, 10, 30), {}, {}) == "mattina"    # mai fatto
+
+
+def test_una_volta_al_giorno_anche_se_finito_con_errori():
+    oggi = {"mattina": giro("mattina", datetime(2026, 12, 2, 6, 1), esito="errori")}
+    assert pf.giro_da_fare(datetime(2026, 12, 2, 9, 0), oggi, {}) is None
+
+
+def test_sera_dopo_le_22_e_mattino_ha_la_precedenza():
+    fatti = {"mattina": giro("mattina", datetime(2026, 12, 2, 6, 0))}
+    assert pf.giro_da_fare(datetime(2026, 12, 2, 21, 59), fatti, {}) is None
+    assert pf.giro_da_fare(datetime(2026, 12, 2, 22, 0), fatti, {}) == "sera"
+    assert pf.giro_da_fare(datetime(2026, 12, 2, 22, 30), {}, {}) == "mattina"   # prima il mattino mancante
+
+
+def test_tentativo_senza_riepilogo_si_riprova_dopo_un_ora():
+    tentativi = {"mattina": datetime(2026, 12, 2, 6, 0)}
+    assert pf.giro_da_fare(datetime(2026, 12, 2, 6, 30), {}, tentativi) is None
+    assert pf.giro_da_fare(datetime(2026, 12, 2, 7, 1), {}, tentativi) == "mattina"
+
+
+def test_prossimo_giro_per_il_cruscotto():
+    fatti = {"mattina": giro("mattina", datetime(2026, 12, 2, 6, 0))}
+    assert pf.prossimo_giro(datetime(2026, 12, 2, 9, 0), fatti) == ("sera", datetime(2026, 12, 2, 22, 0))
+    fatti["sera"] = giro("sera", datetime(2026, 12, 2, 22, 0))
+    assert pf.prossimo_giro(datetime(2026, 12, 2, 23, 0), fatti) == ("mattina", datetime(2026, 12, 3, 6, 0))
+    assert pf.prossimo_giro(datetime(2026, 12, 2, 9, 0), {}) == ("mattina", datetime(2026, 12, 2, 9, 0))  # in ritardo
+
+
+# ---------------------------------------------------------------- stato per il cruscotto
+
+def test_stato_del_pianificatore_dal_battito(tmp_path):
+    f = tmp_path / "pianificatore.json"
+    ora = datetime(2026, 12, 2, 9, 0)
+    assert not au.leggi_stato_pianificatore(f, ora).attivo                       # file assente: non attivo
+    pf.Stato(1, datetime(2026, 12, 2, 8, 0), datetime(2026, 12, 2, 8, 59), None, "sera",
+             datetime(2026, 12, 2, 22, 0)).salva(f)
+    s = au.leggi_stato_pianificatore(f, ora)
+    assert s.attivo and s.prossimo == "sera" and s.prossimo_alle == datetime(2026, 12, 2, 22, 0)
+    assert not au.leggi_stato_pianificatore(f, datetime(2026, 12, 2, 9, 5)).attivo   # finestra chiusa: battito fermo
 
 
 def test_ultimi_giri_dai_file_json(tmp_path):
@@ -30,23 +74,36 @@ def test_ultimi_giri_dai_file_json(tmp_path):
 
 
 def test_avviso_se_il_mattino_manca_da_piu_di_26_ore():
-    def giro(inizio):
-        return {"mattina": au.UltimoGiro("mattina", inizio, inizio, "ok", {}, "")}
     ora = datetime(2026, 12, 3, 9, 0)
-    assert au.avviso_mattina(giro(datetime(2026, 12, 3, 6, 0)), ora) is None
-    assert au.avviso_mattina(giro(datetime(2026, 12, 2, 7, 1)), ora) is None          # 25 ore e 59 minuti
-    testo = au.avviso_mattina(giro(datetime(2026, 12, 2, 6, 0)), ora)                 # 27 ore
-    assert testo and "27 ore" in testo
+    assert au.avviso_mattina({"mattina": giro("mattina", datetime(2026, 12, 3, 6, 0))}, ora) is None
+    assert au.avviso_mattina({"mattina": giro("mattina", datetime(2026, 12, 2, 7, 1))}, ora) is None
+    testo = au.avviso_mattina({"mattina": giro("mattina", datetime(2026, 12, 2, 6, 0))}, ora)
+    assert testo and "27 ore" in testo and "Avvia_gestionale.bat" in testo
     assert "mai eseguito" in au.avviso_mattina({}, ora)
 
 
-def test_script_powershell_coerenti_con_le_regole():
-    giro = (BASE / "automazione" / "giro.ps1").read_text(encoding="utf-8-sig")
-    installa = (BASE / "automazione" / "installa_pianificazione.ps1").read_text(encoding="utf-8-sig")
-    assert "'mattina', 'sera'" in giro and "giro.lock" in giro and "AddDays(-$GiorniLog)" in giro
-    assert ".venv\\Scripts\\python.exe" in giro and "gare.coda_schede" in giro and "'--salva', '--valuta'" in giro
-    assert "-LogonType Interactive" in installa and "-RunLevel Limited" in installa       # niente password, niente admin
-    assert "-StartWhenAvailable" in installa and "WakeToRun = $false" in installa
-    assert "'06:00'" in installa and "'22:00'" in installa
-    for nome in ("giro.ps1", "installa_pianificazione.ps1", "disinstalla_pianificazione.ps1"):
-        assert (BASE / "automazione" / nome).read_bytes().startswith(b"\xef\xbb\xbf")  # BOM: PowerShell 5.1 legge l'UTF-8
+# ---------------------------------------------------------------- nessuna modifica al sistema
+
+def test_nessun_comando_che_modifica_il_sistema():
+    """Regola di Paolo: niente Utilità di pianificazione, registro, servizi, avvio automatico, variabili di sistema."""
+    vietati = re.compile(r"schtasks|Register-ScheduledTask|ScheduledTask|New-Service|sc\.exe|reg add|"
+                         r"HKCU:|HKLM:|setx|SetEnvironmentVariable|\\Startup\\|shell:startup|Set-ExecutionPolicy",
+                         re.IGNORECASE)
+    file = [p for p in BASE.rglob("*") if p.suffix in (".py", ".ps1", ".bat") and ".venv" not in p.parts
+            and p.name != "test_automazione.py"]
+    trovati = [f"{p.relative_to(BASE)}: {m.group(0)}" for p in file
+               for m in vietati.finditer(p.read_text(encoding="utf-8-sig", errors="ignore"))]
+    assert trovati == []
+    assert not (BASE / "automazione" / "installa_pianificazione.ps1").exists()
+
+
+def test_script_dentro_la_cartella_del_progetto():
+    giro_ps1 = (BASE / "automazione" / "giro.ps1").read_text(encoding="utf-8-sig")
+    assert "'mattina', 'sera'" in giro_ps1 and "giro.lock" in giro_ps1 and "AddDays(-$GiorniLog)" in giro_ps1
+    assert ".venv\\Scripts\\python.exe" in giro_ps1 and "Split-Path -Parent $PSScriptRoot" in giro_ps1
+    assert (BASE / "automazione" / "giro.ps1").read_bytes().startswith(b"\xef\xbb\xbf")   # PowerShell 5.1 e UTF-8
+    bat = (BASE / "Avvia_gestionale.bat").read_bytes()
+    assert b"\r\n" in bat and bat.isascii()
+    testo = bat.decode("ascii")
+    assert 'cd /d "%~dp0"' in testo and "-m gare.pianificatore" in testo and "streamlit run cruscotto.py" in testo
+    assert "--server.address localhost" in testo

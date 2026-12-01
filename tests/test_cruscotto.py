@@ -1,4 +1,4 @@
-"""Cruscotto: chiavi (keyring simulato), stato dei servizi, riepilogo e filtri, ricerca in background."""
+"""Cruscotto: chiavi (file del progetto, migrazione dal keyring simulato), stato dei servizi, riepilogo e filtri, ricerca in background."""
 import sys
 from datetime import date
 
@@ -29,6 +29,7 @@ class KeyringFinto:
 
 @pytest.fixture
 def keyring_finto(monkeypatch):
+    """Gestore credenziali finto (per la migrazione); il file dei segreti è già temporaneo (conftest)."""
     finto = KeyringFinto()
     monkeypatch.setattr(segreti, "_keyring", lambda: finto)
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
@@ -38,29 +39,47 @@ def keyring_finto(monkeypatch):
 CHIAVE = "AIzaSyFINTA0000000000000000000000000x7Qf"
 
 
-# ---------------------------------------------------------------- chiavi
+# ---------------------------------------------------------------- chiavi (file del progetto)
 
-def test_chiave_salvata_letta_ed_eliminata_dal_gestore_credenziali(keyring_finto):
+def test_chiave_salvata_letta_ed_eliminata_dal_file_del_progetto(keyring_finto):
     assert segreti.leggi_chiave() is None
     segreti.salva_chiave(f"  {CHIAVE}\n")
-    assert keyring_finto.archivio == {("gestionale-gare", "gemini"): CHIAVE}  # spazi tolti
+    assert segreti.FILE_SEGRETI.exists() and keyring_finto.archivio == {}   # niente fuori dalla cartella
     chiave = segreti.leggi_chiave()
-    assert (chiave.valore, chiave.origine) == (CHIAVE, "keyring")
+    assert (chiave.valore, chiave.origine) == (CHIAVE, "file")                  # spazi tolti
     assert segreti.elimina_chiave() is True and segreti.leggi_chiave() is None
     assert segreti.elimina_chiave() is False
 
 
-def test_ordine_di_lettura_keyring_poi_variabile_d_ambiente(keyring_finto, monkeypatch):
+def test_migrazione_dal_gestore_credenziali_al_file_e_cancellazione(keyring_finto):
+    keyring_finto.archivio[("gestionale-gare", "gemini")] = CHIAVE
+    chiave = segreti.leggi_chiave()                     # primo avvio: il file non c'è
+    assert (chiave.valore, chiave.origine) == (CHIAVE, "file")
+    assert keyring_finto.archivio == {}                 # la voce è stata CANCELLATA dal Gestore credenziali
+    assert segreti.leggi_chiave().valore == CHIAVE      # dal file, senza più keyring
+
+
+def test_migrazione_non_sovrascrive_una_chiave_gia_nel_file(keyring_finto):
+    segreti.salva_chiave(CHIAVE)
+    keyring_finto.archivio[("gestionale-gare", "gemini")] = "AIzaVECCHIA0000000000000000000000000000"
+    assert segreti.migra_dal_gestore_credenziali(keyring_modulo=keyring_finto) == ["gemini"]
+    assert segreti.leggi_chiave().valore == CHIAVE and keyring_finto.archivio == {}
+
+
+def test_senza_libreria_keyring_nessuna_migrazione(monkeypatch):
+    monkeypatch.setattr(segreti, "_keyring", lambda: None)
+    assert segreti.migra_dal_gestore_credenziali() == []
+
+
+def test_ordine_di_lettura_file_poi_variabile_d_ambiente(keyring_finto, monkeypatch):
     monkeypatch.setenv("GOOGLE_API_KEY", "chiave-dell-ambiente-1234567890")
     assert segreti.leggi_chiave().origine == "ambiente"
     segreti.salva_chiave(CHIAVE)
-    assert segreti.leggi_chiave().origine == "keyring"
+    assert segreti.leggi_chiave().origine == "file"
 
 
-def test_keyring_non_disponibile_si_usa_l_ambiente(monkeypatch):
-    def rotto():
-        raise RuntimeError("nessun backend")
-    monkeypatch.setattr(segreti, "_keyring", rotto)
+def test_file_rovinato_si_passa_all_ambiente(keyring_finto, monkeypatch):
+    segreti.FILE_SEGRETI.write_text("{rovinato", encoding="utf-8")
     monkeypatch.setenv("GOOGLE_API_KEY", "chiave-dell-ambiente-1234567890")
     assert segreti.leggi_chiave().origine == "ambiente"
 
@@ -69,7 +88,16 @@ def test_chiave_incompleta_rifiutata(keyring_finto):
     for cattiva in ["", "AIza123", "AIzaSy FINTA 000000000000000000000"]:
         with pytest.raises(segreti.ChiaveNonValida):
             segreti.salva_chiave(cattiva)
-    assert keyring_finto.archivio == {}
+    assert not segreti.FILE_SEGRETI.exists()
+
+
+def test_chiave_mai_intera_nei_log_e_nei_messaggi(keyring_finto, caplog):
+    import logging
+    segreti.salva_chiave(CHIAVE)
+    chiave = segreti.leggi_chiave()
+    logging.getLogger("prova").warning("chiave letta: %s", chiave)
+    assert CHIAVE not in caplog.text and CHIAVE not in repr(chiave) and CHIAVE not in str(chiave)
+    assert "AIza…x7Qf" in caplog.text
 
 
 def test_maschera_mai_la_chiave_intera():
@@ -112,7 +140,7 @@ def test_semaforo_lm_studio():
 
 def test_semaforo_chiave():
     assert dati.stato_chiave(None, None).colore == "rosso"
-    c = segreti.Chiave(CHIAVE, "keyring")
+    c = segreti.Chiave(CHIAVE, "file")
     assert dati.stato_chiave(c, None).colore == "giallo"
     assert dati.stato_chiave(c, True).colore == "verde"
     rifiutata = dati.stato_chiave(c, False)

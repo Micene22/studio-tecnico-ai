@@ -2,7 +2,7 @@
 
 Precedenza: file delle impostazioni -> .env (solo valore di partenza) -> predefinito.
 Un campo presente nel file vale anche se è null ("nessun tetto"): così si può togliere un tetto messo nel .env.
-Niente segreti qui: la chiave API sta nel Gestore credenziali (gare/segreti.py).
+Niente segreti qui: la chiave API sta in .cruscotto/segreti.json e la gestisce solo gare/segreti.py.
 """
 import json
 import os

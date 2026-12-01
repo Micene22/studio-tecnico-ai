@@ -6,4 +6,3 @@ psycopg[binary]>=3.2
 pypdf>=5.0
 google-genai>=1.0
 streamlit>=1.40
-keyring>=25

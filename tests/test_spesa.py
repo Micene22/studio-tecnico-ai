@@ -121,7 +121,7 @@ def test_piano_gratuito_blocca_i_riservati(tmp_path, ambiente, monkeypatch):
     from gare import segreti
     from gare.llm_api import ConfigGemini
 
-    monkeypatch.setattr(segreti, "leggi_chiave", lambda f="gemini": segreti.Chiave("AIza" + "x" * 35, "keyring"))
+    monkeypatch.setattr(segreti, "leggi_chiave", lambda f="gemini": segreti.Chiave("AIza" + "x" * 35, "file"))
     file = tmp_path / "impostazioni.json"
     monkeypatch.setattr(impostazioni, "FILE_IMPOSTAZIONI", file)
     impostazioni.salva(impostazioni.Impostazioni(piano="gratuito"), file)

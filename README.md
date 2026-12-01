@@ -85,9 +85,11 @@ Solo in locale, senza login (configurazione "cruscotto" in `.claude/launch.json`
 - **Riepilogo**: stato di database, LM Studio, chiave Gemini e profilo hardware; ultima ricerca; conteggi delle gare;
   spesa API del mese rispetto al tetto; pulsante **Cerca gare ora** (la stessa ricerca di `cerca --salva --valuta`,
   in un processo separato: la pagina resta usabile e mostra l'avanzamento).
-- **Chiavi API** (a destra): la chiave di Gemini si salva, si verifica e si elimina dalla pagina. Sta nel
-  **Gestore credenziali di Windows** (`keyring`, servizio `gestionale-gare`), mai in `.env`, nel codice o nel database.
-  Il codice la legge solo da `gare/segreti.py`: keyring, poi la variabile d'ambiente `GOOGLE_API_KEY` (per i server).
+- **Chiavi API** (a destra): la chiave di Gemini si salva, si verifica e si elimina dalla pagina. Sta nel file
+  `.cruscotto/segreti.json` dentro il progetto (escluso da git, si cancella con la cartella), mai in `.env`, nel codice,
+  nei log o nel database. La legge e la scrive solo `gare/segreti.py`: file, poi la variabile d'ambiente del processo
+  `GOOGLE_API_KEY` (per i server). Una chiave rimasta nel Gestore credenziali di Windows (versione precedente) viene
+  spostata nel file e cancellata da lì al primo avvio.
 - **Risultati**: ultima versione di ogni procedura con esito del filtro e giudizio del modello; filtri; dettaglio al clic
   con lotti in fascia, versioni (rettifiche) e link a TED e ai documenti.
 
@@ -110,19 +112,31 @@ La logica sta in `gare/cruscotto_dati.py`, `gare/segreti.py`, `gare/ricerca_fond
 - Le citazioni abbreviate con "..." si verificano pezzo per pezzo ("verificata (abbreviata)").
 - I file per il collaudo (`scheda_<id>.md`, `requisiti_<id>.md`) vanno sempre in `GestionaleING/collaudo/`.
 
-## Esecuzione automatica (Utilità di pianificazione di Windows)
+## Avvio del gestionale ed esecuzione automatica
 
-```powershell
-powershell -ExecutionPolicy Bypass -File automazione\installa_pianificazione.ps1     # crea le due attività
-powershell -ExecutionPolicy Bypass -File automazione\disinstalla_pianificazione.ps1  # le toglie
-powershell -ExecutionPolicy Bypass -File automazione\giro.ps1 -Giro sera             # un giro a mano
-```
+Doppio clic su **`Avvia_gestionale.bat`** (nella cartella `CodeMVP`): apre il cruscotto su http://localhost:8501 e
+avvia il pianificatore interno dei giri. Tutto gira dentro quella finestra: **chiudendola si ferma tutto**.
+Nessuna modifica al sistema: niente Utilità di pianificazione, servizi, registro, avvio automatico o variabili di sistema.
 
-- **GestionaleING – mattina** (06:00): LM Studio (`lms server start`, `lms load <MODELLO_LOCALE> --gpu max -y`),
-  ricerca TED di 7 giorni con salvataggio e valutazione rapida, poi la coda delle schede.
-- **GestionaleING – sera** (22:00): solo la coda delle schede.
-- Solo con l'utente connesso (nessuna password salvata), parte appena possibile se un orario è saltato, nessuna
-  riattivazione del PC dalla sospensione, nessun privilegio di amministratore, un giro alla volta (`logs/giro.lock`).
-- Log giornalieri in `logs/giro_<AAAAMMGG>_<giro>.log` (cancellati dopo 30 giorni) e riepilogo in
-  `logs/ultimo_giro_<giro>.json`, che il cruscotto mostra nel riquadro "Esecuzione automatica" (avviso rosso se il
-  giro del mattino manca da più di 26 ore).
+- **Giro del mattino** (06:00): LM Studio (`lms server start`, `lms load <MODELLO_LOCALE> --gpu max -y`), ricerca TED
+  di 7 giorni con salvataggio e valutazione rapida, poi la coda delle schede.
+- **Giro della sera** (22:00): solo la coda delle schede (la sera i modelli Flash rispondono meglio).
+- **Recupero**: se il giro del mattino di oggi non c'è (gestionale aperto dopo le 6), parte appena si apre; lo stesso
+  per la sera dopo le 22. Un giro fallito si riprova al massimo una volta l'ora.
+- Un giro alla volta (`logs/giro.lock`); log giornalieri in `logs/giro_<AAAAMMGG>_<giro>.log` (cancellati dopo 30
+  giorni); riepilogo in `logs/ultimo_giro_<giro>.json`; stato del pianificatore in `logs/pianificatore.json`.
+- Nel cruscotto, riquadro "Esecuzione automatica": pianificatore attivo o no, prossimo giro, ultimi giri con l'esito,
+  avviso rosso se il giro del mattino manca da più di 26 ore.
+- Un giro a mano: `powershell -ExecutionPolicy Bypass -File automazione\giro.ps1 -Giro sera` (il Bypass vale solo
+  per quel processo).
+
+## Come cancellare tutto
+
+1. Chiudere la finestra del gestionale e cancellare la cartella **`GestionaleING`**: dentro ci sono codice, ambiente
+   Python (`.venv`), impostazioni e chiave API (`.cruscotto/`), log (`logs/`), PDF e file di collaudo.
+2. Fuori dalla cartella restano solo:
+   - il **progetto Supabase** (database, Irlanda): si elimina dalla dashboard di Supabase;
+   - i **modelli di LM Studio** in `%USERPROFILE%\.lmstudio` (se Paolo non li usa per altro), e LM Studio stesso;
+   - la **cache di pip** in `%LOCALAPPDATA%\pip\cache` (pacchetti scaricati per creare `.venv`, comune a tutti i
+     progetti Python: si può svuotare con `pip cache purge`).
+3. Docker Desktop e WSL, attivati all'inizio del progetto per un tentativo poi abbandonato, li gestisce Paolo con il PM.

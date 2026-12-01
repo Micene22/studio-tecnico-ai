@@ -1,13 +1,11 @@
-"""Stato dell'esecuzione automatica (compito 7) per il cruscotto: attività pianificate e ultimi giri.
+"""Stato dell'esecuzione automatica per il cruscotto (compito 7, senza modifiche al sistema).
 
-- Attività: lette con PowerShell (Get-ScheduledTask/Get-ScheduledTaskInfo), come "schtasks /query" ma con campi non
-  tradotti nella lingua di Windows.
-- Ultimi giri: logs/ultimo_giro_<mattina|sera>.json scritti da automazione/giro.ps1.
+- Pianificatore interno: logs/pianificatore.json, scritto da gare/pianificatore.py (attivo se il battito è recente).
+- Ultimi giri: logs/ultimo_giro_<mattina|sera>.json, scritti da automazione/giro.ps1.
 - Avviso in rosso se l'ultimo giro del mattino manca da più di 26 ore.
+Tutto dentro CodeMVP/logs: nessuna Utilità di pianificazione, servizio o registro di Windows.
 """
 import json
-import re
-import subprocess
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -15,31 +13,8 @@ from pathlib import Path
 from gare.percorsi import CARTELLA_PROGETTO
 
 CARTELLA_LOGS = CARTELLA_PROGETTO / "logs"
-PREFISSO = "GestionaleING"
 ORE_MASSIME_MATTINA = 26
-
-_COMANDO = (
-    "[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
-    "Get-ScheduledTask -TaskName '{prefisso} – *' -ErrorAction SilentlyContinue | ForEach-Object {{ "
-    "$i = Get-ScheduledTaskInfo -InputObject $_; [pscustomobject]@{{ nome = $_.TaskName; stato = \"$($_.State)\"; "
-    "prossima = if ($i.NextRunTime) {{ $i.NextRunTime.ToString('s') }} else {{ '' }}; "
-    "ultima = if ($i.LastRunTime -and $i.LastRunTime.Year -gt 2000) {{ $i.LastRunTime.ToString('s') }} else {{ '' }}; "
-    "risultato = $i.LastTaskResult }} }} | ConvertTo-Json -Compress"
-)
-
-
-@dataclass
-class Attivita:
-    nome: str
-    stato: str               # Ready | Running | Disabled ...
-    prossima: datetime | None
-    ultima: datetime | None
-    risultato: int | None    # 0 = riuscita; 267011 = mai eseguita
-
-    @property
-    def giro(self) -> str:
-        """'GestionaleING – mattina' -> 'mattina' (anche se il trattino lungo arriva come '-')."""
-        return re.split(r"\s[–-]\s", self.nome)[-1].strip()
+BATTITO_MASSIMO = timedelta(minutes=3)
 
 
 def _data(testo: str | None) -> datetime | None:
@@ -49,26 +24,26 @@ def _data(testo: str | None) -> datetime | None:
         return None
 
 
-def leggi_attivita_json(testo: str) -> list[Attivita]:
-    """Uscita JSON di PowerShell -> attività (un oggetto o un elenco)."""
-    if not testo.strip():
-        return []
-    dati = json.loads(testo)
-    if isinstance(dati, dict):
-        dati = [dati]
-    return [Attivita(d["nome"], d.get("stato", ""), _data(d.get("prossima")), _data(d.get("ultima")),
-                     d.get("risultato")) for d in dati]
+@dataclass
+class StatoPianificatore:
+    attivo: bool
+    battito: datetime | None = None
+    in_corso: str | None = None
+    prossimo: str | None = None
+    prossimo_alle: datetime | None = None
 
 
-def leggi_attivita(prefisso: str = PREFISSO) -> tuple[list[Attivita], str | None]:
-    """(attività, errore). Nessuna eccezione: il cruscotto non deve mai fermarsi per questo."""
+def leggi_stato_pianificatore(file: Path | None = None, ora: datetime | None = None) -> StatoPianificatore:
+    """Attivo se il pianificatore ha battuto negli ultimi 3 minuti (chiusa la finestra, il battito si ferma)."""
+    file = file or CARTELLA_LOGS / "pianificatore.json"
+    ora = ora or datetime.now()
     try:
-        r = subprocess.run(["powershell.exe", "-NoProfile", "-Command", _COMANDO.format(prefisso=prefisso)],
-                           capture_output=True, text=True, encoding="utf-8", timeout=20,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return leggi_attivita_json(r.stdout), None
-    except Exception as e:
-        return [], f"{type(e).__name__}: {e}"
+        d = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return StatoPianificatore(False)
+    battito = _data(d.get("battito"))
+    attivo = battito is not None and ora - battito <= BATTITO_MASSIMO
+    return StatoPianificatore(attivo, battito, d.get("in_corso"), d.get("prossimo"), _data(d.get("prossimo_alle")))
 
 
 @dataclass
@@ -81,7 +56,8 @@ class UltimoGiro:
     log: str
 
 
-def leggi_ultimi_giri(cartella: Path = CARTELLA_LOGS) -> dict[str, UltimoGiro]:
+def leggi_ultimi_giri(cartella: Path | None = None) -> dict[str, UltimoGiro]:
+    cartella = cartella or CARTELLA_LOGS
     giri = {}
     for giro in ("mattina", "sera"):
         f = cartella / f"ultimo_giro_{giro}.json"
@@ -101,9 +77,9 @@ def avviso_mattina(giri: dict[str, UltimoGiro], ora: datetime | None = None) -> 
     ora = ora or datetime.now()
     mattina = giri.get("mattina")
     if mattina is None or mattina.inizio is None:
-        return "Il giro del mattino non risulta mai eseguito: installare le attività o controllare la pianificazione."
+        return "Il giro del mattino non risulta mai eseguito: aprire il gestionale con Avvia_gestionale.bat."
     if ora - mattina.inizio > timedelta(hours=ORE_MASSIME_MATTINA):
         ore = int((ora - mattina.inizio).total_seconds() // 3600)
-        return (f"Il giro del mattino manca da {ore} ore (ultimo: {mattina.inizio:%d/%m %H:%M}): "
-                "il PC era spento o l'attività non è partita.")
+        return (f"Il giro del mattino manca da {ore} ore (ultimo: {mattina.inizio:%d/%m %H:%M}): il gestionale "
+                "non era aperto. Aprendolo con Avvia_gestionale.bat il giro parte subito.")
     return None
