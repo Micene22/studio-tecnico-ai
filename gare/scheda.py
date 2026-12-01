@@ -29,6 +29,9 @@ from gare.scheda_gara import SchedaGara, schema_json, tutte_le_fonti
 
 CARTELLA_PROGETTO = Path(__file__).parent.parent
 VERSIONE_PROMPT = "scheda_v2"  # v2: requisiti per lotto, voci accessorie, termini relativi, unico servizio
+# Versioni del prompt con lo stesso schema (requisiti per lotto): le accettano requisiti e cruscotto.
+# scheda_v3 (pronta, non ancora attiva): elenca TUTTE le figure professionali, una per voce (es. il geologo di 795324).
+VERSIONI_CON_LOTTI = ("scheda_v2", "scheda_v3")
 COMPITO = Compito.SCHEDA_DISCIPLINARE
 
 

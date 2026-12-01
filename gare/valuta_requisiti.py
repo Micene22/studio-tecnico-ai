@@ -20,7 +20,7 @@ from gare.requisiti import DA_VERIFICARE, NON_SODDISFATTO, SODDISFATTO, EsitoLot
 from gare.scheda_gara import SchedaGara
 
 CARTELLA_PROGETTO = Path(__file__).parent.parent
-VERSIONE_SCHEDA = "scheda_v2"
+from gare.scheda import VERSIONI_CON_LOTTI  # noqa: E402
 SEGNI = {SODDISFATTO: "🟢", NON_SODDISFATTO: "🔴", DA_VERIFICARE: "🟡"}
 
 
@@ -100,10 +100,11 @@ def main():
             dati = leggi_schede_ultime(conn).get(riga[0])
             scheda_id = conn.execute(
                 "SELECT s.id FROM schede_gara s JOIN bandi b ON b.id = s.bando_id WHERE b.id_procedura = %s"
-                " AND s.stato = 'completa' AND s.versione_prompt = %s ORDER BY s.id DESC LIMIT 1",
-                (riga[0], VERSIONE_SCHEDA)).fetchone()
-            if dati is None or dati["versione_prompt"] != VERSIONE_SCHEDA or scheda_id is None:
-                sys.exit(f"ERRORE: serve una scheda {VERSIONE_SCHEDA} per {args.id_fonte} (python -m gare.scheda ...)")
+                " AND s.stato = 'completa' AND s.versione_prompt = ANY(%s) ORDER BY s.id DESC LIMIT 1",
+                (riga[0], list(VERSIONI_CON_LOTTI))).fetchone()
+            if dati is None or dati["versione_prompt"] not in VERSIONI_CON_LOTTI or scheda_id is None:
+                sys.exit(f"ERRORE: serve una scheda con i requisiti per lotto ({', '.join(VERSIONI_CON_LOTTI)}) "
+                         f"per {args.id_fonte} (python -m gare.scheda ...)")
             anno = riga[2].year if riga[2] else time.localtime().tm_year
             esiti = confronta(SchedaGara.model_validate(dati["scheda"]), cv, anno, Equivalenze.da_file(),
                               qualita=dati.get("qualita") or "piena")
