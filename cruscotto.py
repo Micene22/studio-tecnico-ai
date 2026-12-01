@@ -457,6 +457,16 @@ with scheda_risultati:
                 for a in evidenza:  # il sistema sa quando non sa: in evidenza
                     st.error(f"**{a}**", icon="⚠️")
                 k = dati_scheda.get("calcoli") or {}
+                if dati_scheda.get("qualita") == "ridotta":
+                    st.warning("**Scheda di qualità ridotta (modello di ripiego): verificare i dati per lotto.**",
+                               icon="⚠️")
+                    if st.button("Rifai con il modello principale", key=f"rifai_{g.id_procedura}", width="stretch"):
+                        from gare.coda_schede import rimetti_in_coda
+                        from gare.db_schede import ArchivioSchede
+                        with connetti() as conn:
+                            st.session_state["msg_coda"] = rimetti_in_coda(ArchivioSchede(conn), g.id_fonte)
+                    if msg := st.session_state.pop("msg_coda", None):
+                        st.info(f"{msg}. La coda la elabora `python -m gare.coda_schede` (Flash con attese lunghe).")
                 st.caption(f"{dati_scheda['modello']} · prompt {dati_scheda['versione_prompt']} · "
                            f"citazioni non verificate: {dati_scheda['non_verificate']}"
                            + (" · fatta su una versione precedente dell'avviso"

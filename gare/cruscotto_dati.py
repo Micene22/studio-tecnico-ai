@@ -419,12 +419,12 @@ def leggi_schede_ultime(conn) -> dict[str, dict]:
         return {}
     righe = conn.execute(
         "SELECT DISTINCT ON (b.fonte, b.id_procedura) b.id_procedura, s.bando_id, s.modello, s.versione_prompt,"
-        " s.scheda, s.calcoli, s.citazioni_non_verificate, s.creato, s.id, b.data_pubblicazione"
+        " s.scheda, s.calcoli, s.citazioni_non_verificate, s.creato, s.id, b.data_pubblicazione, s.qualita"
         " FROM schede_gara s JOIN bandi b ON b.id = s.bando_id WHERE s.stato = 'completa'"
         " ORDER BY b.fonte, b.id_procedura, s.id DESC").fetchall()
     schede = {r[0]: {"bando_id": r[1], "modello": r[2], "versione_prompt": r[3], "scheda": r[4], "calcoli": r[5],
                      "non_verificate": r[6], "creato": r[7], "scheda_id": r[8], "data_pubblicazione": r[9],
-                     "sintesi": None} for r in righe}
+                     "sintesi": None, "qualita": r[10]} for r in righe}
     if schede and conn.execute("SELECT to_regclass('public.sintesi_requisiti')").fetchone()[0] is not None:
         for scheda_id, stato, testo, impronta, profilo in conn.execute(
                 "SELECT DISTINCT ON (scheda_id) scheda_id, stato, testo, impronta_profilo, profilo"

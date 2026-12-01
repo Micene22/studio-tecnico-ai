@@ -238,10 +238,10 @@ class ArchivioFinto:
         return len(self.chiamate)
 
     def salva_scheda(self, bando_id, chiave, modello, versione, stato, *, scheda=None, calcoli=None,
-                     verifiche=None, chiamata_id=None, errore=None):
+                     verifiche=None, chiamata_id=None, errore=None, qualita="piena"):
         self.schede.append({"bando_id": bando_id, "chiave": chiave, "modello": modello, "versione": versione,
                             "stato": stato, "scheda": scheda, "calcoli": calcoli, "verifiche": verifiche,
-                            "errore": errore})
+                            "errore": errore, "qualita": qualita})
 
 
 def esegui(archivio, client, documenti, **kw):

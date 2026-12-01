@@ -109,7 +109,8 @@ def registra_tentativi_falliti(archivio, client, modello, versione_prompt, bando
 def prepara_scheda(archivio, client: ClientLLM, id_fonte: str, documenti: list[Documento], *,
                    profilo_hardware: str, tetti: Tetti, prezzo: Prezzo,
                    max_token_uscita: int, forza: bool = False,
-                   versione_prompt: str = VERSIONE_PROMPT, una_chiamata: bool = False) -> EsitoScheda:
+                   versione_prompt: str = VERSIONE_PROMPT, una_chiamata: bool = False,
+                   qualita: str = "piena") -> EsitoScheda:
     """una_chiamata: niente conteggio dei token via API (stima locale) e niente secondo tentativo sulla
     validazione: per quando la quota giornaliera del modello è quasi finita."""
     riservato = any(d.riservato for d in documenti)
@@ -227,7 +228,7 @@ def prepara_scheda(archivio, client: ClientLLM, id_fonte: str, documenti: list[D
         if forza:
             archivio.sostituisci_schede(bando_id, chiave, modello, versione_prompt)
         esito.modello = usato
-        archivio.salva_scheda(bando_id, chiave, usato, versione_prompt, "completa", scheda=scheda,
+        archivio.salva_scheda(bando_id, chiave, usato, versione_prompt, "completa", qualita=qualita, scheda=scheda,
                               calcoli=esito.calcoli, verifiche=esito.verifiche, chiamata_id=chiamata_id)
     esito.stato = "completa"
     esito.messaggio = (f"Scheda completa: {len(esito.verifiche)} dati, "

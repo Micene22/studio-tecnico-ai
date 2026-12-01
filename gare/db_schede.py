@@ -118,15 +118,70 @@ class ArchivioSchede:
 
     def salva_scheda(self, bando_id: int, chiave: str, modello: str, versione_prompt: str, stato: str, *,
                      scheda: SchedaGara | None = None, calcoli: Calcoli | None = None, verifiche=None,
-                     chiamata_id: int | None = None, errore: str | None = None) -> int:
+                     chiamata_id: int | None = None, errore: str | None = None, qualita: str = "piena") -> int:
         non_verificate = sum(v.stato not in VERIFICATE for v in verifiche) if verifiche is not None else None
         return self.conn.execute(
             "INSERT INTO schede_gara (bando_id, chiave_documenti, modello, versione_prompt, stato, scheda, calcoli,"
-            " verifiche, citazioni_non_verificate, chiamata_id, errore)"
-            " VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s, %s, %s) RETURNING id",
+            " verifiche, citazioni_non_verificate, chiamata_id, errore, qualita)"
+            " VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s, %s, %s, %s) RETURNING id",
             (bando_id, chiave, modello, versione_prompt, stato,
              scheda.model_dump_json() if scheda else None,
              calcoli.model_dump_json() if calcoli else None,
              _json([asdict(v) for v in verifiche]) if verifiche is not None else None,
-             non_verificate, chiamata_id, errore),
+             non_verificate, chiamata_id, errore, qualita),
         ).fetchone()[0]
+
+    def sostituisci_ridotte(self, bando_id: int, chiave: str) -> int:
+        """Una scheda di qualità piena sostituisce quelle ridotte per gli stessi documenti (restano nello storico)."""
+        return self.conn.execute(
+            "UPDATE schede_gara SET stato = 'sostituita' WHERE bando_id = %s AND chiave_documenti = %s"
+            " AND stato = 'completa' AND qualita = 'ridotta'", (bando_id, chiave)).rowcount
+
+    # ------------------------------------------------------------ coda delle schede (migrazione 008)
+
+    def documenti_per_id(self, ids: list[int]) -> list[Documento]:
+        """Documenti già caricati, nell'ordine dato (A, B, ...), ricostruiti dal testo salvato."""
+        righe = {r[0]: r for r in self.conn.execute(
+            "SELECT id, nome_file, hash, testo_pagine, riservato FROM documenti WHERE id = ANY(%s)", (ids,)).fetchall()}
+        return [Documento(lettera=chr(ord("A") + i), nome=righe[d][1], hash=righe[d][2], pagine=list(righe[d][3]),
+                          riservato=righe[d][4]) for i, d in enumerate(ids) if d in righe]
+
+    def documenti_della_scheda(self, bando_id: int, chiave: str) -> list[int]:
+        """Gli id dei documenti di una scheda, dall'impronta: nell'ordine in cui erano stati caricati."""
+        hash_ = chiave.split("+")
+        righe = self.conn.execute("SELECT id, hash FROM documenti WHERE bando_id = %s AND hash = ANY(%s) ORDER BY id",
+                                  (bando_id, hash_)).fetchall()
+        return [r[0] for r in righe]
+
+    def accoda(self, bando_id: int, documenti_ids: list[int], motivo: str = "") -> int | None:
+        """Mette in coda; None se c'è già una richiesta aperta per gli stessi documenti."""
+        r = self.conn.execute(
+            "INSERT INTO coda_schede (bando_id, documenti_ids, motivo) VALUES (%s, %s, %s)"
+            " ON CONFLICT (bando_id, documenti_ids) WHERE stato = 'in_attesa' DO NOTHING RETURNING id",
+            (bando_id, documenti_ids, motivo)).fetchone()
+        return r[0] if r else None
+
+    def in_coda(self) -> list[dict]:
+        righe = self.conn.execute(
+            "SELECT q.id, q.bando_id, b.id_fonte, q.documenti_ids, q.motivo, q.tentativi FROM coda_schede q"
+            " JOIN bandi b ON b.id = q.bando_id WHERE q.stato = 'in_attesa' ORDER BY q.creato").fetchall()
+        return [{"id": r[0], "bando_id": r[1], "id_fonte": r[2], "documenti_ids": list(r[3]), "motivo": r[4],
+                 "tentativi": r[5]} for r in righe]
+
+    def aggiorna_coda(self, coda_id: int, *, stato: str | None = None, qualita: str | None = None,
+                      scheda_id: int | None = None, errore: str | None = None, tentativo: bool = False) -> None:
+        self.conn.execute(
+            "UPDATE coda_schede SET stato = COALESCE(%s, stato), qualita = COALESCE(%s, qualita),"
+            " scheda_id = COALESCE(%s, scheda_id), ultimo_errore = COALESCE(%s, ultimo_errore),"
+            " tentativi = tentativi + %s, aggiornato = now() WHERE id = %s",
+            (stato, qualita, scheda_id, errore, 1 if tentativo else 0, coda_id))
+
+    def richieste_dal(self, modello: str, inizio) -> int:
+        """Richieste registrate per un modello da un istante (anche quelle fallite: Google le conta)."""
+        return self.conn.execute("SELECT COUNT(*) FROM chiamate_api WHERE modello = %s AND creato >= %s",
+                                 (modello, inizio)).fetchone()[0]
+
+    def ultima_scheda_id(self, bando_id: int, chiave: str, modello: str) -> int | None:
+        r = self.conn.execute("SELECT id FROM schede_gara WHERE bando_id = %s AND chiave_documenti = %s AND modello = %s"
+                              " AND stato = 'completa' ORDER BY id DESC LIMIT 1", (bando_id, chiave, modello)).fetchone()
+        return r[0] if r else None
