@@ -118,6 +118,7 @@ def main():
     testo = in_markdown(bando[1], riga[1], percorso.name, esiti, sintesi)
     uscita = file_collaudo(f"requisiti_{bando[1]}.md")
     uscita.write_text(testo, encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # console Windows (cp1252) e simboli 🟢🟡🔴
     print(testo)
     print(f"Salvato in {uscita}")
 
