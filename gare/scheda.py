@@ -28,9 +28,9 @@ from gare.router_llm import Compito, Dove, RiservatoSenzaLocale, scegli
 from gare.scheda_gara import SchedaGara, schema_json, tutte_le_fonti
 
 CARTELLA_PROGETTO = Path(__file__).parent.parent
-VERSIONE_PROMPT = "scheda_v2"  # v2: requisiti per lotto, voci accessorie, termini relativi, unico servizio
+VERSIONE_PROMPT = "scheda_v3"  # v3 = v2 + tutte le figure professionali, una per voce (attiva dal 01/12/2026)
 # Versioni del prompt con lo stesso schema (requisiti per lotto): le accettano requisiti e cruscotto.
-# scheda_v3 (pronta, non ancora attiva): elenca TUTTE le figure professionali, una per voce (es. il geologo di 795324).
+# scheda_v3 (attiva): elenca TUTTE le figure professionali, una per voce (es. il geologo di 795324); le v2 restano valide.
 VERSIONI_CON_LOTTI = ("scheda_v2", "scheda_v3")
 COMPITO = Compito.SCHEDA_DISCIPLINARE
 
@@ -250,7 +250,7 @@ def riverifica(archivio, id_fonte: str, documenti: list[Documento]) -> EsitoSche
     if bando is None:
         raise SchedaNonPossibile(f"Il bando {id_fonte} non è nel database.")
     bando_id, id_corrente = bando
-    salvata = archivio.ultima_scheda(bando_id, chiave_documenti(documenti), VERSIONE_PROMPT)
+    salvata = archivio.ultima_scheda(bando_id, chiave_documenti(documenti), VERSIONI_CON_LOTTI)
     if salvata is None:
         raise SchedaNonPossibile(f"Nessuna scheda completa per {id_corrente} con questi documenti: niente da riverificare.")
     esito = EsitoScheda("completa", bando_id, id_corrente, scheda=salvata["scheda"], modello=salvata["modello"])

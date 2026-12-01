@@ -53,14 +53,14 @@ class ArchivioSchede:
         return {"scheda": SchedaGara.model_validate(riga[0]), "calcoli": Calcoli.model_validate(riga[1]),
                 "verifiche": [Verifica(**v) for v in riga[2]]}
 
-    def ultima_scheda(self, bando_id: int, chiave: str, versione_prompt: str | None = None) -> dict | None:
+    def ultima_scheda(self, bando_id: int, chiave: str, versioni: tuple[str, ...] | None = None) -> dict | None:
         """L'ultima scheda completa per questi documenti, con il costo della sua chiamata (per --riverifica)."""
         r = self.conn.execute(
             "SELECT s.id, s.modello, s.scheda, c.token_ingresso, c.token_uscita, c.token_ragionamento, c.costo_usd,"
             " c.costo_eur, c.secondi FROM schede_gara s LEFT JOIN chiamate_api c ON c.id = s.chiamata_id"
             " WHERE s.bando_id = %s AND s.chiave_documenti = %s AND s.stato = 'completa'"
-            " AND (%s::text IS NULL OR s.versione_prompt = %s) ORDER BY s.id DESC LIMIT 1",
-            (bando_id, chiave, versione_prompt, versione_prompt)).fetchone()
+            " AND (%s::text[] IS NULL OR s.versione_prompt = ANY(%s)) ORDER BY s.id DESC LIMIT 1",
+            (bando_id, chiave, list(versioni) if versioni else None, list(versioni) if versioni else None)).fetchone()
         if r is None:
             return None
         return {"id": r[0], "modello": r[1], "scheda": SchedaGara.model_validate(r[2]),
