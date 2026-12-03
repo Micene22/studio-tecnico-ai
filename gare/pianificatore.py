@@ -103,6 +103,10 @@ def lancia_giro(giro: str, aggiorna_battito) -> int:
 
 
 def main():
+    from gare.demo import attiva
+    if attiva():
+        print("Modalità demo attiva (MODALITA_DEMO): nessun giro automatico.")
+        return
     CARTELLA_LOGS.mkdir(exist_ok=True)
     if not _blocco_libero():
         print("Pianificatore già attivo in un'altra finestra: esco.")

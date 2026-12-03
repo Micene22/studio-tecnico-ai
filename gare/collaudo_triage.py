@@ -1,4 +1,4 @@
-"""Collaudo della valutazione rapida: confronta il modello con il giudizio di Paolo su bandi reali.
+"""Collaudo della valutazione rapida: confronta il modello con il giudizio di una persona su bandi reali.
 
 Uso:  python -m gare.collaudo_triage collaudo/triage_esempio.csv [--obiettivo 18]
 
@@ -67,7 +67,7 @@ def _si_no(valore: bool) -> str:
 
 def stampa_tabella(righe: list[Riga], obiettivo: int) -> int:
     """Stampa la tabella e restituisce il numero di accordi."""
-    print(f"{'':2} {'bando':<12} {'Paolo':<6} {'AI':<6} {'conf.':<6} {'sec.':>5}  motivo del modello / problema")
+    print(f"{'':2} {'bando':<12} {'Persona':<7} {'AI':<6} {'conf.':<6} {'sec.':>5}  motivo del modello / problema")
     for r in righe:
         if r.bando is None:
             ai, conf, sec, testo = "-", "-", "", "bando non trovato su TED"
@@ -77,7 +77,7 @@ def stampa_tabella(righe: list[Riga], obiettivo: int) -> int:
             v = r.esito.valutazione
             ai, conf, sec, testo = _si_no(v.pertinente), v.confidenza, f"{r.esito.secondi:.1f}", v.motivo
         segno = "✔" if r.accordo else "✘"
-        print(f"{segno:2} {r.giudizio.id_fonte:<12} {_si_no(r.giudizio.pertinente):<6} {ai:<6} {conf:<6} {sec:>5}  {testo[:90]}")
+        print(f"{segno:2} {r.giudizio.id_fonte:<12} {_si_no(r.giudizio.pertinente):<7} {ai:<6} {conf:<6} {sec:>5}  {testo[:90]}")
 
     accordi = sum(r.accordo for r in righe)
     print(f"\nAccordo: {accordi}/{len(righe)} (obiettivo almeno {obiettivo}) -> {'SUPERATO' if accordi >= obiettivo else 'NON superato'}")
@@ -88,12 +88,12 @@ def stampa_tabella(righe: list[Riga], obiettivo: int) -> int:
             titolo = r.bando.titolo[:100] if r.bando else "(non trovato)"
             print(f"  {r.giudizio.id_fonte}: {titolo}")
             if r.giudizio.note:
-                print(f"     nota di Paolo: {r.giudizio.note}")
+                print(f"     nota della persona: {r.giudizio.note}")
     return accordi
 
 
 def main():
-    argomenti = argparse.ArgumentParser(description="Collaudo della valutazione rapida contro il giudizio di Paolo")
+    argomenti = argparse.ArgumentParser(description="Collaudo della valutazione rapida contro il giudizio di una persona")
     argomenti.add_argument("file", help="CSV id_fonte;giudizio;note")
     argomenti.add_argument("--obiettivo", type=int, default=18)
     a = argomenti.parse_args()

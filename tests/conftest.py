@@ -14,3 +14,9 @@ def segreti_isolati(tmp_path, monkeypatch):
 
     monkeypatch.setattr(segreti, "FILE_SEGRETI", tmp_path / "segreti.json")
     monkeypatch.setattr(segreti, "_keyring", lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def senza_modalita_demo(monkeypatch):
+    """La modalità demo si accende solo nei test che la provano (una MODALITA_DEMO=1 nel .env non conta)."""
+    monkeypatch.setenv("MODALITA_DEMO", "")

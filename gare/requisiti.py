@@ -1,9 +1,9 @@
 """Requisiti dello studio contro requisiti della gara, PER LOTTO. I numeri e i confronti li fa il codice.
 
 Esito di ogni requisito: soddisfatto / non_soddisfatto / da_verificare, con la cifra mancante.
-Principio (decisione di Paolo): nel dubbio "da verificare", MAI "non soddisfatto" — zero gare buone perse.
+Principio di progetto: nel dubbio "da verificare", MAI "non soddisfatto" — zero gare buone perse.
 
-Regole (risposte del PM del 30/11/2026, "da verificare" finché Paolo non le conferma):
+Regole (risposte del PM del 30/11/2026, "da verificare" finché il titolare non le conferma):
 - equivalenze: stessa categoria e grado G pari o superiore (equivalenze_opere.toml); IA e IB separati: un servizio IB
   per un IA (o viceversa) rende il requisito "da verificare"; se il disciplinare ha una sua regola, vale quella
   (qui: soddisfatto solo con lo stesso ID, altrimenti "da verificare");

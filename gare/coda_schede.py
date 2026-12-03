@@ -6,7 +6,7 @@ Uso:
   python -m gare.coda_schede --rifai <id>              rimette in coda l'ultima scheda (es. di qualità ridotta)
   python -m gare.coda_schede --elenco                  mostra la coda e le richieste usate oggi per modello
 
-Regole (decisione di Paolo: nessuna spesa):
+Regole (decisione di progetto: nessuna spesa):
 - prima i modelli principali (Flash: 3.6, poi 3.8), una richiesta per scheda e per modello a ogni giro;
 - se tutti danno 503 ("high demand"), attese lunghe tra i giri (5, 10, 20 minuti) per al massimo un'ora;
 - su 429 (quota) quel modello si ferma per il resto della giornata;

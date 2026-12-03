@@ -83,7 +83,7 @@ def storico(conn, fonte: str, id_procedura: str) -> list[Decisione]:
 
 def correnti(conn) -> dict[str, Decisione]:
     """id_procedura -> ultima decisione (la decisione valida oggi)."""
-    if conn.execute("SELECT to_regclass('public.decisioni')").fetchone()[0] is None:
+    if conn.execute("SELECT to_regclass('decisioni')").fetchone()[0] is None:
         return {}
     righe = conn.execute(f"SELECT DISTINCT ON (fonte, id_procedura) {_COLONNE} FROM decisioni"
                          " ORDER BY fonte, id_procedura, creato DESC, id DESC").fetchall()

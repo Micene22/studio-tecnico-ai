@@ -1,0 +1,172 @@
+"""Dati demo stabili (compito 8): una dozzina di gare TED reali, le schede Flash, le sintesi e alcune decisioni.
+
+    python -m gare.carica_demo              crea (o ricrea) lo schema "demo" e lo riempie da demo/dati_demo.json
+    python -m gare.carica_demo --esporta    rigenera demo/dati_demo.json dallo schema "public" (dati veri)
+
+Il caricamento non legge "public" e non chiama né Gemini né TED: basta un database Postgres vuoto (anche un
+altro progetto Supabase) con DATABASE_URL e DB_PASSWORD nel .env. Le gare TED sono avvisi pubblici; il profilo
+è quello di uno studio fittizio; le decisioni sono di esempio (chi = "Demo"). Non si esportano i testi dei PDF.
+"""
+import argparse
+import json
+import sys
+from datetime import date, datetime
+from decimal import Decimal
+
+from gare.db import applica_migrazioni, connetti
+from gare.demo import FILE_DATI, PROFILO_DEMO, SCHEMA_DEMO
+
+DATA_DEMO = "2026-12-01"
+# gare della demo (id_fonte; si prendono tutte le versioni della procedura)
+GARE = [
+    # passano il filtro del profilo
+    "826901-2026", "772800-2026", "784663-2026", "825951-2026", "813274-2026", "795337-2026", "795324-2026",
+    "825318-2026",
+    # hanno la scheda del disciplinare con i requisiti (gemini-3.6-flash, qualità piena)
+    "766723-2026", "771601-2026",
+    # scartate dal filtro, per mostrare il motivo
+    "758845-2026", "790939-2026", "812533-2026",
+]
+DECISIONI = [  # (id_fonte, decisione, motivo_scarto, nota, creato)
+    ("795324-2026", "partecipo", None, "Requisiti coperti dallo studio: preparare la documentazione.",
+     "2026-11-28T10:15:00+01:00"),
+    ("772800-2026", "da_approfondire", None, "Leggere il disciplinare: importo e servizi di punta.",
+     "2026-11-28T10:20:00+01:00"),
+    ("826901-2026", "da_approfondire", None, "Chiedere chiarimenti sul sopralluogo.", "2026-11-30T09:05:00+01:00"),
+    ("766723-2026", "scarto", "requisiti", "Servizi di punta da 5 milioni: nessuno nel profilo.",
+     "2026-11-30T09:40:00+01:00"),
+]
+# ordine di inserimento (chiavi esterne) e colonne non copiate
+TABELLE = ["esecuzioni", "bandi", "esiti_filtro", "valutazioni_triage", "chiamate_api", "schede_gara",
+           "sintesi_requisiti", "decisioni"]
+
+
+# ---------------------------------------------------------------- conversione (testata senza database)
+
+def a_json(valore):
+    if isinstance(valore, (datetime, date)):
+        return valore.isoformat()
+    if isinstance(valore, Decimal):
+        return str(valore)
+    if isinstance(valore, list):
+        return [a_json(v) for v in valore]
+    return valore
+
+
+def da_json(valore, tipo: str):
+    """tipo: udt_name di information_schema ('date', 'timestamptz', 'jsonb', 'numeric', '_numeric', '_text'...)."""
+    from psycopg.types.json import Jsonb
+
+    if valore is None:
+        return None
+    if tipo == "date":
+        return date.fromisoformat(valore)
+    if tipo == "timestamptz":
+        return datetime.fromisoformat(valore)
+    if tipo == "jsonb":
+        return Jsonb(valore)
+    if tipo == "numeric":
+        return Decimal(valore)
+    if tipo == "_numeric":   # importi_lotti
+        return [Decimal(v) for v in valore]
+    return valore
+
+
+# ---------------------------------------------------------------- esportazione da public
+
+def _righe(conn, sql: str, parametri=()) -> list[dict]:
+    cur = conn.execute(sql, parametri)
+    nomi = [c.name for c in cur.description]
+    return [{n: a_json(v) for n, v in zip(nomi, r)} for r in cur.fetchall()]
+
+
+def esporta(conn) -> dict:
+    conn.execute("SET search_path TO public")
+    procedure = [r[0] for r in conn.execute(
+        "SELECT DISTINCT id_procedura FROM bandi WHERE id_fonte = ANY(%s)", (GARE,)).fetchall()]
+    bandi = _righe(conn, "SELECT * FROM bandi WHERE id_procedura = ANY(%s) ORDER BY id", (procedure,))
+    ids = [b["id"] for b in bandi]
+    esiti = _righe(conn, "SELECT * FROM esiti_filtro WHERE bando_id = ANY(%s) ORDER BY id", (ids,))
+    triage = _righe(conn, "SELECT * FROM valutazioni_triage WHERE bando_id = ANY(%s) ORDER BY id", (ids,))
+    schede = _righe(conn, "SELECT * FROM schede_gara WHERE bando_id = ANY(%s) AND stato = 'completa' ORDER BY id",
+                    (ids,))
+    sintesi = _righe(conn, "SELECT * FROM sintesi_requisiti WHERE scheda_id = ANY(%s) ORDER BY id",
+                     ([s["id"] for s in schede],))
+    # il profilo demo è la copia di collaudo/profilo_demo_studio.toml senza il commento interno: stessa sostanza
+    from gare.percorsi import CARTELLA_COLLAUDO
+    from gare.valuta_requisiti import impronta_file
+    originale = CARTELLA_COLLAUDO / "profilo_demo_studio.toml"
+    if originale.exists():
+        for s in sintesi:
+            if s["impronta_profilo"] == impronta_file(originale):
+                s["impronta_profilo"] = impronta_file(PROFILO_DEMO)
+    chiamate_ids = {x["chiamata_id"] for x in schede + sintesi if x.get("chiamata_id")}
+    chiamate = _righe(conn, "SELECT * FROM chiamate_api WHERE id = ANY(%s) ORDER BY id", (list(chiamate_ids),))
+    for c in chiamate:
+        if c["bando_id"] not in ids:
+            c["bando_id"] = None
+    esecuzioni_ids = {e["esecuzione_id"] for e in esiti} | {t["esecuzione_id"] for t in triage if t["esecuzione_id"]}
+    esecuzioni = _righe(conn, "SELECT * FROM esecuzioni WHERE id = ANY(%s) ORDER BY id", (list(esecuzioni_ids),))
+
+    per_fonte = {b["id_fonte"]: b for b in bandi}
+    decisioni = [{"id": i, "fonte": "TED", "id_procedura": per_fonte[f]["id_procedura"], "bando_id": per_fonte[f]["id"],
+                  "decisione": d, "motivo_scarto": m, "nota": n, "chi": "Demo",
+                  "scadenza_alla_decisione": per_fonte[f]["scadenza"], "creato": c}
+                 for i, (f, d, m, n, c) in enumerate(DECISIONI, start=1)]
+    return {"data_demo": DATA_DEMO, "nota": "Avvisi TED pubblici; profilo fittizio; decisioni di esempio.",
+            "tabelle": {"esecuzioni": esecuzioni, "bandi": bandi, "esiti_filtro": esiti,
+                        "valutazioni_triage": triage, "chiamate_api": chiamate, "schede_gara": schede,
+                        "sintesi_requisiti": sintesi, "decisioni": decisioni}}
+
+
+# ---------------------------------------------------------------- caricamento nello schema demo
+
+def carica(conn, dati: dict, schema: str = SCHEMA_DEMO) -> dict[str, int]:
+    """Ricrea lo schema da zero (solo lo schema demo: mai public) e inserisce le righe con gli id originali."""
+    if schema == "public":
+        raise ValueError("lo schema public contiene i dati veri: la demo va in uno schema dedicato")
+    with conn.transaction():
+        conn.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+        conn.execute(f'CREATE SCHEMA "{schema}"')
+    conn.execute(f'SET search_path TO "{schema}"')
+    applica_migrazioni(conn)
+    conteggi = {}
+    with conn.transaction():
+        for tabella in TABELLE:
+            righe = dati["tabelle"].get(tabella, [])
+            tipi = dict(conn.execute(
+                "SELECT column_name, udt_name FROM information_schema.columns WHERE table_schema = %s"
+                " AND table_name = %s", (schema, tabella)).fetchall())
+            for riga in righe:
+                colonne = [c for c in riga if c in tipi]
+                valori = [da_json(riga[c], tipi[c]) for c in colonne]
+                conn.execute(
+                    f"INSERT INTO {tabella} ({', '.join(colonne)}) OVERRIDING SYSTEM VALUE "
+                    f"VALUES ({', '.join(['%s'] * len(colonne))})", valori)
+            if righe:  # le prossime righe (es. una decisione presa durante la demo) continuano dopo l'ultimo id
+                conn.execute(f"SELECT setval(pg_get_serial_sequence('{tabella}', 'id'), "
+                             f"(SELECT max(id) FROM {tabella}))")
+            conteggi[tabella] = len(righe)
+    return conteggi
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    parser = argparse.ArgumentParser(description="Dati demo stabili nello schema 'demo'")
+    parser.add_argument("--esporta", action="store_true", help="rigenera demo/dati_demo.json dai dati veri")
+    args = parser.parse_args()
+    with connetti(schema="public" if args.esporta else SCHEMA_DEMO) as conn:
+        if args.esporta:
+            dati = esporta(conn)
+            FILE_DATI.parent.mkdir(exist_ok=True)
+            FILE_DATI.write_text(json.dumps(dati, ensure_ascii=False, indent=1), encoding="utf-8")
+            print(f"Esportate {', '.join(f'{k}: {len(v)}' for k, v in dati['tabelle'].items())} → {FILE_DATI}")
+        else:
+            dati = json.loads(FILE_DATI.read_text(encoding="utf-8"))
+            conteggi = carica(conn, dati)
+            print(f"Schema '{SCHEMA_DEMO}' pronto: {', '.join(f'{k} {v}' for k, v in conteggi.items())}.")
+            print("Avvio della demo: Avvia_demo.bat (oppure MODALITA_DEMO=1 e il cruscotto).")
+
+
+if __name__ == "__main__":
+    main()

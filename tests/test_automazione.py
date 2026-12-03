@@ -85,7 +85,7 @@ def test_avviso_se_il_mattino_manca_da_piu_di_26_ore():
 # ---------------------------------------------------------------- nessuna modifica al sistema
 
 def test_nessun_comando_che_modifica_il_sistema():
-    """Regola di Paolo: niente Utilità di pianificazione, registro, servizi, avvio automatico, variabili di sistema."""
+    """Regola di progetto: niente Utilità di pianificazione, registro, servizi, avvio automatico, variabili di sistema."""
     vietati = re.compile(r"schtasks|Register-ScheduledTask|ScheduledTask|New-Service|sc\.exe|reg add|"
                          r"HKCU:|HKLM:|setx|SetEnvironmentVariable|\\Startup\\|shell:startup|Set-ExecutionPolicy",
                          re.IGNORECASE)

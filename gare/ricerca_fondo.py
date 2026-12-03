@@ -32,6 +32,8 @@ class Ricerca:
 
     def avvia(self, giorni: int = 7) -> bool:
         """False se una ricerca è già in corso."""
+        from gare.demo import vieta
+        vieta("la ricerca delle gare")
         if self.processo is not None and self.processo.poll() is None:
             return False
         self.log.parent.mkdir(exist_ok=True)

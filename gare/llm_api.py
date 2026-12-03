@@ -97,6 +97,8 @@ class ClientGemini:
                  ripiego: bool = True):
         from google import genai
 
+        from gare.demo import vieta
+        vieta("le chiamate a Gemini")
         self.config = config
         self.modello = config.modello
         self.attese = attese

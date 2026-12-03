@@ -11,7 +11,7 @@ import pandas as pd
 import streamlit as st
 
 from gare import cruscotto_dati as dati
-from gare import automazione, decisioni, impostazioni, segreti
+from gare import automazione, decisioni, demo, impostazioni, segreti
 from gare import scadenziario as scad
 from gare.cerca import euro
 from gare.riquadro_requisiti import riquadro_requisiti
@@ -29,7 +29,8 @@ div[data-testid="stMetricValue"] {font-size: 1.6rem;}
 </style>""", unsafe_allow_html=True)
 
 COLORI = {"verde": "#2e7d32", "giallo": "#b28704", "rosso": "#c62828"}
-OGGI = date.today()
+MODO_DEMO = demo.attiva()  # dati di esempio nello schema "demo", nessuna chiamata esterna (gare/demo.py)
+OGGI = demo.data_demo() if MODO_DEMO else date.today()
 
 
 # ---------------------------------------------------------------- dati (con cache breve)
@@ -45,6 +46,8 @@ def carica():
 
 @st.cache_resource(ttl=60, show_spinner=False)
 def semafori_lenti():
+    if MODO_DEMO:
+        return dati.stato_database(connetti), dati.Semaforo("LM Studio", "giallo", "Non usato nella demo")
     config = Configurazione.da_env()
     return dati.stato_database(connetti), dati.stato_lm_studio(config.url, config.modello)
 
@@ -99,6 +102,11 @@ except Exception as e:  # il cruscotto non deve mai mostrare un traceback
 
 st.title("Gare d'appalto")
 st.caption(f"Servizi di ingegneria e architettura · profilo: {profilo.nome} ({nome_profilo}) · {OGGI:%d/%m/%Y}")
+if MODO_DEMO:
+    st.markdown(f"<div style='background:#eef3fb;border-left:3px solid #4a76b8;padding:0.35rem 0.8rem;"
+                f"font-size:0.9rem;margin-bottom:0.6rem'><b>{demo.BANNER}</b> · situazione al {OGGI:%d/%m/%Y} · "
+                "avvisi TED pubblici, studio fittizio · nessuna chiamata ad API, TED o modello locale</div>",
+                unsafe_allow_html=True)
 if errore_db:
     st.error(errore_db)
 
@@ -106,124 +114,133 @@ principale, destra = st.columns([3, 1], gap="large")
 
 # ---------------------------------------------------------------- pannello a destra: chiavi API
 
+chiave, verificata = None, None
 with destra:
-    with st.container(border=True):
-        st.markdown("##### Chiavi API")
-        st.markdown("**Google Gemini**")
-        chiave = segreti.leggi_chiave("gemini")
-        verifica = st.session_state.get("verifica_gemini")  # (maschera, riuscita, messaggio, modelli)
-        verificata = verifica[1] if verifica and chiave and verifica[0] == segreti.maschera(chiave.valore) else None
-        if chiave:
-            dove = "file del progetto (.cruscotto)" if chiave.origine == "file" else "variabile d'ambiente"
-            st.markdown(f"Attuale: `{segreti.maschera(chiave.valore)}`  \n<small>{dove}</small>",
-                        unsafe_allow_html=True)
-        else:
-            st.markdown("Nessuna chiave salvata.")
-
-        def salva():
-            try:
-                segreti.salva_chiave(st.session_state.get("nuova_chiave", ""), "gemini")
-                st.session_state["msg_chiave"] = ("ok", "Chiave salvata nel file del progetto.")
-                st.session_state.pop("verifica_gemini", None)
-            except segreti.ChiaveNonValida as e:
-                st.session_state["msg_chiave"] = ("errore", str(e))
-            except Exception as e:
-                st.session_state["msg_chiave"] = ("errore", f"Salvataggio non riuscito: {type(e).__name__}")
-
-        # in un modulo: campo e pulsante arrivano insieme, poi il campo si svuota
-        with st.form("chiave_gemini", clear_on_submit=True, border=False):
-            st.text_input("Nuova chiave", type="password", key="nuova_chiave", placeholder="AIza…",
-                          help="Si copia da Google AI Studio → Get API key")
-            st.form_submit_button("Salva", on_click=salva, width="stretch", type="primary")
-        c2, c3 = st.columns(2)
-        if c2.button("Verifica", width="stretch", disabled=chiave is None):
-            with st.spinner("Chiedo a Google l'elenco dei modelli…"):
-                ok, messaggio, modelli = segreti.verifica_gemini(chiave.valore)
-            st.session_state["verifica_gemini"] = (segreti.maschera(chiave.valore), ok, messaggio, modelli)
-            st.rerun()
-        if c3.button("Elimina", width="stretch", disabled=chiave is None or chiave.origine != "file"):
-            st.session_state["conferma_elimina"] = True
-        if st.session_state.get("conferma_elimina"):
-            st.warning("Eliminare la chiave dal file del progetto?")
-            s1, s2 = st.columns(2)
-            if s1.button("Sì, elimina", width="stretch"):
-                segreti.elimina_chiave("gemini")
-                st.session_state.pop("verifica_gemini", None)
-                st.session_state["msg_chiave"] = ("ok", "Chiave eliminata.")
-                st.session_state["conferma_elimina"] = False
-                st.rerun()
-            if s2.button("Annulla", width="stretch"):
-                st.session_state["conferma_elimina"] = False
-                st.rerun()
-
-        if msg := st.session_state.pop("msg_chiave", None):
-            (st.success if msg[0] == "ok" else st.error)(msg[1])
-        if verifica and verificata is not None:
-            (st.success if verifica[1] else st.error)(verifica[2])
-            if verifica[3]:
-                with st.expander("Modelli disponibili"):
-                    st.code("\n".join(verifica[3]), language=None)
-        st.caption("La chiave resta in CodeMVP/.cruscotto/segreti.json (escluso da git): si cancella con la "
-                   "cartella del progetto. Mai nel codice, nei log o nel database. A schermo solo mascherata.")
-
-        # scelta del modello: solo con una chiave valida, dall'elenco che restituisce Google
-        if chiave is not None:
-            disponibili = modelli_della_chiave(segreti.maschera(chiave.valore))
-            imp_modello = impostazioni.carica()
-            if disponibili:
-                attuale = imp_modello.modello_gemini
-                opzioni = disponibili if attuale in disponibili or not attuale else [attuale] + disponibili
-                gratuito = imp_modello.piano == "gratuito"
-                scelto = st.selectbox("Modello per le schede", opzioni,
-                                      index=opzioni.index(attuale) if attuale in opzioni else 0,
-                                      format_func=lambda m: m + (" — non disponibile col piano gratuito"
-                                                                 if gratuito and dati.limiti_gratuiti(m).non_disponibile
-                                                                 else ""),
-                                      help="Modelli di testo Flash, Flash-Lite e Pro disponibili con questa chiave")
-                st.caption(dati.descrivi_prezzo(scelto)
-                           + ("" if attuale in disponibili or not attuale else " · ⚠ il modello salvato non è più nell'elenco"))
-                if scelto != attuale and st.button("Usa questo modello", width="stretch"):
-                    impostazioni.salva(replace(imp_modello, modello_gemini=scelto))
-                    st.session_state["msg_chiave"] = ("ok", f"Modello impostato: {scelto}")
-                    st.rerun()
+    if MODO_DEMO:
+        with st.container(border=True):
+            st.markdown("##### Modalità demo")
+            st.markdown("Dati di esempio caricati con `python -m gare.carica_demo` nello schema **demo** del "
+                        "database. Chiavi API, impostazioni di spesa, ricerca su TED e giri automatici sono "
+                        "disattivati: la demo non spende quota.")
+            st.caption("Le decisioni prese qui restano nello schema demo; ricaricandolo si torna ai dati di partenza.")
+    else:
+        with st.container(border=True):
+            st.markdown("##### Chiavi API")
+            st.markdown("**Google Gemini**")
+            chiave = segreti.leggi_chiave("gemini")
+            verifica = st.session_state.get("verifica_gemini")  # (maschera, riuscita, messaggio, modelli)
+            verificata = verifica[1] if verifica and chiave and verifica[0] == segreti.maschera(chiave.valore) else None
+            if chiave:
+                dove = "file del progetto (.cruscotto)" if chiave.origine == "file" else "variabile d'ambiente"
+                st.markdown(f"Attuale: `{segreti.maschera(chiave.valore)}`  \n<small>{dove}</small>",
+                            unsafe_allow_html=True)
             else:
-                st.caption("Elenco dei modelli non disponibile: premi «Verifica» per controllare la chiave.")
+                st.markdown("Nessuna chiave salvata.")
 
-    with st.container(border=True):
-        st.markdown("##### Spesa API")
-        imp = impostazioni.carica()
-        with st.form("impostazioni_spesa", border=False):
-            piano = st.radio("Piano della chiave", ["gratuito", "pagamento"], horizontal=True,
-                             index=0 if imp.piano == "gratuito" else 1,
-                             format_func=lambda p: "Gratuito" if p == "gratuito" else "A pagamento",
-                             help="Col piano gratuito i documenti riservati non vanno mai alle API")
-            st.caption("Tetti in euro (vuoto = nessun tetto). Avviso all'80%; oltre il 100% blocco, "
-                       "ma col **piano gratuito i tetti avvisano, non bloccano**.")
-            giorno = st.number_input("Tetto giornaliero (€)", min_value=0.0, value=imp.tetto_giorno_eur,
-                                     step=0.5, format="%.2f", placeholder="nessun tetto")
-            settimana = st.number_input("Tetto settimanale (€)", min_value=0.0, value=imp.tetto_settimana_eur,
-                                        step=1.0, format="%.2f", placeholder="nessun tetto")
-            mese = st.number_input("Tetto mensile (€)", min_value=0.0, value=imp.tetto_mese_eur,
-                                   step=1.0, format="%.2f", placeholder="nessun tetto")
-            cambio = st.number_input("Cambio USD → EUR", min_value=0.01, value=imp.cambio_usd_eur, step=0.01,
-                                     format="%.4f")
-            if imp.cambio_da_aggiornare:
-                st.caption("⚠ Cambio indicativo: da aggiornare")
-            if st.form_submit_button("Salva", width="stretch", type="primary"):
+            def salva():
                 try:
-                    # il modello resta quello scelto nel pannello (se viene dal .env non lo si copia nel file)
-                    modello = imp.modello_gemini if imp.origini.get("modello_gemini") == "impostazioni" else None
-                    impostazioni.salva(replace(
-                        imp, tetto_giorno_eur=giorno or None, tetto_settimana_eur=settimana or None,
-                        tetto_mese_eur=mese or None, piano=piano, cambio_usd_eur=cambio, modello_gemini=modello))
-                    st.session_state["msg_spesa"] = ("ok", "Impostazioni salvate.")
-                    carica.clear()
-                except ValueError as e:
-                    st.session_state["msg_spesa"] = ("errore", str(e))
+                    segreti.salva_chiave(st.session_state.get("nuova_chiave", ""), "gemini")
+                    st.session_state["msg_chiave"] = ("ok", "Chiave salvata nel file del progetto.")
+                    st.session_state.pop("verifica_gemini", None)
+                except segreti.ChiaveNonValida as e:
+                    st.session_state["msg_chiave"] = ("errore", str(e))
+                except Exception as e:
+                    st.session_state["msg_chiave"] = ("errore", f"Salvataggio non riuscito: {type(e).__name__}")
+
+            # in un modulo: campo e pulsante arrivano insieme, poi il campo si svuota
+            with st.form("chiave_gemini", clear_on_submit=True, border=False):
+                st.text_input("Nuova chiave", type="password", key="nuova_chiave", placeholder="AIza…",
+                              help="Si copia da Google AI Studio → Get API key")
+                st.form_submit_button("Salva", on_click=salva, width="stretch", type="primary")
+            c2, c3 = st.columns(2)
+            if c2.button("Verifica", width="stretch", disabled=chiave is None):
+                with st.spinner("Chiedo a Google l'elenco dei modelli…"):
+                    ok, messaggio, modelli = segreti.verifica_gemini(chiave.valore)
+                st.session_state["verifica_gemini"] = (segreti.maschera(chiave.valore), ok, messaggio, modelli)
                 st.rerun()
-        if msg := st.session_state.pop("msg_spesa", None):
-            (st.success if msg[0] == "ok" else st.error)(msg[1])
-        st.caption("Salvate in .cruscotto/impostazioni.json, su questo PC; valgono prima del .env.")
+            if c3.button("Elimina", width="stretch", disabled=chiave is None or chiave.origine != "file"):
+                st.session_state["conferma_elimina"] = True
+            if st.session_state.get("conferma_elimina"):
+                st.warning("Eliminare la chiave dal file del progetto?")
+                s1, s2 = st.columns(2)
+                if s1.button("Sì, elimina", width="stretch"):
+                    segreti.elimina_chiave("gemini")
+                    st.session_state.pop("verifica_gemini", None)
+                    st.session_state["msg_chiave"] = ("ok", "Chiave eliminata.")
+                    st.session_state["conferma_elimina"] = False
+                    st.rerun()
+                if s2.button("Annulla", width="stretch"):
+                    st.session_state["conferma_elimina"] = False
+                    st.rerun()
+
+            if msg := st.session_state.pop("msg_chiave", None):
+                (st.success if msg[0] == "ok" else st.error)(msg[1])
+            if verifica and verificata is not None:
+                (st.success if verifica[1] else st.error)(verifica[2])
+                if verifica[3]:
+                    with st.expander("Modelli disponibili"):
+                        st.code("\n".join(verifica[3]), language=None)
+            st.caption("La chiave resta in CodeMVP/.cruscotto/segreti.json (escluso da git): si cancella con la "
+                       "cartella del progetto. Mai nel codice, nei log o nel database. A schermo solo mascherata.")
+
+            # scelta del modello: solo con una chiave valida, dall'elenco che restituisce Google
+            if chiave is not None:
+                disponibili = modelli_della_chiave(segreti.maschera(chiave.valore))
+                imp_modello = impostazioni.carica()
+                if disponibili:
+                    attuale = imp_modello.modello_gemini
+                    opzioni = disponibili if attuale in disponibili or not attuale else [attuale] + disponibili
+                    gratuito = imp_modello.piano == "gratuito"
+                    scelto = st.selectbox("Modello per le schede", opzioni,
+                                          index=opzioni.index(attuale) if attuale in opzioni else 0,
+                                          format_func=lambda m: m + (" — non disponibile col piano gratuito"
+                                                                     if gratuito and dati.limiti_gratuiti(m).non_disponibile
+                                                                     else ""),
+                                          help="Modelli di testo Flash, Flash-Lite e Pro disponibili con questa chiave")
+                    st.caption(dati.descrivi_prezzo(scelto)
+                               + ("" if attuale in disponibili or not attuale else " · ⚠ il modello salvato non è più nell'elenco"))
+                    if scelto != attuale and st.button("Usa questo modello", width="stretch"):
+                        impostazioni.salva(replace(imp_modello, modello_gemini=scelto))
+                        st.session_state["msg_chiave"] = ("ok", f"Modello impostato: {scelto}")
+                        st.rerun()
+                else:
+                    st.caption("Elenco dei modelli non disponibile: premi «Verifica» per controllare la chiave.")
+
+        with st.container(border=True):
+            st.markdown("##### Spesa API")
+            imp = impostazioni.carica()
+            with st.form("impostazioni_spesa", border=False):
+                piano = st.radio("Piano della chiave", ["gratuito", "pagamento"], horizontal=True,
+                                 index=0 if imp.piano == "gratuito" else 1,
+                                 format_func=lambda p: "Gratuito" if p == "gratuito" else "A pagamento",
+                                 help="Col piano gratuito i documenti riservati non vanno mai alle API")
+                st.caption("Tetti in euro (vuoto = nessun tetto). Avviso all'80%; oltre il 100% blocco, "
+                           "ma col **piano gratuito i tetti avvisano, non bloccano**.")
+                giorno = st.number_input("Tetto giornaliero (€)", min_value=0.0, value=imp.tetto_giorno_eur,
+                                         step=0.5, format="%.2f", placeholder="nessun tetto")
+                settimana = st.number_input("Tetto settimanale (€)", min_value=0.0, value=imp.tetto_settimana_eur,
+                                            step=1.0, format="%.2f", placeholder="nessun tetto")
+                mese = st.number_input("Tetto mensile (€)", min_value=0.0, value=imp.tetto_mese_eur,
+                                       step=1.0, format="%.2f", placeholder="nessun tetto")
+                cambio = st.number_input("Cambio USD → EUR", min_value=0.01, value=imp.cambio_usd_eur, step=0.01,
+                                         format="%.4f")
+                if imp.cambio_da_aggiornare:
+                    st.caption("⚠ Cambio indicativo: da aggiornare")
+                if st.form_submit_button("Salva", width="stretch", type="primary"):
+                    try:
+                        # il modello resta quello scelto nel pannello (se viene dal .env non lo si copia nel file)
+                        modello = imp.modello_gemini if imp.origini.get("modello_gemini") == "impostazioni" else None
+                        impostazioni.salva(replace(
+                            imp, tetto_giorno_eur=giorno or None, tetto_settimana_eur=settimana or None,
+                            tetto_mese_eur=mese or None, piano=piano, cambio_usd_eur=cambio, modello_gemini=modello))
+                        st.session_state["msg_spesa"] = ("ok", "Impostazioni salvate.")
+                        carica.clear()
+                    except ValueError as e:
+                        st.session_state["msg_spesa"] = ("errore", str(e))
+                    st.rerun()
+            if msg := st.session_state.pop("msg_spesa", None):
+                (st.success if msg[0] == "ok" else st.error)(msg[1])
+            st.caption("Salvate in .cruscotto/impostazioni.json, su questo PC; valgono prima del .env.")
 
 # ---------------------------------------------------------------- area principale
 
@@ -239,25 +256,31 @@ with scheda_riepilogo:
     st.markdown("##### Stato dei servizi")
     db, lm = semafori_lenti()
     colonne = st.columns(4)
-    for colonna, s in zip(colonne, [db, lm, dati.stato_chiave(chiave, verificata), dati.stato_profilo()]):
+    for colonna, s in zip(colonne, [db, lm, dati.Semaforo("Chiave Gemini", "giallo", "Non usata nella demo") if MODO_DEMO
+                                           else dati.stato_chiave(chiave, verificata), dati.stato_profilo()]):
         with colonna:
             mostra_semaforo(s)
 
     # ---- esecuzione automatica (compito 7): pianificatore interno, nessuna modifica al sistema
     st.markdown("##### Esecuzione automatica")
     pianificatore = automazione.leggi_stato_pianificatore()
-    giri = automazione.leggi_ultimi_giri()
-    if (avviso := automazione.avviso_mattina(giri)):
+    giri = {} if MODO_DEMO else automazione.leggi_ultimi_giri()
+    if MODO_DEMO:
+        st.markdown("Nella demo i giri automatici (06:00 ricerca e schede, 22:00 schede) sono spenti.")
+    elif (avviso := automazione.avviso_mattina(giri)):
         st.error(avviso, icon="⏰")
-    if pianificatore.attivo:
+    if MODO_DEMO:
+        stato_p = ""
+    elif pianificatore.attivo:
         stato_p = (f"🟢 Pianificatore attivo · giro in corso: **{pianificatore.in_corso}**" if pianificatore.in_corso else
                    f"🟢 Pianificatore attivo · prossimo giro: **{pianificatore.prossimo}** "
                    f"{pianificatore.prossimo_alle:%d/%m %H:%M}" if pianificatore.prossimo_alle else "🟢 Pianificatore attivo")
     else:
         stato_p = ("🔴 Pianificatore non attivo: i giri automatici partono solo aprendo il gestionale con "
                    "`Avvia_gestionale.bat` (doppio clic) e restano attivi finché la sua finestra è aperta.")
-    st.markdown(stato_p)
-    c = st.columns(2)
+    if stato_p:
+        st.markdown(stato_p)
+    c = st.columns(2) if not MODO_DEMO else []
     for colonna, nome_giro, ora in zip(c, ("mattina", "sera"), ("06:00", "22:00")):
         with colonna:
             g_ = giri.get(nome_giro)
@@ -315,6 +338,14 @@ with scheda_riepilogo:
     st.markdown("##### Spesa API")
     if spesa is None:
         st.markdown("Non disponibile senza database.")
+    elif MODO_DEMO:
+        with connetti() as conn_:
+            tot = dati.leggi_totale_chiamate(conn_)
+        migliaia = lambda n: f"{n:,}".replace(",", ".")  # noqa: E731
+        st.markdown(f"Le schede e le sintesi della demo sono costate **{tot['chiamate']} chiamate** a Gemini "
+                    f"({migliaia(tot['token_ingresso'])} token in ingresso, {migliaia(tot['token_uscita'])} in "
+                    f"uscita) su {tot['gare']} gare: costo reale **0 €** col piano gratuito, costo equivalente a "
+                    f"pagamento {euro2(tot['costo_eur'])}.")
     else:
         if spesa.piano == "gratuito":
             st.caption("Piano **gratuito**: costo reale 0 €. Qui sotto il costo *equivalente* se fosse a pagamento "
@@ -366,10 +397,11 @@ with scheda_riepilogo:
 
     st.divider()
     st.markdown("##### Cerca gare ora")
-    st.caption("La stessa ricerca di `cerca --salva --valuta`: TED, filtro, valutazione rapida con LM Studio.")
-    giorni = st.number_input("Giorni da controllare", min_value=1, max_value=90, value=7, step=1)
+    st.caption("La stessa ricerca di `cerca --salva --valuta`: TED, filtro, valutazione rapida con LM Studio."
+               + (" **Disattivata nella demo.**" if MODO_DEMO else ""))
+    giorni = st.number_input("Giorni da controllare", min_value=1, max_value=90, value=7, step=1, disabled=MODO_DEMO)
     in_corso = (s := ricerca().stato()) is not None and s.in_corso
-    if st.button("Cerca gare ora", type="primary", disabled=in_corso):
+    if st.button("Cerca gare ora", type="primary", disabled=in_corso or MODO_DEMO):
         ricerca().avvia(int(giorni))
         st.session_state["ricerca_avviata"] = True
         st.rerun()
@@ -489,7 +521,8 @@ with scheda_risultati:
                 if dati_scheda.get("qualita") == "ridotta":
                     st.warning("**Scheda di qualità ridotta (modello di ripiego): verificare i dati per lotto.**",
                                icon="⚠️")
-                    if st.button("Rifai con il modello principale", key=f"rifai_{g.id_procedura}", width="stretch"):
+                    if not MODO_DEMO and st.button("Rifai con il modello principale", key=f"rifai_{g.id_procedura}",
+                                                   width="stretch"):
                         from gare.coda_schede import rimetti_in_coda
                         from gare.db_schede import ArchivioSchede
                         with connetti() as conn:

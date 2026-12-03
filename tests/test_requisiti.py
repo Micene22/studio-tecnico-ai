@@ -8,7 +8,7 @@ from gare.curriculum import Curriculum, categoria_prestazione
 from gare.scheda_gara import SchedaGara
 from test_scheda import dato, fonte, scheda_dict
 
-PROFILO = Path(__file__).parent.parent.parent / "collaudo" / "profilo_demo_studio.toml"
+PROFILO = Path(__file__).parent.parent / "demo" / "profilo_demo_studio.toml"
 CV = Curriculum.da_file(PROFILO)
 EQ = rq.Equivalenze.da_file()
 ANNO = 2026

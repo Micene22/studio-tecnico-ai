@@ -1,6 +1,6 @@
 """Curriculum dello studio (fatturato, organico, servizi svolti) letto dallo stesso TOML del profilo.
 
-Struttura: quella del file del PM collaudo/profilo_demo_studio.toml. Due campi facoltativi in più nei servizi:
+Struttura: quella del profilo fittizio demo/profilo_demo_studio.toml. Due campi facoltativi in più nei servizi:
 data_fine ("AAAA-MM-GG") accanto ad anno, e categoria_prestazione che però il codice ricava da solo da "prestazioni".
 """
 import re

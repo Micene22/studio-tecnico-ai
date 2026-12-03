@@ -1,142 +1,218 @@
-# MVP Gare
+# Gestionale gare per studi di ingegneria e architettura
 
-Agente che cerca ogni giorno le gare di servizi di ingegneria e architettura, le filtra sul profilo dello studio,
-le valuta e prepara la documentazione. L'AI propone, la persona decide, firma e invia.
+Un agente che ogni mattina cerca le gare pubbliche di servizi di ingegneria e architettura, scarta quelle fuori
+profilo, legge il disciplinare delle gare interessanti e dice allo studio se ha i requisiti per partecipare,
+da solo o in raggruppamento. **L'AI propone, il codice calcola, la persona decide.**
 
-Stesso metodo dell'agente per la finanza agevolata: **l'LLM legge e compila schede strutturate, il codice calcola
-e filtra, la persona approva**.
+![Riepilogo del cruscotto in modalità demo](docs/img/01_riepilogo.png)
 
-## Stato
+## Il problema
 
-| Passo | Stato |
+Uno studio tecnico passa ore ogni settimana a scorrere avvisi di gara, aprire disciplinari di 60-100 pagine e
+controllare a mano fatturato, servizi analoghi e servizi di punta per ID opera (DM 17/06/2016). Quasi tutte le gare
+lette si rivelano fuori portata; quelle buone sfuggono quando il lavoro corre. Un errore costa caro in entrambe le
+direzioni: una gara persa è un incarico perso, un "sì" sbagliato è un'offerta preparata per niente.
+
+## Architettura
+
+```mermaid
+flowchart LR
+    TED["TED<br/>Search API v3"] --> F["Filtro in codice<br/>CPV · regione · importo per lotto · scadenza"]
+    F --> T["Triage locale<br/>Qwen3 4B su LM Studio<br/>pertinente sì/no"]
+    T --> S["Scheda del disciplinare<br/>Gemini Flash via API<br/>output strutturato con citazioni"]
+    S --> V["Citazioni verificate<br/>sul testo del PDF<br/>(codice)"]
+    V --> R["Requisiti in codice<br/>contro il profilo dello studio<br/>🟢 🟡 🔴"]
+    R --> D["Decisione della persona<br/>Partecipo · Da approfondire · Scarto"]
+    D --> SC["Scadenziario<br/>chiarimenti · sopralluogo · offerta"]
+```
+
+Tutto finisce su Postgres (Supabase): ogni avviso con le sue rettifiche, ogni esito del filtro, ogni chiamata alle
+API con token e costo, ogni scheda, ogni decisione con lo storico. Il cruscotto è Streamlit, solo in locale.
+
+| Passo | Chi lo fa | Perché |
+|---|---|---|
+| Ricerca e filtro | codice | regole certe (CPV, regioni, fascia d'importo per lotto, giorni alla scadenza): nessun motivo di usare un modello |
+| Triage | modello locale (4B, GPU da 12 GB) | decine di avvisi al giorno, testo breve: gratis, in casa, veloce |
+| Scheda del disciplinare | modello via API (Gemini Flash) | 60-100 pagine, tabelle, lotti: serve un modello grande; output con schema Pydantic |
+| Verifica delle citazioni | codice | ogni dato della scheda porta pagina e frase: il codice la cerca nel PDF |
+| Calcoli e requisiti | codice | somme, coefficienti, equivalenze tra ID opere, periodi: mai affidati al modello |
+| Sintesi in italiano | modello via API | solo riformulazione: un controllo scarta la sintesi se contiene un numero che non è negli esiti calcolati |
+| Decisione | persona | firma, responsabilità, conoscenza dello studio |
+
+## Le scelte di progetto
+
+- **L'AI propone, il codice calcola, la persona decide.** Il modello legge e compila schede strutturate; ogni numero
+  che conta (base di gara, fatturato richiesto, somme dei servizi, mancanti) lo calcola il codice, con test.
+- **Locale dove basta, API dove serve.** Il triage gira su un modello da 4B in LM Studio; il router (`router_llm.py`)
+  sceglie locale o API per compito e per profilo hardware (`solo_api`, `base`, `standard`, `dati_in_casa`).
+  Se LM Studio è spento i bandi restano "da valutare": nessun passaggio automatico alle API.
+- **Controlli contro i dati inventati.** Ogni dato della scheda ha documento, pagina e citazione letterale; il codice
+  verifica la citazione sul testo estratto dal PDF (anche le citazioni abbreviate con "...", pezzo per pezzo) e
+  mette in evidenza quelle non trovate. La sintesi finale viene scartata se contiene un numero assente dagli esiti.
+- **"Da verificare" invece di falsi verdi.** Il semaforo è verde solo quando il codice è sicuro. Un'equivalenza tra
+  ID opere incerta, una prestazione non riconosciuta, un anno al limite del periodo o una scheda fatta con un
+  modello di ripiego danno 🟡. Il 🔴 arriva solo quando nemmeno l'interpretazione più favorevole basta, e indica
+  quanto manca ("servono 4.991.646,50 € di servizi"): è la cifra da chiedere a un mandante.
+- **Piano gratuito, con coda e sonda.** Le schede usano il piano gratuito di Gemini (20 richieste al giorno per
+  modello, 503 frequenti, e Google conta anche le richieste fallite). Per questo c'è una coda con attese crescenti,
+  un tetto prudente di 15 richieste al giorno e una "sonda": per ogni modello prima una sola scheda, la più urgente; se va, le altre una alla volta fino al primo 503. Se
+  serve si ripiega su Flash Lite, con la scheda marcata "qualità ridotta" e da rifare. I documenti riservati non
+  vanno mai alle API sul piano gratuito. Ogni chiamata è registrata con il costo equivalente a pagamento.
+- **Nessuna modifica al sistema.** Niente Utilità di pianificazione, servizi, registro, PATH o avvio automatico:
+  i giri delle 06:00 e delle 22:00 li fa un pianificatore interno che vive nella finestra di `Avvia_gestionale.bat`.
+  La chiave API sta in un file del progetto escluso da git. Cancellando la cartella si cancella tutto.
+- **Storico, mai cancellazioni.** Le rettifiche TED sono nuove versioni della stessa procedura; una decisione
+  cambiata è una riga nuova; il cruscotto segnala le proroghe arrivate dopo una decisione.
+
+## I numeri dei collaudi
+
+Collaudi fatti su gare reali, con i giudizi e i controlli fatti a mano da una persona sui documenti originali.
+
+| Collaudo | Risultato |
 |---|---|
-| Fonte TED (Search API v3, senza chiave, con nuovi tentativi in caso di 429) | ✅ |
-| Profilo dello studio (TOML) e filtro in codice (CPV, regione, importo per lotto, scadenza) | ✅ |
-| Router dei modelli locale/API per profilo hardware (solo la decisione) | ✅ |
-| Salvataggio su Supabase (Postgres): nessun doppione, rettifiche come nuove versioni della procedura, log delle esecuzioni | ✅ codice e test (collaudo sul database da fare) |
-| Valutazione rapida con il modello locale (LM Studio, client compatibile OpenAI) | ✅ codice e test (collaudo sui 20 bandi da fare) |
-| Scheda del disciplinare (output strutturato con le pagine citate) via API | 🟡 parziale: codice e test, manca la prova reale |
-| Confronto dei requisiti con il profilo, punteggio, approvazione (LangGraph `interrupt`) | ⏳ |
-| Cruscotto Streamlit (riepilogo, chiavi API, risultati) | ✅ |
-| Esecuzione programmata alle 6:00 | ⏳ |
-| Gare sotto soglia (PVL ANAC) | ❓ nessuna API ufficiale: da decidere |
+| Triage locale (Qwen3 4B) su 20 avvisi reali giudicati a mano | 9/9 gare pertinenti trovate, **0 falsi negativi**; 15/20 in accordo, i 5 errori sono tutti falsi positivi (li ferma la persona). Criterio scelto: nessuna gara buona persa |
+| Schede del disciplinare (Gemini 3.6 Flash) su 3 disciplinari reali | **30/30 dati corretti** rispetto al PDF, **0 inventati**; citazioni verificate in codice; 50-95 secondi e 0,08-0,15 € equivalenti per scheda (0 € reali col piano gratuito) |
+| Requisiti dello studio su 3 gare (6 lotti) | numeri ricontrollati a mano requisito per requisito (fatturato, servizi analoghi e di punta, mancanti) |
+| Test automatici | 253 test pytest, senza rete né modelli (risposte TED reali salvate, modelli simulati) |
+
+## Le schermate
+
+| | |
+|---|---|
+| ![Risultati](docs/img/02_risultati.png) | ![Scadenziario](docs/img/06_scadenziario.png) |
+| Gare filtrate con giudizio del modello e decisione | Scadenze di chiarimenti, sopralluogo e offerta |
+| ![Scheda e requisiti](docs/img/03_scheda_e_requisiti.png) | ![Requisiti in raggruppamento](docs/img/04_requisiti_raggruppamento.png) |
+| Scheda del disciplinare, sintesi e semaforo dei requisiti | Lotti per cui serve un raggruppamento, con il mancante |
+
+![Decisione](docs/img/05_decisione.png)
 
 ## Avvio
+
+Serve Python 3.12 e un database Postgres (Supabase va bene: Connect → Session pooler).
 
 ```powershell
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
-copy profilo_studio.example.toml profilo_studio.toml   # poi adattalo
-.venv\Scripts\python -m gare.cerca --giorni 7           # --tutti mostra anche gli scartati, con il motivo
-.venv\Scripts\python -m gare.cerca --giorni 7 --salva   # salva su Supabase (serve DB_PASSWORD in .env)
-.venv\Scripts\python -m gare.cerca --giorni 7 --salva --valuta   # + valutazione rapida con LM Studio
-.venv\Scripts\python -m gare.collaudo_triage collaudo\triage_esempio.csv   # modello contro giudizio di Paolo
+copy .env.example .env                                # DATABASE_URL e DB_PASSWORD
+copy profilo_studio.example.toml profilo_studio.toml  # poi adattalo allo studio
+```
+
+### Demo (senza API, senza TED, senza modello locale)
+
+```powershell
+.venv\Scripts\python -m gare.carica_demo   # crea lo schema "demo" e lo riempie da demo/dati_demo.json
+Avvia_demo.bat                              # cruscotto su http://localhost:8502 con MODALITA_DEMO=1
+```
+
+La demo usa uno schema dedicato (`demo`) dello stesso database: i dati veri in `public` non si toccano. Contiene
+13 avvisi TED reali (pubblici) di fine novembre 2026, le schede fatte con Gemini Flash, le sintesi, uno studio
+fittizio (`demo/profilo_demo_studio.toml`) e qualche decisione di esempio. La data è fissata al 01/12/2026, quindi
+scadenze e giorni mancanti sono sempre gli stessi. In modalità demo ogni chiamata esterna è bloccata nel codice
+(`gare/demo.py`): niente Gemini, niente TED, niente LM Studio, niente giri automatici, nessun pulsante che spenda
+quota. Ricaricando lo schema si torna ai dati di partenza.
+
+### Uso reale
+
+Doppio clic su **`Avvia_gestionale.bat`**: apre il cruscotto (http://localhost:8501) e il pianificatore dei giri
+(06:00 ricerca, triage e schede; 22:00 solo schede; il giro saltato parte appena si apre). Chiudendo la finestra
+si ferma tutto. La chiave di Gemini si inserisce dal cruscotto.
+
+```powershell
+.venv\Scripts\python -m gare.cerca --giorni 7 --salva --valuta          # ricerca, filtro e triage a mano
+.venv\Scripts\python -m gare.coda_schede --aggiungi 795324-2026 disciplinare.pdf
+.venv\Scripts\python -m gare.coda_schede                                # elabora la coda delle schede
+.venv\Scripts\python -m gare.valuta_requisiti 795324-2026 --sintesi     # requisiti e sintesi da terminale
+```
+
+### Test
+
+```powershell
 .venv\Scripts\python -m pytest -q
 ```
 
-## Struttura
+## Come cancellare tutto
+
+1. Chiudere la finestra del gestionale e cancellare la cartella del progetto: dentro ci sono codice, ambiente Python
+   (`.venv`), impostazioni e chiave API (`.cruscotto/`), log (`logs/`) e dati demo.
+2. Nel database: `DROP SCHEMA demo CASCADE;` per la demo; per i dati veri, eliminare il progetto Supabase.
+3. Fuori dalla cartella restano solo, se installati: LM Studio con i suoi modelli (`%USERPROFILE%\.lmstudio`) e la
+   cache di pip (`pip cache purge`). Nessuna attività pianificata, servizio, voce di registro o variabile di sistema.
+
+---
+
+## Dettagli tecnici
+
+### Struttura
 
 ```
 gare/
-  modelli.py      Bando (qualsiasi fonte) e ProfiloStudio
-  fonti/ted.py    client TED: query, pagine, conversione degli avvisi in Bando
-  filtro.py       filtro in codice, con il motivo di ogni scarto
-  router_llm.py   quale modello (locale o API) per ogni compito e profilo hardware
-  cerca.py        ricerca da terminale (--salva per il database)
-  db.py           connessione, migrazioni, salvataggio di bandi, esiti e log delle esecuzioni
-  triage.py       valutazione rapida: pertinente sì/no, motivo, confidenza (modello locale via router)
-  prompt/         prompt versionati (triage_v1.txt): la versione si salva con ogni valutazione
-  collaudo_triage.py  confronto con il giudizio di Paolo su bandi reali (CSV id_fonte;giudizio;note)
-migrazioni/      file SQL numerati, applicati in ordine una volta sola (non si modificano: se ne aggiunge uno nuovo)
-tests/            pytest; dati/ted_esempio.json sono risposte TED reali salvate
+  fonti/ted.py        client TED: query, pagine, conversione degli avvisi (eForms) in Bando
+  filtro.py           filtro in codice, con il motivo di ogni scarto (e gli avvisi che non scartano)
+  router_llm.py       quale modello (locale o API) per ogni compito e profilo hardware
+  triage.py           valutazione rapida: pertinente sì/no, motivo, confidenza (json_schema strict)
+  documenti.py        testo dei PDF per pagina e verifica delle citazioni
+  scheda_gara.py      schema Pydantic della scheda (requisiti per lotto, termini, voci accessorie)
+  scheda.py           scheda del disciplinare via API; calcoli.py: totali e controlli in codice
+  coda_schede.py      coda col piano gratuito: attese, sonda, tetto giornaliero, ripiego
+  curriculum.py       curriculum dello studio (fatturato, organico, servizi svolti per ID opera)
+  requisiti.py        confronto dei requisiti: fatturato, servizi analoghi e di punta, equivalenze, personale
+  sintesi.py          sintesi in italiano con il controllo dei numeri
+  decisioni.py        decisioni della persona con lo storico; scadenziario.py: scadenze e proroghe
+  pianificatore.py    giri automatici dentro la finestra del gestionale (nessuna modifica al sistema)
+  segreti.py          la chiave API: file del progetto, mai nel codice, nei log o nel database
+  demo.py, carica_demo.py   modalità demo e dati demo stabili
+  prompt/             prompt versionati (la versione si salva con ogni risultato)
+migrazioni/           file SQL numerati, applicati in ordine una volta sola
+equivalenze_opere.toml  equivalenze tra ID opere (DM 17/06/2016, tavola Z-1: stessa categoria, grado G ≥)
+prezzi_modelli.toml   prezzi e limiti del piano gratuito, con la data di verifica
+tests/                pytest; dati/ contiene risposte TED reali salvate
 ```
 
-## Database e rettifiche
+### Database e rettifiche
 
 - `bandi` ha un record per ogni avviso (chiave unica `fonte + id_fonte`): rilanciare la ricerca non crea doppioni,
   e se un avviso torna con dati diversi la riga si aggiorna (impronta del contenuto).
-- Su TED una **rettifica** è un avviso nuovo, sempre `cn-standard`, con lo stesso `procedure-identifier`
-  e `change-notice-version-identifier` che punta all'avviso modificato (esempio reale in `tests/dati/ted_rettifica.json`:
-  proroga della scadenza dal 7 al 14 dicembre). Si salva come riga nuova: lo storico resta.
-- Il bando da mostrare è l'**ultima versione** della procedura (vista `bandi_correnti`); il filtro lavora solo su quella,
-  così un bando scartato per "poco tempo" torna a passare dopo una proroga.
-- `esecuzioni` registra ogni ricerca (trovati, nuovi, rettifiche, aggiornati, errore); `esiti_filtro` l'esito per esecuzione.
+- Su TED una **rettifica** è un avviso nuovo con lo stesso `procedure-identifier` e
+  `change-notice-version-identifier` che punta all'avviso modificato (esempio reale in `tests/dati/ted_rettifica.json`).
+  Si salva come riga nuova; il bando mostrato è l'ultima versione (vista `bandi_correnti`), così un bando scartato
+  per "poco tempo" torna a passare dopo una proroga.
 - RLS attivo su tutte le tabelle: l'API pubblica di Supabase non le vede; il backend si collega come proprietario.
 
-## Valutazione rapida (triage)
+### Triage
 
-- Solo sui bandi che passano il filtro in codice. Modello scelto dal router (compito `TRIAGE`): con il profilo
-  `standard` è il modello locale di LM Studio (`LLM_LOCALE_URL`, `MODELLO_LOCALE` in `.env`).
-- Output `{pertinente, motivo, confidenza}` con `response_format` json_schema strict, temperatura 0, al massimo
-  160 token in uscita (una risposta normale ne usa ~40), poi validazione Pydantic. Risposta non valida: un nuovo
-  tentativo, poi "da valutare" con l'errore. 4 richieste in parallelo.
-- LM Studio spento: tutti "da valutare", **nessun passaggio automatico alle API**. Si riprovano alla ricerca successiva.
-- Tabella `valutazioni_triage` (migrazione 002): modello, versione del prompt, secondi, tentativi, token, errore.
-  Un bando già valutato con lo stesso modello e la stessa versione del prompt non si rivaluta.
-- Per cambiare il prompt si crea `triage_v2.txt` e si aggiorna `VERSIONE_PROMPT`: i bandi verranno rivalutati.
+- Solo sui bandi che passano il filtro. Output `{pertinente, motivo, confidenza}` con `response_format` json_schema
+  strict, temperatura 0, al massimo 160 token; poi validazione Pydantic. Risposta non valida: un nuovo tentativo,
+  poi "da valutare". Un bando già valutato con lo stesso modello e la stessa versione del prompt non si rivaluta.
 
-## Cruscotto
+### Schede col piano gratuito
 
-```powershell
-.venv\Scripts\python -m streamlit run cruscotto.py --server.address localhost --server.port 8501
-```
+- Prima i modelli Flash, una richiesta per scheda e per modello a ogni giro; sui 503 attese di 5, 10 e 20 minuti
+  entro un'ora; su 429 quel modello si ferma per la giornata. Mai oltre 15 richieste su 20 al giorno per modello,
+  contando anche i 503. Il giorno della quota comincia a mezzanotte del Pacifico (09:00 in Italia).
+- Flash Lite come ripiego: scheda di **qualità ridotta**, mai un "Posso partecipare" pulito, pulsante
+  "Rifai con il modello principale".
 
-Solo in locale, senza login (configurazione "cruscotto" in `.claude/launch.json`). Tre aree:
-- **Riepilogo**: stato di database, LM Studio, chiave Gemini e profilo hardware; ultima ricerca; conteggi delle gare;
-  spesa API del mese rispetto al tetto; pulsante **Cerca gare ora** (la stessa ricerca di `cerca --salva --valuta`,
-  in un processo separato: la pagina resta usabile e mostra l'avanzamento).
-- **Chiavi API** (a destra): la chiave di Gemini si salva, si verifica e si elimina dalla pagina. Sta nel file
-  `.cruscotto/segreti.json` dentro il progetto (escluso da git, si cancella con la cartella), mai in `.env`, nel codice,
-  nei log o nel database. La legge e la scrive solo `gare/segreti.py`: file, poi la variabile d'ambiente del processo
-  `GOOGLE_API_KEY` (per i server). Una chiave rimasta nel Gestore credenziali di Windows (versione precedente) viene
-  spostata nel file e cancellata da lì al primo avvio.
-- **Risultati**: ultima versione di ogni procedura con esito del filtro e giudizio del modello; filtri; dettaglio al clic
-  con lotti in fascia, versioni (rettifiche) e link a TED e ai documenti.
+### Requisiti
 
-La logica sta in `gare/cruscotto_dati.py`, `gare/segreti.py`, `gare/ricerca_fondo.py` (testati); `cruscotto.py` li chiama soltanto.
+- Servizi analoghi: somma dei servizi nel periodo (10 anni se non indicato) per l'ID richiesto o equivalente,
+  pesati per la quota dello studio nei raggruppamenti; servizi di punta: i migliori N, o il servizio unico se ammesso,
+  o ciascun servizio sopra soglia quando il disciplinare lo chiede.
+- Requisito senza ID opera: si valuta il caso più favorevole (tutti i servizi con le prestazioni ammesse); se non
+  basta nemmeno così è 🔴, altrimenti 🟡.
+- Regola del disciplinare sulle equivalenze: "grado di complessità almeno pari" senza restrizioni coincide con la
+  regola generale (🟢 con nota); con restrizioni (stessa destinazione, stesso ID) le equivalenze restano 🟡.
 
-## Schede col piano gratuito (coda)
+---
 
-```powershell
-.venv\Scripts\python -m gare.coda_schede --aggiungi 795324-2026 disciplinare.pdf   # carica i PDF e mette in coda
-.venv\Scripts\python -m gare.coda_schede                                           # elabora la coda (fino a ~1 ora)
-.venv\Scripts\python -m gare.coda_schede --elenco                                  # coda e richieste usate oggi
-```
+## In English (summary)
 
-- Prima i modelli Flash (3.6, poi 3.8), una richiesta per scheda e per modello a ogni giro; se sono sovraccarichi
-  (503) attese di 5, 10 e 20 minuti, entro un'ora. Su 429 (quota) quel modello si ferma per la giornata.
-- Mai oltre 15 richieste su 20 al giorno per modello, contando anche i 503 (Google li conta). Il giorno della quota
-  comincia a mezzanotte del Pacifico, cioè alle 09:00 in Italia.
-- Poi Flash Lite come ripiego: la scheda è marcata **qualità ridotta** e nel cruscotto c'è il pulsante
-  "Rifai con il modello principale". Una scheda Flash sostituisce quella ridotta per gli stessi documenti.
-- Le citazioni abbreviate con "..." si verificano pezzo per pezzo ("verificata (abbreviata)").
-- I file per il collaudo (`scheda_<id>.md`, `requisiti_<id>.md`) vanno sempre in `GestionaleING/collaudo/`.
-
-## Avvio del gestionale ed esecuzione automatica
-
-Doppio clic su **`Avvia_gestionale.bat`** (nella cartella `CodeMVP`): apre il cruscotto su http://localhost:8501 e
-avvia il pianificatore interno dei giri. Tutto gira dentro quella finestra: **chiudendola si ferma tutto**.
-Nessuna modifica al sistema: niente Utilità di pianificazione, servizi, registro, avvio automatico o variabili di sistema.
-
-- **Giro del mattino** (06:00): LM Studio (`lms server start`, `lms load <MODELLO_LOCALE> --gpu max -y`), ricerca TED
-  di 7 giorni con salvataggio e valutazione rapida, poi la coda delle schede.
-- **Giro della sera** (22:00): solo la coda delle schede (la sera i modelli Flash rispondono meglio).
-- **Recupero**: se il giro del mattino di oggi non c'è (gestionale aperto dopo le 6), parte appena si apre; lo stesso
-  per la sera dopo le 22. Un giro fallito si riprova al massimo una volta l'ora.
-- Un giro alla volta (`logs/giro.lock`); log giornalieri in `logs/giro_<AAAAMMGG>_<giro>.log` (cancellati dopo 30
-  giorni); riepilogo in `logs/ultimo_giro_<giro>.json`; stato del pianificatore in `logs/pianificatore.json`.
-- Nel cruscotto, riquadro "Esecuzione automatica": pianificatore attivo o no, prossimo giro, ultimi giri con l'esito,
-  avviso rosso se il giro del mattino manca da più di 26 ore.
-- Un giro a mano: `powershell -ExecutionPolicy Bypass -File automazione\giro.ps1 -Giro sera` (il Bypass vale solo
-  per quel processo).
-
-## Come cancellare tutto
-
-1. Chiudere la finestra del gestionale e cancellare la cartella **`GestionaleING`**: dentro ci sono codice, ambiente
-   Python (`.venv`), impostazioni e chiave API (`.cruscotto/`), log (`logs/`), PDF e file di collaudo.
-2. Fuori dalla cartella restano solo:
-   - il **progetto Supabase** (database, Irlanda): si elimina dalla dashboard di Supabase;
-   - i **modelli di LM Studio** in `%USERPROFILE%\.lmstudio` (se Paolo non li usa per altro), e LM Studio stesso;
-   - la **cache di pip** in `%LOCALAPPDATA%\pip\cache` (pacchetti scaricati per creare `.venv`, comune a tutti i
-     progetti Python: si può svuotare con `pip cache purge`).
-3. Docker Desktop e WSL, attivati all'inizio del progetto per un tentativo poi abbandonato, li gestisce Paolo con il PM.
+An agent for Italian engineering and architecture firms: every morning it searches public tenders on TED, filters
+them in code against the firm's profile (CPV, regions, lot value, deadline), runs a quick relevance check with a
+local 4B model (LM Studio), reads the tender specifications with Gemini Flash into a structured, page-cited form
+whose citations are verified against the PDF text in code, and then computes in code whether the firm meets the
+requirements (turnover, similar works by DM 17/06/2016 category, key projects), alone or in a joint bid, with the
+exact shortfall. A person makes and records the decision; deadlines go to a schedule. Design principles: the AI
+proposes, code calculates, the person decides; "to be verified" rather than false greens; free API tier handled
+with a queue and daily caps; no changes to the operating system. Tested on real tenders: 0 relevant tenders
+missed by triage, 30/30 specification data points correct with 0 invented, 253 automated tests. A demo mode
+(`gare.carica_demo` + `Avvia_demo.bat`) runs on stable sample data with every external call blocked.

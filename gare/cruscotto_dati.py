@@ -18,6 +18,9 @@ CARTELLA_PROGETTO = Path(__file__).parent.parent
 
 
 def carica_profilo() -> tuple[ProfiloStudio, str]:
+    from gare import demo
+    if demo.attiva():
+        return ProfiloStudio.da_file(demo.PROFILO_DEMO), demo.PROFILO_DEMO.name
     percorso = CARTELLA_PROGETTO / "profilo_studio.toml"
     if not percorso.exists():
         percorso = CARTELLA_PROGETTO / "profilo_studio.example.toml"
@@ -282,7 +285,7 @@ def leggi_spesa(conn, imp, ora: datetime | None = None) -> Spesa:
     vuoto = Spesa({p: 0.0 for p in inizi}, {"chiamate": 0, "token_ingresso": 0, "token_uscita": 0,
                                            "costo_reale_eur": 0.0},
                   tetti, imp.piano, imp.cambio_usd_eur, imp.cambio_da_aggiornare)
-    if conn.execute("SELECT to_regclass('public.chiamate_api')").fetchone()[0] is None:
+    if conn.execute("SELECT to_regclass('chiamate_api')").fetchone()[0] is None:
         return vuoto  # migrazione 003 non ancora applicata
     from gare.db_schede import ArchivioSchede
 
@@ -401,7 +404,7 @@ def leggi_uso_modello(conn, modello: str, ora: datetime | None = None) -> dict:
 
     ora = ora or datetime.now(FUSO)
     vuoto = {"richieste_oggi": 0, "richieste_minuto": 0, "token_minuto": 0, "ultimo_429": None}
-    if conn.execute("SELECT to_regclass('public.chiamate_api')").fetchone()[0] is None:
+    if conn.execute("SELECT to_regclass('chiamate_api')").fetchone()[0] is None:
         return vuoto
     from gare.db_schede import ArchivioSchede
 
@@ -415,7 +418,7 @@ def leggi_schede_ultime(conn) -> dict[str, dict]:
 
     Le schede restano dizionari: così si leggono anche quelle delle versioni precedenti del prompt.
     """
-    if conn.execute("SELECT to_regclass('public.schede_gara')").fetchone()[0] is None:
+    if conn.execute("SELECT to_regclass('schede_gara')").fetchone()[0] is None:
         return {}
     righe = conn.execute(
         "SELECT DISTINCT ON (b.fonte, b.id_procedura) b.id_procedura, s.bando_id, s.modello, s.versione_prompt,"
@@ -425,7 +428,7 @@ def leggi_schede_ultime(conn) -> dict[str, dict]:
     schede = {r[0]: {"bando_id": r[1], "modello": r[2], "versione_prompt": r[3], "scheda": r[4], "calcoli": r[5],
                      "non_verificate": r[6], "creato": r[7], "scheda_id": r[8], "data_pubblicazione": r[9],
                      "sintesi": None, "qualita": r[10]} for r in righe}
-    if schede and conn.execute("SELECT to_regclass('public.sintesi_requisiti')").fetchone()[0] is not None:
+    if schede and conn.execute("SELECT to_regclass('sintesi_requisiti')").fetchone()[0] is not None:
         for scheda_id, stato, testo, impronta, profilo in conn.execute(
                 "SELECT DISTINCT ON (scheda_id) scheda_id, stato, testo, impronta_profilo, profilo"
                 " FROM sintesi_requisiti ORDER BY scheda_id, creato DESC").fetchall():
@@ -442,3 +445,10 @@ def avvisi_scheda(dati_scheda: dict | None) -> tuple[list[str], list[str]]:
     tutti = list((dati_scheda.get("calcoli") or {}).get("da_verificare") or [])
     evidenza = [a for a in tutti if a.startswith("Requisiti indicati solo per")]
     return evidenza, [a for a in tutti if a not in evidenza]
+
+
+def leggi_totale_chiamate(conn) -> dict:
+    """Totale di tutte le chiamate registrate (per la demo, dove i periodi «oggi/settimana» non hanno senso)."""
+    r = conn.execute("SELECT count(*), coalesce(sum(token_ingresso), 0), coalesce(sum(token_uscita), 0),"
+                     " coalesce(sum(costo_eur), 0), count(DISTINCT bando_id) FROM chiamate_api").fetchone()
+    return {"chiamate": r[0], "token_ingresso": r[1], "token_uscita": r[2], "costo_eur": float(r[3]), "gare": r[4]}

@@ -90,6 +90,8 @@ def converti(avviso: dict) -> Bando:
 
 
 def _richiesta(client: httpx.Client, corpo: dict, tentativi: int = 5) -> dict:
+    from gare.demo import vieta
+    vieta("la ricerca su TED")
     attesa = 2.0
     for _ in range(tentativi):
         risposta = client.post(URL_RICERCA, json=corpo)

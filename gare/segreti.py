@@ -1,7 +1,7 @@
 """Chiavi API: un solo punto di lettura e scrittura.
 
 La chiave sta in un file DENTRO il progetto, CodeMVP/.cruscotto/segreti.json (escluso da git): si cancella con la
-cartella, come chiede la regola "nessuna modifica al sistema" (decisione di Paolo, 01/12/2026).
+cartella, come chiede la regola "nessuna modifica al sistema" (decisione del 01/12/2026).
 Ordine di lettura: file .cruscotto/segreti.json -> variabile d'ambiente del processo (per i server futuri).
 Mai nel codice, in .env, nel database o nei log. A schermo solo mascherata.
 

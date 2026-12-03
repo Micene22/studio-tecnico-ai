@@ -29,8 +29,10 @@ class DatabaseNonDisponibile(Exception):
 
 # ---------------------------------------------------------------- connessione
 
-def connetti(url: str | None = None, password: str | None = None):
-    """Apre la connessione leggendo DATABASE_URL e DB_PASSWORD da CodeMVP/.env (se non passati)."""
+def connetti(url: str | None = None, password: str | None = None, schema: str | None = None):
+    """Apre la connessione leggendo DATABASE_URL e DB_PASSWORD da CodeMVP/.env (se non passati).
+
+    schema: None = "demo" se la modalità demo è attiva (gare/demo.py), altrimenti quello predefinito (public)."""
     import psycopg  # importato qui: chi non salva non ha bisogno del driver
 
     load_dotenv(CARTELLA_PROGETTO / ".env")
@@ -45,13 +47,19 @@ def connetti(url: str | None = None, password: str | None = None):
     try:
         # password passata a parte: niente codifica dei caratteri speciali nell'URL.
         # autocommit: le unità atomiche sono dichiarate con conn.transaction()
-        return psycopg.connect(url, password=password, connect_timeout=15, autocommit=True)
+        conn = psycopg.connect(url, password=password, connect_timeout=15, autocommit=True)
     except psycopg.OperationalError as e:
         dettaglio = str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__
         raise DatabaseNonDisponibile(
             f"Il database non risponde o rifiuta l'accesso ({dettaglio}). "
             "Controlla la connessione, DATABASE_URL e DB_PASSWORD in CodeMVP/.env."
         ) from e
+    if schema is None:
+        from gare import demo
+        schema = demo.SCHEMA_DEMO if demo.attiva() else None
+    if schema:
+        conn.execute(f'SET search_path TO "{schema}"')
+    return conn
 
 
 # ---------------------------------------------------------------- migrazioni

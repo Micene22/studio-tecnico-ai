@@ -10,7 +10,7 @@ def app(versione):
     from test_requisiti import scheda, servizio
 
     s = scheda([servizio("analoghi", "S.03", 2_000_000)], fatturato=1_700_000, giovane=True)
-    profilo = Path(__file__).parent.parent.parent / "collaudo" / "profilo_demo_studio.toml" \
+    profilo = Path(__file__).parent.parent / "demo" / "profilo_demo_studio.toml" \
         if "__file__" in dir() else None
     riquadro_requisiti({"versione_prompt": versione, "scheda": s.model_dump(), "data_pubblicazione": date(2026, 11, 20),
                         "sintesi": None}, date(2026, 11, 30), profilo)

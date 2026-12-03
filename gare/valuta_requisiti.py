@@ -25,7 +25,10 @@ SEGNI = {SODDISFATTO: "🟢", NON_SODDISFATTO: "🔴", DA_VERIFICARE: "🟡"}
 
 
 def profilo_predefinito() -> Path:
-    """Il profilo vero dello studio se ha il curriculum, altrimenti quello fittizio del PM per la demo."""
+    """Il profilo vero dello studio se ha il curriculum, altrimenti quello fittizio per la demo."""
+    from gare import demo
+    if demo.attiva() or not (CARTELLA_COLLAUDO / "profilo_demo_studio.toml").exists():
+        return demo.PROFILO_DEMO
     vero = CARTELLA_PROGETTO / "profilo_studio.toml"
     if vero.exists() and "[[servizi]]" in vero.read_text(encoding="utf-8"):
         return vero

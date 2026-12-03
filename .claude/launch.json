@@ -4,8 +4,32 @@
     {
       "name": "cruscotto",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "streamlit", "run", "cruscotto.py", "--server.address", "localhost", "--server.port", "8501", "--server.headless", "true", "--browser.gatherUsageStats", "false", "--client.toolbarMode", "minimal"],
+      "runtimeArgs": [
+        "-m",
+        "streamlit",
+        "run",
+        "cruscotto.py",
+        "--server.address",
+        "localhost",
+        "--server.port",
+        "8501",
+        "--server.headless",
+        "true",
+        "--browser.gatherUsageStats",
+        "false",
+        "--client.toolbarMode",
+        "minimal"
+      ],
       "port": 8501
+    },
+    {
+      "name": "demo",
+      "runtimeExecutable": "cmd.exe",
+      "runtimeArgs": [
+        "/c",
+        "set MODALITA_DEMO=1&& .venv\\Scripts\\python.exe -m streamlit run cruscotto.py --server.address localhost --server.port 8502 --server.headless true --browser.gatherUsageStats false --client.toolbarMode minimal"
+      ],
+      "port": 8502
     }
   ]
 }

@@ -101,6 +101,8 @@ class LocaleNonRaggiungibile(Exception):
 
 class Valutatore:
     def __init__(self, config: Configurazione, client: httpx.Client | None = None):
+        from gare.demo import vieta
+        vieta("la valutazione con il modello locale")
         self.config = config
         self.prompt = carica_prompt(config.versione_prompt)
         self.client = client or httpx.Client(timeout=config.timeout)
