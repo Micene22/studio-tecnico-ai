@@ -18,7 +18,7 @@ def gara(id_fonte, scadenza=date(2026, 12, 20), id_bando=1, procedura=None):
 
 
 def decisione(procedura, scelta, motivo=None, scadenza=None, nota=""):
-    return dec.Decisione("TED", procedura, 1, scelta, motivo, nota, "Paolo", scadenza)
+    return dec.Decisione("TED", procedura, 1, scelta, motivo, nota, "Titolare", scadenza)
 
 
 # ---------------------------------------------------------------- decisioni
@@ -152,3 +152,18 @@ def test_avviso_requisiti_solo_per_un_lotto_in_evidenza():
     assert evidenza == ["Requisiti indicati solo per il lotto 1 su 3 lotti: verificare gli altri"]
     assert altri == ["Somma dei sub-criteri = 85"]
     assert dati.avvisi_scheda(None) == ([], [])
+
+
+def test_chi_registra_dal_env_altrimenti_titolare(monkeypatch):
+    monkeypatch.setenv("NOME_UTENTE", "")
+    assert dec.nome_utente() == "Titolare"
+    assert dec.valida(dec.Decisione("TED", "p", 1, "partecipo")).chi == "Titolare"
+    monkeypatch.setenv("NOME_UTENTE", "  Ing. Rossi ")
+    assert dec.valida(dec.Decisione("TED", "p", 1, "partecipo")).chi == "Ing. Rossi"
+    assert dec.valida(dec.Decisione("TED", "p", 1, "partecipo", chi="Demo")).chi == "Demo"
+
+
+def test_migrazione_009_cambia_solo_il_predefinito():
+    from pathlib import Path
+    sql = (Path(__file__).parent.parent / "migrazioni" / "009_chi_predefinito.sql").read_text(encoding="utf-8")
+    assert "SET DEFAULT 'Titolare'" in sql and "UPDATE" not in sql.upper()

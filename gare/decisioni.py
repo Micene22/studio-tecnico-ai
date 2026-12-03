@@ -3,8 +3,13 @@
 La decisione riguarda la procedura (non la singola versione dell'avviso). Cambiare idea aggiunge una riga:
 lo storico non si cancella mai. Gli scarti hanno un motivo strutturato, utile per addestrare un classificatore.
 """
+import os
 from dataclasses import dataclass
 from datetime import date, datetime
+
+from dotenv import load_dotenv
+
+from gare.percorsi import CARTELLA_PROGETTO
 
 DECISIONI = {"partecipo": "Partecipo", "scarto": "Scarto", "da_approfondire": "Da approfondire"}
 MOTIVI_SCARTO = {
@@ -21,6 +26,15 @@ class DecisioneNonValida(ValueError):
     pass
 
 
+NOME_PREDEFINITO = "Titolare"
+
+
+def nome_utente() -> str:
+    """Chi registra le decisioni: NOME_UTENTE nel .env, altrimenti "Titolare"."""
+    load_dotenv(CARTELLA_PROGETTO / ".env")
+    return os.getenv("NOME_UTENTE", "").strip() or NOME_PREDEFINITO
+
+
 @dataclass
 class Decisione:
     fonte: str
@@ -29,7 +43,7 @@ class Decisione:
     decisione: str
     motivo_scarto: str | None = None
     nota: str = ""
-    chi: str = "Paolo"
+    chi: str = ""          # vuoto = nome_utente()
     scadenza_alla_decisione: date | None = None
     creato: datetime | None = None
     id: int | None = None
@@ -53,7 +67,7 @@ def valida(d: Decisione) -> Decisione:
     elif d.motivo_scarto is not None:
         raise DecisioneNonValida("Il motivo si indica solo per lo scarto.")
     d.nota = d.nota.strip()
-    d.chi = (d.chi or "Paolo").strip()
+    d.chi = (d.chi or "").strip() or nome_utente()
     return d
 
 

@@ -49,7 +49,7 @@ def modulo_decisione(*, fonte: str, id_procedura: str, bando_id: int, id_fonte: 
             # si valida QUI, prima di salvare: il modulo non si fida di chi riceve la decisione
             registra(decisioni.valida(decisioni.Decisione(fonte, id_procedura, bando_id, scelta,
                                                           motivo if scelta == "scarto" else None, nota or "",
-                                                          "Paolo", scadenza)))
+                                                          decisioni.nome_utente(), scadenza)))
         except decisioni.DecisioneNonValida as e:
             st.error(str(e))  # i valori scelti restano: si corregge e si registra
             return
