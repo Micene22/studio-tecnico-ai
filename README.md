@@ -126,7 +126,7 @@ copy profilo_studio.example.toml profilo_studio.toml  # poi adattalo allo studio
 
 ```powershell
 .venv\Scripts\python -m gare.carica_demo   # crea lo schema "demo" e lo riempie da demo/dati_demo.json
-Avvia_demo.bat                              # cruscotto su http://localhost:8502 con MODALITA_DEMO=1
+Avvia_demo.bat                              # vista 3D su http://localhost:8502/gioco con MODALITA_DEMO=1
 ```
 
 La demo usa uno schema dedicato (`demo`) dello stesso database: i dati veri in `public` non si toccano. Contiene
@@ -138,9 +138,12 @@ quota. Ricaricando lo schema si torna ai dati di partenza.
 
 ### Uso reale
 
-Doppio clic su **`Avvia_gestionale.bat`**: apre il cruscotto (http://localhost:8501) e il pianificatore dei giri
-(06:00 ricerca, triage e schede; 22:00 solo schede; il giro saltato parte appena si apre). Chiudendo la finestra
-si ferma tutto. La chiave di Gemini si inserisce dal cruscotto.
+Doppio clic su **`Avvia_gestionale.bat`**: apre la vista 3D (http://localhost:8501/gioco) e il pianificatore dei
+giri (06:00 ricerca, triage e schede; 22:00 solo schede; il giro saltato parte appena si apre). Chiudendo la
+finestra si ferma tutto. La vista classica resta su http://localhost:8501 (pulsante «Vista classica» nella barra).
+Un solo server (`gestionale.py`, con `st.App`) serve la vista classica, la pagina 3D e la sua API locale, protetta
+da token di sessione e controllo di Host e Origin. La chiave di Gemini si inserisce dal cruscotto o dall'icona
+«Chiavi» della vista 3D e resta solo in `.cruscotto/segreti.json`.
 
 ```powershell
 .venv\Scripts\python -m gare.cerca --giorni 7 --salva --valuta          # ricerca, filtro e triage a mano

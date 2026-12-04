@@ -105,5 +105,10 @@ def test_script_dentro_la_cartella_del_progetto():
     bat = (BASE / "Avvia_gestionale.bat").read_bytes()
     assert b"\r\n" in bat and bat.isascii()
     testo = bat.decode("ascii")
-    assert 'cd /d "%~dp0"' in testo and "-m gare.pianificatore" in testo and "streamlit run cruscotto.py" in testo
-    assert "--server.address localhost" in testo
+    assert 'cd /d "%~dp0"' in testo and "-m gare.pianificatore" in testo and "streamlit run gestionale.py" in testo
+    assert "--server.address localhost" in testo and "http://localhost:8501/gioco" in testo      # compito 12
+    demo = (BASE / "Avvia_demo.bat").read_bytes()
+    assert b"\r\n" in demo and demo.isascii()
+    demo = demo.decode("ascii")
+    assert "set MODALITA_DEMO=1" in demo and "streamlit run gestionale.py" in demo and "--server.port 8502" in demo
+    assert "http://localhost:8502/gioco" in demo and "gare.pianificatore" not in demo

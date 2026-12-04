@@ -1,0 +1,41 @@
+"""Avvio del gestionale (compito 12): un solo server, una sola porta.
+
+    /        vista classica (le pagine Streamlit di cruscotto.py)
+    /gioco   la vista 3D a tutto schermo (file in vetrina/, nessun CDN)
+    /api/... i dati della vista 3D, con le stesse funzioni di gare/
+
+Si avvia con: python -m streamlit run gestionale.py (vedi Avvia_gestionale.bat e Avvia_demo.bat).
+"""
+from pathlib import Path
+
+import streamlit as st
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
+
+from gare import gioco_api as api
+
+CARTELLA = Path(__file__).parent
+
+
+class FileVetrina(StaticFiles):
+    """I file della vetrina si riconvalidano a ogni apertura (ETag, risposta 304): mai moduli vecchi dopo un aggiornamento."""
+
+    def file_response(self, *args, **kwargs):
+        risposta = super().file_response(*args, **kwargs)
+        risposta.headers["Cache-Control"] = "no-cache"
+        return risposta
+
+app = st.App(
+    CARTELLA / "cruscotto.py",
+    routes=[
+        Route("/gioco", api.pagina_gioco),               # con il token di sessione dentro
+        Route("/api/stato", api.api_stato),
+        Route("/api/podio", api.api_podio),
+        Route("/api/fascicolo", api.api_fascicolo),
+        Route("/api/decisione", api.api_decisione, methods=["POST"]),
+        Route("/api/menu", api.api_menu),
+        Route("/api/chiave", api.api_chiave, methods=["POST"]),
+        Route("/api/impostazioni", api.api_impostazioni, methods=["POST"]),
+        Mount("/gioco", FileVetrina(directory=CARTELLA / "vetrina", html=False), name="gioco"),
+    ],
+)

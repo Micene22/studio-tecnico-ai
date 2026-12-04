@@ -15,6 +15,7 @@ CARTELLA_PROGETTO = Path(__file__).parent.parent
 FILE_IMPOSTAZIONI = CARTELLA_PROGETTO / ".cruscotto" / "impostazioni.json"
 CAMBIO_PREDEFINITO = 0.92   # da aggiornare: valore indicativo USD -> EUR
 PIANI = ("gratuito", "pagamento")
+QUALITA_GRAFICA = ("alta", "bassa")   # vista 3D (compito 12): bassa = niente filtri, ombre ridotte
 
 
 @dataclass
@@ -25,6 +26,7 @@ class Impostazioni:
     piano: str = "gratuito"
     cambio_usd_eur: float = CAMBIO_PREDEFINITO
     modello_gemini: str | None = None   # scelto dal cruscotto; se manca vale GEMINI_MODEL del .env
+    qualita_grafica: str = "alta"       # vista 3D: "alta" | "bassa"
     origini: dict[str, str] = field(default_factory=dict)  # campo -> 'impostazioni' | '.env' | 'predefinito'
 
     @property
@@ -83,6 +85,8 @@ def carica(file: Path | None = None) -> Impostazioni:
             origini[nome] = ".env"
         else:
             origini[nome] = "predefinito"
+    if dal_file.get("qualita_grafica") in QUALITA_GRAFICA:
+        imp.qualita_grafica = dal_file["qualita_grafica"]
     imp.origini = origini
     return imp
 
@@ -91,6 +95,8 @@ def salva(imp: Impostazioni, file: Path | None = None) -> None:
     file = file or FILE_IMPOSTAZIONI
     if imp.piano not in PIANI:
         raise ValueError(f"piano non valido: {imp.piano}")
+    if imp.qualita_grafica not in QUALITA_GRAFICA:
+        raise ValueError(f"qualità grafica non valida: {imp.qualita_grafica}")
     if imp.cambio_usd_eur is None or imp.cambio_usd_eur <= 0:
         raise ValueError("il cambio USD -> EUR deve essere maggiore di zero")
     for nome in ("tetto_giorno_eur", "tetto_settimana_eur", "tetto_mese_eur"):

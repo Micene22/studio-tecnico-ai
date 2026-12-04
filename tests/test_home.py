@@ -165,7 +165,7 @@ def test_catalogo_dei_modelli_e_licenze():
     catalogo = json.loads((cartella / "catalogo.json").read_text(encoding="utf-8"))
     licenze = (cartella / "LICENZE.md").read_text(encoding="utf-8")
     assert "schede" not in catalogo["edifici"]          # il tempio Schede resta fatto in codice
-    usati = {v["file"] for v in catalogo["edifici"].values()} | set(catalogo["personaggi"]["file"]) |         {a["file"] for a in catalogo.get("arredi", [])} | {v for v in catalogo["mobili"].values() if isinstance(v, str)}
+    usati = {v["file"] for v in catalogo["edifici"].values()} | set(catalogo["personaggi"]["file"]) |         {a["file"] for a in catalogo.get("arredi", [])} | {v for v in catalogo["mobili"].values() if isinstance(v, str)} |         {v for v in catalogo["strade"].values() if isinstance(v, str)} | set(catalogo["auto"]["file"])
     assert 3 <= len(catalogo["personaggi"]["file"]) <= 5
     for f in usati:                                     # ogni modello usato c'è ed è elencato con la licenza
         assert (cartella / f).is_file() and f"`{f}`" in licenze
@@ -189,10 +189,8 @@ class ConnFinta:
         return (1,)
 
 
-@pytest.fixture
-def database_finto(monkeypatch):
-    import streamlit as st
-
+def applica_database_finto(monkeypatch) -> None:
+    """Database finto per la Home e per l'API della vista 3D (anche con scope di modulo)."""
     from gare import db, decisioni
 
     @contextmanager
@@ -209,6 +207,13 @@ def database_finto(monkeypatch):
     monkeypatch.setattr(dati, "leggi_coda_schede", lambda _: 2)
     monkeypatch.setattr(dati, "leggi_dati_agenti", lambda *_: dati.DatiAgenti())
     monkeypatch.setattr(decisioni, "correnti", lambda _: {})
+
+
+@pytest.fixture
+def database_finto(monkeypatch):
+    import streamlit as st
+
+    applica_database_finto(monkeypatch)
     st.cache_resource.clear()
     yield
     st.cache_resource.clear()

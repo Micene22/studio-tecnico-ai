@@ -25,6 +25,16 @@ L'edificio Schede (il tempio con le colonne), il terreno, gli alberi e le nuvole
 | `mobili/computerKeyboard.glb` | Furniture Kit 2.0 | https://kenney.nl/assets/furniture-kit | CC0 | tastiera | `9d9135789de2120e9f41ce3f0a56dd1b15f40adcc7888739bb842a2d820da322` |
 | `mobili/pottedPlant.glb` | Furniture Kit 2.0 | https://kenney.nl/assets/furniture-kit | CC0 | pianta degli uffici | `5b760eda2766f75fda36b2c5df652a1662f82981ef64cd8fa7fe7bcd386b3a15` |
 | `mobili/bookcaseOpen.glb` | Furniture Kit 2.0 | https://kenney.nl/assets/furniture-kit | CC0 | libreria degli uffici | `750702218d68c062b15dfef6ab06a4014d1cfa8bd05f02e57c53b7e13bec157c` |
+| `strade/road-straight.glb` | City Kit (Roads) 2.2 | https://kenney.nl/assets/city-kit-roads | CC0 | strada dritta | `f8f744fb6fc96dedd5ad1f763b550166f2624a3757bf36b4b39969d2e7cacac5` |
+| `strade/road-bend.glb` | City Kit (Roads) 2.2 | https://kenney.nl/assets/city-kit-roads | CC0 | curva | `9752f63448c8e7a3d30ca2e0e1bb6784c5adb72b56a2b05667be8d546c1674bc` |
+| `strade/road-crossroad.glb` | City Kit (Roads) 2.2 | https://kenney.nl/assets/city-kit-roads | CC0 | incrocio | `2dc52a28cf89ec88025a047c0f6fff4c643f16b0f50f0e9a1140f16230c28b12` |
+| `strade/light-square.glb` | City Kit (Roads) 2.2 | https://kenney.nl/assets/city-kit-roads | CC0 | lampione | `6230d136c8883d7f9bc1b86f0309077e452e26e5e1e587ef1b77abef3c5f047c` |
+| `strade/Textures/colormap.png` | City Kit (Roads) 2.2 | https://kenney.nl/assets/city-kit-roads | CC0 | tavolozza delle strade | `a48e2962661ae44368ffddf3054f80ed8491d082b757dcc3011184cd9a98b185` |
+| `auto/sedan.glb` | Car Kit 3.1 | https://kenney.nl/assets/car-kit | CC0 | auto | `b532ea7d2c59f7f6b22b138cf1955218a2c1898f1cea932af4d3fd563c3959b7` |
+| `auto/taxi.glb` | Car Kit 3.1 | https://kenney.nl/assets/car-kit | CC0 | auto | `3803539718ffd3b84b515dbce8ed6b489f1ff5be58edb1903d2c5db5c584bdc7` |
+| `auto/van.glb` | Car Kit 3.1 | https://kenney.nl/assets/car-kit | CC0 | furgone | `ed4ed56e8e5ed98db050af09ed2062b3b6bb7b93eab1e563cb6774b387b233a1` |
+| `auto/delivery.glb` | Car Kit 3.1 | https://kenney.nl/assets/car-kit | CC0 | furgone delle consegne | `426a3e3a2c242c05c889b1445ba02ef95b2c8b7cd6f597e1275ef736a826014b` |
+| `auto/Textures/colormap.png` | Car Kit 3.1 | https://kenney.nl/assets/car-kit | CC0 | tavolozza delle auto | `f3622a03a20c6696065cae9cbe391351be873508af190c2ebd1d420c055787a5` |
 
-Se un file manca, la scena usa la forma fatta in codice (edifici, personaggi e mobili): la Home funziona lo stesso.
+Se un file manca, la scena usa la forma fatta in codice (edifici, personaggi, mobili, strade e auto): la Home funziona lo stesso.
 Per aggiungere un modello: solo da kenney.nl o quaternius.com, licenza CC0, una riga qui e una voce in `catalogo.json`.

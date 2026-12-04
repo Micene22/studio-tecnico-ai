@@ -1,5 +1,5 @@
 {
-  "nota": "Modelli .glb usati dalla scena (Kenney, CC0: vedi LICENZE.md). Se una voce manca o il file non c'è, la scena usa la forma in codice. L'edificio Schede è sempre in codice. I mobili arredano gli uffici (compito 10).",
+  "nota": "Modelli .glb usati dalla scena (Kenney, CC0: vedi LICENZE.md). Se una voce manca o il file non c'è, la scena usa la forma in codice. L'edificio Schede è sempre in codice. I mobili arredano gli uffici (compito 10); strade e auto sono del compito 12.",
   "edifici": {
     "gare": {
       "file": "citta/building-skyscraper-a.glb",
@@ -53,5 +53,21 @@
     "tastiera": "mobili/computerKeyboard.glb",
     "pianta": "mobili/pottedPlant.glb",
     "libreria": "mobili/bookcaseOpen.glb"
+  },
+  "strade": {
+    "larghezza": 3.2,
+    "dritta": "strade/road-straight.glb",
+    "curva": "strade/road-bend.glb",
+    "incrocio": "strade/road-crossroad.glb",
+    "lampione": "strade/light-square.glb"
+  },
+  "auto": {
+    "lunghezza": 2.6,
+    "file": [
+      "auto/sedan.glb",
+      "auto/taxi.glb",
+      "auto/van.glb",
+      "auto/delivery.glb"
+    ]
   }
 }

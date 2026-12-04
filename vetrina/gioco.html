@@ -1,0 +1,71 @@
+<!doctype html>
+<!-- Vista 3D a tutto schermo (compito 12), servita da gestionale.py su /gioco: nessun iframe, nessun CDN.
+     Il token di sessione lo scrive il server al posto del segnaposto: senza, l'API risponde 401. -->
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="token" content="__TOKEN__">
+<meta name="referrer" content="no-referrer">
+<base href="/gioco/">
+<title>Gestionale gare</title>
+<link rel="stylesheet" href="stile.css">
+<link rel="stylesheet" href="gioco.css">
+<script type="importmap">
+{"imports": {"three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/"}}
+</script>
+</head>
+<body>
+<header id="barra">
+  <div class="studio"><span class="stemma">◆</span><b id="studio">Gestionale gare</b><span id="chip-demo" hidden>DEMO</span></div>
+  <div class="numeri">
+    <button type="button" class="numero" id="n-nuovi" title="Bandi nuovi dell'ultima ricerca"><small>Bandi nuovi</small><b>…</b></button>
+    <button type="button" class="numero" id="n-decidere" title="Vai al Podio"><small>Da decidere</small><b>…</b></button>
+    <button type="button" class="numero" id="n-scadenza" title="La prossima scadenza utile"><small>Prossima scadenza</small><b>…</b></button>
+    <button type="button" class="numero" id="n-spesa" title="Spesa e tetti"><small>Spesa del mese</small><b>…</b></button>
+  </div>
+  <nav class="icone">
+    <button type="button" data-vai="campus" title="Campus">🏠<span>Campus</span></button>
+    <button type="button" data-vai="podio" title="Podio">🏆<span>Podio</span></button>
+    <i class="sep"></i>
+    <button type="button" data-pannello="chiavi" title="Chiavi API">🔑<span>Chiavi</span></button>
+    <button type="button" data-pannello="spesa" title="Spesa e tetti">💶<span>Spesa</span></button>
+    <button type="button" data-pannello="impostazioni" title="Impostazioni">⚙️<span>Impostazioni</span></button>
+    <button type="button" data-pannello="esecuzione" title="Esecuzione automatica">⏱️<span>Esecuzione</span></button>
+    <a href="/" title="Vista classica">🗂️<span>Vista classica</span></a>
+    <button type="button" data-pannello="demo" id="icona-demo" title="Info demo" hidden>ℹ️<span>Info demo</span></button>
+    <button type="button" id="aggiorna" title="Aggiorna adesso">⟳<span>Aggiorna</span></button>
+  </nav>
+</header>
+
+<div id="vetrina">
+  <canvas id="tela"></canvas>
+  <div id="etichette"></div>
+  <div id="etichette-ufficio"></div>
+  <div id="podio-carte"></div>
+  <button id="indietro" type="button" hidden>← Campus <span></span></button>
+  <div id="velo"></div>
+  <div id="riquadro" hidden></div>
+  <div id="legenda"></div>
+  <div id="qualita-chip"></div>
+  <div id="caricamento">Preparo il campus…</div>
+</div>
+
+<section id="pannello" class="pannello" hidden aria-live="polite">
+  <header><h2></h2><button type="button" class="chiudi" title="Chiudi (Esc)">✕</button></header>
+  <div class="corpo"></div>
+</section>
+
+<section id="fascicolo" class="pannello largo" hidden>
+  <header><h2></h2><button type="button" class="chiudi" title="Chiudi (Esc)">✕</button></header>
+  <div class="sotto-titolo"></div>
+  <nav class="schede-fascicolo"></nav>
+  <div class="corpo"></div>
+  <div class="timbri"></div>
+  <div class="spazio-timbro"></div>
+</section>
+
+<div id="avviso" hidden></div>
+
+<script type="module" src="gioco.js"></script>
+</body>
+</html>

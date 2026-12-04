@@ -8,6 +8,7 @@ import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
 import { COLORI_STATO, NOMI_STATO } from "./ripiego.js";
 import { PELLE_MINI, ricoloraModello } from "./colori.js";
 import { Ufficio, caricaMobili } from "./ufficio.js";
+import { Mondo, Effetti } from "./mondo.js";
 
 // ---------------------------------------------------------------- palette (nostra: toni sobri, un accento per stato)
 const P = {
@@ -23,6 +24,8 @@ const S2 = Math.SQRT1_2;
 const daSchermo = (u, v) => new THREE.Vector3((u + v) * S2, 0, (v - u) * S2);
 
 const PIAZZA = daSchermo(0, 6.5);
+export const PODIO = daSchermo(0, 12.6);     // vista a tutto schermo (compito 12): l'area del Podio davanti alla piazza
+export { daSchermo };
 const MASSIMO_PERSONAGGI = 5;
 const DISPOSIZIONE = {
   gare: { pos: daSchermo(-7.6, 1.8), forma: "torre" },
@@ -263,7 +266,12 @@ async function caricaGlb(loader, file) {
 // ---------------------------------------------------------------- la scena
 
 export class Campus {
-  constructor(contenitore, apri) {
+  // opzioni.gioco: vista a tutto schermo (compito 12): camera prospettica bassa, mondo esteso, qualità alta/bassa
+  constructor(contenitore, apri, opzioni = {}) {
+    this.gioco = !!opzioni.gioco;
+    this.qualita = opzioni.qualita === "bassa" ? "bassa" : "alta";
+    this.altriColpi = [];       // oggetti cliccabili aggiunti da fuori (Podio): userData {titolo, testo, azione}
+    this.ultimoInput = performance.now();
     this.contenitore = contenitore;
     this.apri = apri;
     this.tela = contenitore.querySelector("#tela");
@@ -284,7 +292,8 @@ export class Campus {
     this.indietro.addEventListener("click", () => this.esci());
     window.addEventListener("keydown", (ev) => { if (ev.key === "Escape") this.esci(); });
     this.orologio = new THREE.Clock();
-    this.prestazioniBasse = (navigator.hardwareConcurrency || 4) <= 4;
+    this.prestazioniBasse = this.gioco ? this.qualita === "bassa" : (navigator.hardwareConcurrency || 4) <= 4;
+    this.luminoso = this.gioco && !this.prestazioniBasse;   // accenti «più che bianchi» per il bloom
     this.pronta = this._costruisci();
   }
 
@@ -292,34 +301,50 @@ export class Campus {
     const r = new THREE.WebGLRenderer({ canvas: this.tela, antialias: true, alpha: true, powerPreference: "high-performance" });
     r.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.prestazioniBasse ? 1.25 : 2));
     r.shadowMap.enabled = true;
-    r.shadowMap.type = THREE.PCFShadowMap;
-    r.toneMapping = THREE.NeutralToneMapping;
+    r.shadowMap.type = THREE.PCFShadowMap;      // in three 0.187 la PCF filtra già morbida (con shadow.radius)
+    r.toneMapping = this.gioco ? THREE.ACESFilmicToneMapping : THREE.NeutralToneMapping;
+    r.toneMappingExposure = this.gioco ? 1.05 : 1;
     r.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer = r;
 
     this.scena = new THREE.Scene();
     this.campo = new THREE.Group();       // il campus; gli uffici sono gruppi a parte, uno visibile alla volta
     this.scena.add(this.campo);
-    this.camera = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.1, 200);
-    this.camera.position.set(30, 25, 30);
+    if (this.gioco) {         // vicina e bassa, prospettica: il campus come un videogioco
+      this.camera = new THREE.PerspectiveCamera(34, 1, 0.5, 420);
+      this.camera.position.set(25, 19, 25);
+    } else {
+      this.camera = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.1, 200);
+      this.camera.position.set(30, 25, 30);
+    }
     this.controlli = new OrbitControls(this.camera, this.tela);
     this.controlli.target.set(0.6, 1.4, 0.6);
-    this.controlli.enableZoom = false;       // la rotella resta allo scorrimento della pagina
+    this.controlli.enableZoom = this.gioco;   // nella Home la rotella resta allo scorrimento della pagina
     this.controlli.enablePan = false;
     this.controlli.enableDamping = true;
-    this.controlli.minAzimuthAngle = Math.PI / 4 - 0.45;
-    this.controlli.maxAzimuthAngle = Math.PI / 4 + 0.45;
-    this.controlli.minPolarAngle = 0.85;
-    this.controlli.maxPolarAngle = 1.12;
+    this.controlli.minAzimuthAngle = Math.PI / 4 - (this.gioco ? 0.95 : 0.45);
+    this.controlli.maxAzimuthAngle = Math.PI / 4 + (this.gioco ? 0.95 : 0.45);
+    this.controlli.minPolarAngle = this.gioco ? 0.8 : 0.85;
+    this.controlli.maxPolarAngle = this.gioco ? 1.27 : 1.12;
+    this.controlli.minDistance = 14;
+    this.controlli.maxDistance = 62;
     this.controlli.update();
+    this.scartoBase = this.camera.position.clone().sub(this.controlli.target);
 
-    this.scena.add(new THREE.HemisphereLight(0xeef4fb, 0xb8a98f, 1.5));
-    const sole = new THREE.DirectionalLight(0xfff1dc, 2.3);
-    sole.position.set(-14, 26, 12);
+    const sole = new THREE.DirectionalLight(this.gioco ? 0xffb676 : 0xfff1dc, this.gioco ? 3.4 : 2.3);
+    if (this.gioco) {         // ora dorata: sole basso e caldo, cielo e terra tinti, riflessi dalla RoomEnvironment
+      this.scena.add(new THREE.HemisphereLight(0xffd6ad, 0x7d6f5c, 0.85));
+      sole.position.set(-27, 12.5, 6);
+    } else {
+      this.scena.add(new THREE.HemisphereLight(0xeef4fb, 0xb8a98f, 1.5));
+      sole.position.set(-14, 26, 12);
+    }
     sole.castShadow = true;
-    const ms = this.prestazioniBasse ? 1024 : 2048;
+    const ms = this.prestazioniBasse ? 1024 : this.gioco ? 4096 : 2048;
     sole.shadow.mapSize.set(ms, ms);
-    Object.assign(sole.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20, near: 1, far: 70 });
+    const lato = this.gioco ? 30 : 20;
+    Object.assign(sole.shadow.camera, { left: -lato, right: lato, top: lato, bottom: -lato, near: 1, far: 90 });
+    if (this.gioco && !this.prestazioniBasse) sole.shadow.radius = 3;
     sole.shadow.bias = -0.0006;
     sole.shadow.normalBias = 0.02;
     this.scena.add(sole);
@@ -351,6 +376,12 @@ export class Campus {
       this.campo.add(gltf.scene);
     }
 
+    if (this.gioco) {
+      this.mondo = new Mondo(this, { caricaGlb, daSchermo });
+      await this.mondo.costruisci();
+      if (!this.prestazioniBasse) this.effetti = new Effetti(this);
+    }
+
     this._eventi();
     new ResizeObserver(() => this._dimensioni()).observe(this.tela);
     this._dimensioni();
@@ -359,6 +390,10 @@ export class Campus {
 
   // ---------------------------------------------------------------- ambiente
   _terreno() {
+    if (this.gioco) {         // niente disco sospeso: il prato è il mondo (Mondo) e sfuma nella nebbia
+      this._piazza();
+      return;
+    }
     const zoccolo = cilindro(15.6, 15.2, 1.2, P.zoccolo, 64);
     zoccolo.position.y = -0.62;
     this.campo.add(zoccolo);
@@ -366,6 +401,10 @@ export class Campus {
     prato.position.y = -0.04;
     prato.castShadow = false;
     this.campo.add(prato);
+    this._piazza();
+  }
+
+  _piazza() {
     const piazza = cilindro(3.2, 3.2, 0.06, P.piazza, 40);
     piazza.position.copy(PIAZZA).setY(0.04);
     piazza.castShadow = false;
@@ -397,7 +436,7 @@ export class Campus {
     let seme = 7;
     const caso = () => ((seme = (seme * 16807) % 2147483647) / 2147483647);
     const occupato = (p) => Object.values(this.edifici).some((e) => e.gruppo.position.distanceTo(p) < e.raggio + 1.4)
-      || p.distanceTo(PIAZZA) < 4.2 || this._vicinoAVialetto(p);
+      || p.distanceTo(PIAZZA) < 4.2 || this._vicinoAVialetto(p) || (this.gioco && p.distanceTo(PODIO) < 5.4);
     let messi = 0;
     for (let t = 0; t < 400 && messi < 26; t++) {
       const ang = caso() * Math.PI * 2;
@@ -470,6 +509,7 @@ export class Campus {
     const { gruppo, w, d, cima } = costruito;
     gruppo.position.copy(conf.pos);
     this.campo.add(gruppo);
+    if (this.luminoso && gruppo.userData.vetri) gruppo.userData.vetri.material.color.setScalar(2.2);
 
     // anello dello stato attorno alla base e faro sul tetto
     const raggio = Math.hypot(w, d) / 2 + 0.55;
@@ -520,8 +560,8 @@ export class Campus {
       const cambiato = !e.reparto || e.reparto.stato !== rep.stato;
       e.reparto = rep;
       const c = COLORI_STATO[rep.stato];
-      e.anello.material.color.set(c);
-      e.faro.material.color.set(c);
+      e.anello.material.color.set(c).multiplyScalar(this.luminoso ? 2.6 : 1);
+      e.faro.material.color.set(c).multiplyScalar(this.luminoso ? 3 : 1);
       e.etichetta.className = `etichetta ${rep.stato}`;
       e.etichetta.style.setProperty("--colore", c);
       e.etichetta.innerHTML = `<b><span class="pallino"></span>${esc(rep.nome)}</b>`
@@ -609,17 +649,33 @@ export class Campus {
 
   _eventi() {
     this.raggio = new THREE.Raycaster();
-    const colpi = () => (this.dentro ? this.uffici[this.dentro].colpi : Object.values(this.edifici).map((e) => e.colpo));
-    const chiaveSotto = (ev) => {
+    const colpi = () => (this.dentro ? this.uffici[this.dentro].colpi
+      : [...Object.values(this.edifici).map((e) => e.colpo), ...this.altriColpi]);
+    const datiSotto = (ev) => {
       const r = this.tela.getBoundingClientRect();
       const ndc = new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
       this.raggio.setFromCamera(ndc, this.camera);
-      const u = this.raggio.intersectObjects(colpi(), false)[0]?.object.userData;
+      return this.raggio.intersectObjects(colpi(), false)[0]?.object.userData;
+    };
+    const chiaveSotto = (ev) => {
+      const u = datiSotto(ev);
       return (this.dentro ? u?.agente : u?.chiave) ?? null;
     };
     this.tela.addEventListener("pointermove", (ev) => {
       this.ultimoPuntatore = ev;
       if (this.transizione) return;
+      const altro = !this.dentro ? datiSotto(ev) : null;
+      if (altro?.azione) {                    // oggetti del Podio
+        this.sopra = null;
+        this.sopraAltro = altro;
+        this.tela.style.cursor = "pointer";
+        this.riquadro.style.setProperty("--colore", altro.colore || "#c9a227");
+        this.riquadro.innerHTML = `<h4>${esc(altro.titolo)}</h4><div>${esc(altro.testo || "")}</div>`
+          + `<div class="apri">Clic per aprire</div>`;
+        this._posaRiquadro(ev);
+        return;
+      }
+      this.sopraAltro = null;
       const k = chiaveSotto(ev);
       this.sopra = k;
       const cliccabile = this.dentro ? this.uffici[this.dentro].postazioni[k]?.a.attivo : this._haUfficio(k);
@@ -627,6 +683,10 @@ export class Campus {
       if (k) this._mostraRiquadro(k, ev);
       else this.riquadro.hidden = true;
     });
+    for (const tipo of ["pointerdown", "wheel", "keydown"]) {
+      (tipo === "keydown" ? window : this.tela).addEventListener(tipo, () => { this.ultimoInput = performance.now(); },
+        { passive: true });
+    }
     this.tela.addEventListener("pointerleave", () => {
       this.sopra = null;
       this.riquadro.hidden = true;
@@ -636,6 +696,11 @@ export class Campus {
     this.tela.addEventListener("pointerup", (ev) => {
       if (!giu || Math.hypot(ev.clientX - giu[0], ev.clientY - giu[1]) > 5) return;  // era un trascinamento
       if (this.transizione) return;
+      const altro = !this.dentro ? datiSotto(ev) : null;
+      if (altro?.azione) {
+        altro.azione();
+        return;
+      }
       const k = chiaveSotto(ev);
       if (!k) return;
       if (!this.dentro) {
@@ -696,9 +761,32 @@ export class Campus {
     this.camera.position.copy(punto).add(scarto);
   }
 
+  _altoVisibile() {     // altezza del mondo inquadrata al centro della vista (ortografica o prospettica)
+    if (!this.camera.isPerspectiveCamera) return this.alto;
+    const distanza = this.camera.position.distanceTo(this.controlli.target);
+    return 2 * distanza * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+  }
+
   _zoomUfficio(u) {
     const largo = u.lato * Math.SQRT2 * 1.18, alto = u.lato * 0.62 + 3.6;
-    return Math.min((this.alto * this.aspetto) / largo, this.alto / alto);
+    const visibile = this._altoVisibile();
+    return Math.min((visibile * this.aspetto) / largo, visibile / alto);
+  }
+
+  // volo morbido della camera verso un punto (vista a tutto schermo): stessa angolazione, distanza nuova
+  async volaA(punto, distanza = null, ms = 1100) {
+    if (this.transizione || this.dentro) return;
+    this.transizione = true;
+    this.riquadro.hidden = true;
+    const da = this.controlli.target.clone();
+    const scarto = this.camera.position.clone().sub(da);
+    const d0 = scarto.length(), d1 = distanza ?? d0;
+    await this._anima(ms, (k) => {
+      this.controlli.target.copy(da).lerp(punto, k);
+      this.camera.position.copy(this.controlli.target).addScaledVector(scarto.clone().normalize(), d0 + (d1 - d0) * k);
+    });
+    this.ultimoInput = performance.now();
+    this.transizione = false;
   }
 
   async entra(chiave) {
@@ -716,6 +804,10 @@ export class Campus {
     }
     u.aggiorna(agenti, this.scelto);
     this.campusTarget ??= this.controlli.target.clone();
+    if (this.gioco) {     // dentro gli uffici l'angolazione è quella per cui sono disegnati
+      this.campusScarto = this.camera.position.clone().sub(this.controlli.target);
+      this.camera.position.copy(this.controlli.target).add(this.scartoBase.clone().setLength(this.campusScarto.length()));
+    }
     const da = this.controlli.target.clone();
     const verso = this.edifici[chiave].gruppo.position.clone().setY(this.edifici[chiave].cima / 2);
     this.velo.classList.add("su");
@@ -752,6 +844,8 @@ export class Campus {
     this.campo.visible = true;
     this.strato.hidden = false;
     this._guarda(this.campusTarget);
+    if (this.campusScarto) this.camera.position.copy(this.campusTarget).add(this.campusScarto);
+    this.campusTarget = null;
     this.velo.classList.remove("su");
     await this._anima(500, (k) => this._zoom(1.6 - 0.6 * k));
     this.transizione = false;
@@ -770,9 +864,11 @@ export class Campus {
     const alto = Math.max(23, 33 / aspetto);
     this.alto = alto;
     this.aspetto = aspetto;
-    if (this.dentro && !this.transizione) this._zoom(this._zoomUfficio(this.uffici[this.dentro]));
-    Object.assign(this.camera, { left: -alto * aspetto / 2, right: alto * aspetto / 2, top: alto / 2, bottom: -alto / 2 });
+    if (this.camera.isPerspectiveCamera) this.camera.aspect = aspetto;
+    else Object.assign(this.camera, { left: -alto * aspetto / 2, right: alto * aspetto / 2, top: alto / 2, bottom: -alto / 2 });
     this.camera.updateProjectionMatrix();
+    if (this.dentro && !this.transizione) this._zoom(this._zoomUfficio(this.uffici[this.dentro]));
+    this.effetti?.dimensioni(w, h);
   }
 
   _fotogramma() {
@@ -789,9 +885,11 @@ export class Campus {
     this.controlli.update();
     if (this.dentro && !this.campo.visible) {
       this.uffici[this.dentro].fotogramma(dt, t, this.camera, this.tela.clientWidth, this.tela.clientHeight, this.sopra);
-      this.renderer.render(this.scena, this.camera);
+      this._disegna(null);
       return;
     }
+    this._deriva(dt);
+    this.mondo?.fotogramma(dt, t);
 
     for (const n of this.nuvole) {           // sfondo: nuvole lente (sempre, non è "lavoro")
       n.userData.u += n.userData.velocita * dt;
@@ -830,7 +928,27 @@ export class Campus {
     this._posaEtichette();
 
     for (const p of this.personaggi) this._muovi(p, dt, t);
-    this.renderer.render(this.scena, this.camera);
+    this.dopoFotogramma?.(dt, t);
+    const sotto = this.sopra && this._haUfficio(this.sopra) ? this.edifici[this.sopra].gruppo : this.sopraAltro?.oggetto;
+    this._disegna(sotto || null);
+  }
+
+  _disegna(selezionato) {
+    if (this.effetti) this.effetti.disegna(selezionato);
+    else this.renderer.render(this.scena, this.camera);
+  }
+
+  // a riposo (8 s senza mouse né tasti) la camera ondeggia piano attorno al campus
+  _deriva(dt) {
+    if (!this.gioco || this.transizione || performance.now() - this.ultimoInput < 8000) return;
+    const scarto = this.camera.position.clone().sub(this.controlli.target);
+    const sf = new THREE.Spherical().setFromVector3(scarto);
+    const centro = Math.PI / 4, ampiezza = 0.5;
+    this.versoDeriva ??= 1;
+    if (sf.theta > centro + ampiezza) this.versoDeriva = -1;
+    if (sf.theta < centro - ampiezza) this.versoDeriva = 1;
+    sf.theta += this.versoDeriva * dt * 0.035;
+    this.camera.position.copy(this.controlli.target).add(new THREE.Vector3().setFromSpherical(sf));
   }
 
   // etichette HTML sopra gli edifici; se due si sovrappongono, quella più lontana sale
