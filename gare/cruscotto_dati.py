@@ -277,10 +277,21 @@ class Spesa:
         return "superato" if q >= 1 else "oltre l'80%" if q >= 0.8 else "ok"
 
 
+def ora_della_spesa() -> datetime | None:
+    """Nella demo i periodi (oggi, settimana, mese) partono dalla data della demo, non da quella reale."""
+    from datetime import time
+
+    from gare import demo
+    from gare.costi import FUSO
+    if not demo.attiva():
+        return None
+    return datetime.combine(demo.data_demo(), time(23, 59, 59), FUSO)
+
+
 def leggi_spesa(conn, imp, ora: datetime | None = None) -> Spesa:
     from gare.costi import inizi_periodi
 
-    inizi = inizi_periodi(ora)
+    inizi = inizi_periodi(ora or ora_della_spesa())
     tetti = {"giorno": imp.tetto_giorno_eur, "settimana": imp.tetto_settimana_eur, "mese": imp.tetto_mese_eur}
     vuoto = Spesa({p: 0.0 for p in inizi}, {"chiamate": 0, "token_ingresso": 0, "token_uscita": 0,
                                            "costo_reale_eur": 0.0},

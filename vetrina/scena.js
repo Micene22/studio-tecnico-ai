@@ -270,6 +270,7 @@ export class Campus {
   constructor(contenitore, apri, opzioni = {}) {
     this.gioco = !!opzioni.gioco;
     this.qualita = opzioni.qualita === "bassa" ? "bassa" : "alta";
+    this.margineAlto = opzioni.margineAlto || 0;   // px coperti in alto (la barra della vista a tutto schermo)
     this.altriColpi = [];       // oggetti cliccabili aggiunti da fuori (Podio): userData {titolo, testo, azione}
     this.ultimoInput = performance.now();
     this.contenitore = contenitore;
@@ -960,11 +961,29 @@ export class Campus {
         vicino: e.gruppo.position.x + e.gruppo.position.z };
     }).sort((a, b) => b.vicino - a.vicino);     // prima i più vicini a chi guarda: restano al loro posto
     const posate = [];
+    const minimo = this.margineAlto + 6;      // la y è il bordo basso dell'etichetta (translate -100%)
     for (const v of voci) {
-      for (let giri = 0; giri < 6; giri++) {
+      const coperta = this.margineAlto > 0 && v.y < this.margineAlto;     // edificio sotto la barra: niente etichetta
+      v.e.etichetta.style.visibility = coperta ? "hidden" : "";
+      if (coperta) continue;
+      let giu = false;                        // salendo finirebbe sotto la barra: allora scende sotto l'altra
+      for (let giri = 0; giri < 8; giri++) {
         const urto = posate.find((p) => Math.abs(p.x - v.x) < (p.lw + v.lw) / 2 + 4 && Math.abs(p.y - v.y) < (p.lh + v.lh) / 2 + 3);
         if (!urto) break;
-        v.y = urto.y - (urto.lh + v.lh) / 2 - 4;
+        const su = urto.y - (urto.lh + v.lh) / 2 - 4;
+        if (!giu && su - v.lh >= minimo) v.y = su;
+        else {
+          giu = true;
+          v.y = urto.y + (urto.lh + v.lh) / 2 + 4;
+        }
+      }
+      if (v.y - v.lh < minimo) {                           // mai sotto la barra: semmai più in basso
+        v.y = minimo + v.lh;
+        for (let giri = 0; giri < 6; giri++) {
+          const urto = posate.find((p) => Math.abs(p.x - v.x) < (p.lw + v.lw) / 2 + 4 && Math.abs(p.y - v.y) < (p.lh + v.lh) / 2 + 3);
+          if (!urto) break;
+          v.y = urto.y + (urto.lh + v.lh) / 2 + 4;
+        }
       }
       posate.push(v);
       v.e.etichetta.style.left = `${v.x}px`;

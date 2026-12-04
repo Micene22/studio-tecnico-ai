@@ -132,6 +132,7 @@ def _leggi_tutto() -> dict:
              "coda": dati.leggi_coda_schede(conn), "agenti": dati.leggi_dati_agenti(conn),
              "spesa": dati.leggi_spesa(conn, imp_mod.carica())}
     d["oggi"] = oggi()
+    d["profilo"], _ = dati.carica_profilo()
     d["scadenze"] = scad.costruisci(d["gare"], d["decisioni"], d["schede"])
     d["proroghe"] = scad.proroghe(d["gare"], d["decisioni"])
     return d
@@ -214,6 +215,16 @@ def _carta(g: dati.Gara, d: dict, giorno: date) -> dict:
             "decisione_etichetta": decisione.etichetta if decisione else None}
 
 
+def lotti_utili(g: dati.Gara, lotti: list, profilo) -> list:
+    """Gara a più lotti: contano i lotti nella fascia d'importo dello studio (se nessuno lo è, tutti)."""
+    if profilo is None or len(g.importi_lotti) < 2:
+        return lotti
+    in_fascia = g.lotti_in_fascia(profilo)
+    numeri = {str(i) for i, v in enumerate(g.importi_lotti, 1) if v in in_fascia}
+    scelti = [x for x in lotti if x.lotto is None or str(x.lotto) in numeri]
+    return scelti or lotti
+
+
 def podio(d: dict) -> dict:
     """Podio (3), fila (il resto della classifica), «Da leggere» (senza esito dei requisiti), scadute, fuori filtro.
 
@@ -240,9 +251,9 @@ def podio(d: dict) -> dict:
             carta["triage"] = g.motivo_modello if g.triage_stato == "valutato" else None
             da_leggere.append(carta)
             continue
-        migliore = min(lotti, key=lambda x: RANGO_ESITO[x.esito])
+        migliore = min(lotti_utili(g, lotti, d.get("profilo")), key=lambda x: RANGO_ESITO[x.esito])
         carta |= {"esito": migliore.esito, "esito_nome": NOME_ESITO[migliore.esito], "esito_testo": migliore.testo,
-                  "lotto": migliore.lotto}
+                  "lotto": migliore.lotto if len(lotti) > 1 else None}
         classificate.append(carta)
     classificate.sort(key=lambda c: chiave_classifica(c["esito"], c["giorni"]))
     da_leggere.sort(key=lambda c: (c["giorni"] is None, c["giorni"] or 0))

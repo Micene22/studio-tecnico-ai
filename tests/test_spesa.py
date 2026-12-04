@@ -132,6 +132,52 @@ def test_piano_gratuito_blocca_i_riservati(tmp_path, ambiente, monkeypatch):
 
 # ---------------------------------------------------------------- cruscotto
 
+class ConnChiamate:
+    """Finta tabella chiamate_api: (creato, costo_eur). Risponde alle query di leggi_spesa."""
+    def __init__(self, chiamate):
+        self.chiamate, self.risposta = chiamate, None
+
+    def execute(self, sql, parametri=()):
+        if "to_regclass" in sql:
+            self.risposta = ("chiamate_api",)
+        else:
+            dopo = [c for t, c in self.chiamate if t >= parametri[0]]
+            self.risposta = (sum(dopo),) if "SUM(costo_eur), 0) FROM" in sql else (len(dopo), 0, 0, 0.0)
+        return self
+
+    def fetchone(self):
+        return self.risposta
+
+
+CHIAMATE_DEMO = [(datetime(2026, 11, 30, 11, tzinfo=FUSO), 0.30), (datetime(2026, 12, 1, 10, tzinfo=FUSO), 0.347)]
+
+
+def test_spesa_della_demo_dalla_data_della_demo(monkeypatch):
+    """Demo al 01/12/2026 (martedì): oggi e mese = solo il 1/12; la settimana parte da lunedì 30/11, quindi qui è più
+    del mese. Nella demo la data reale non conta più (prima «oggi» risultava 0 e la settimana partiva dal lunedì reale)."""
+    from gare import demo
+
+    monkeypatch.setenv("MODALITA_DEMO", "1")
+    monkeypatch.setattr(demo, "data_demo", lambda *_: datetime(2026, 12, 1).date())
+    s = dati.leggi_spesa(ConnChiamate(CHIAMATE_DEMO), impostazioni.Impostazioni())
+    assert s.spese_eur == {"giorno": pytest.approx(0.347), "settimana": pytest.approx(0.647), "mese": pytest.approx(0.347)}
+    assert s.uso_giorno["chiamate"] == 1
+    monkeypatch.setenv("MODALITA_DEMO", "")
+    assert dati.ora_della_spesa() is None                                   # uso reale: la data di oggi
+
+
+@pytest.mark.parametrize("giorno", range(1, 32))
+def test_periodi_coerenti_tutto_dicembre(giorno):
+    """Oggi <= settimana e oggi <= mese sempre; settimana <= mese quando la settimana comincia nel mese."""
+    ora = datetime(2026, 12, giorno, 18, tzinfo=FUSO)
+    chiamate = [(datetime(2026, 11, 25, 9, tzinfo=FUSO), 1.0)] + [
+        (datetime(2026, 12, g, 9, tzinfo=FUSO), 0.1) for g in range(1, giorno + 1)]
+    s = dati.leggi_spesa(ConnChiamate(chiamate), impostazioni.Impostazioni(), ora=ora)
+    p = s.spese_eur
+    assert p["giorno"] <= p["settimana"] and p["giorno"] <= p["mese"]
+    if inizi_periodi(ora)["settimana"] >= inizi_periodi(ora)["mese"]:
+        assert p["settimana"] <= p["mese"]
+
 def test_quote_e_stati_della_spesa():
     s = dati.Spesa({"giorno": 0.9, "settimana": 1.0, "mese": 2.0}, {}, {"giorno": 1.0, "settimana": 1.0, "mese": None},
                    "gratuito", 0.92, True)

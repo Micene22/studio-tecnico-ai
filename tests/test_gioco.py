@@ -227,6 +227,31 @@ def test_podio_usa_il_lotto_migliore(esiti_finti):
     assert [c["id_procedura"] for c in p["podio"]] == ["a", "b"]
 
 
+def test_gara_a_tre_lotti_miglior_esito_tra_i_lotti_in_fascia(monkeypatch):
+    """3 lotti: il lotto 1 (fuori fascia) sarebbe «Posso», ma contano solo 2 e 3 (in fascia): vince il lotto 3."""
+    from gare.modelli import ProfiloStudio
+
+    g = gara("tre")
+    g.importi_lotti = [5_000_000.0, 200_000.0, 300_000.0]
+    profilo = ProfiloStudio(nome="Studio", cpv=["71"], importo_min=100_000, importo_max=1_000_000)
+    monkeypatch.setattr(api, "esiti_gara", lambda *_: [LottoFinto("posso", "1"), LottoFinto("non_posso", "2"),
+                                                       LottoFinto("raggruppamento", "3")])
+    d = dati_podio({"tre": None}, [g]) | {"profilo": profilo}
+    carta = api.podio(d)["podio"][0]
+    assert (carta["esito"], carta["lotto"], carta["lotti"]) == ("raggruppamento", "3", 3)
+    assert api.podio(dati_podio({"tre": None}, [g]))["podio"][0]["esito"] == "posso"     # senza profilo: tutti i lotti
+
+
+def test_gara_a_piu_lotti_scartata_dal_filtro_resta_fuori_gara(esiti_finti):
+    """Come 771601 nella demo: requisiti calcolati sui 3 lotti, ma la regione è fuori zona → «Fuori gara»."""
+    d = con_scheda(esiti_finti, ("lomb", ["raggruppamento"] * 3, 9))
+    d["gare"][0].passa = False
+    d["gare"][0].motivi_scarto = ["Regione fuori zona (Lombardia)"]
+    p = api.podio(d)
+    assert p["podio"] == p["da_leggere"] == []
+    assert p["fuori_filtro"][0]["motivo"] == "Regione fuori zona (Lombardia)"
+
+
 def test_senza_esito_in_da_leggere_non_nel_podio(esiti_finti):
     d = con_scheda(esiti_finti, ("ok", "posso", 20), ("senza", False, 15), ("vecchia", None, 12))
     p = api.podio(d)

@@ -85,6 +85,7 @@ html, body { height: 100%; overflow: hidden; background: #f0d3b3; }
   line-height: 1.25; margin-bottom: 4px; }
 .carta-podio .esito { display: inline-block; font-size: 11.5px; font-weight: 700; color: #fff; background: var(--esito);
   border-radius: 6px; padding: 1px 7px; }
+.carta-podio .lotto { font-size: 11.5px; font-weight: 700; color: #5d6872; }
 .carta-podio .dettagli { display: block; font-size: 11.5px; color: #6b7782; margin-top: 4px; }
 .carta-podio .deciso { display: block; font-size: 11.5px; font-weight: 700; color: #2f5d8a; margin-top: 2px; }
 .carta-podio.vuota { cursor: default; color: #6b7782; font-size: 12px; border-top-color: #c9cdd1; }

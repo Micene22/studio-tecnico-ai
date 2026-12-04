@@ -155,7 +155,7 @@ export class Podio {
       gr.cartella.visible = !!carta;
       gr.copertina.material.color.set(carta ? COLORI_ESITO[carta.esito] : "#9aa3ab");
       Object.assign(gr.copertina.userData, carta ? {
-        titolo: `${s.posto}° · ${carta.titolo}`, testo: `${carta.esito_nome} · ${carta.id_fonte}`,
+        titolo: `${s.posto}° · ${carta.titolo}`, testo: `${carta.esito_nome}${carta.lotto ? ` (lotto ${carta.lotto})` : ""} · ${carta.id_fonte}`,
         colore: COLORI_ESITO[carta.esito], azione: () => this.apriGara(carta.id_procedura),
       } : { azione: null });
     }
@@ -185,7 +185,7 @@ export class Podio {
         el.style.setProperty("--esito", COLORI_ESITO[c.esito]);
         el.innerHTML = `<span class="medaglia">${s.posto}°</span>`
           + `<b title="${ESC(c.titolo)}">${ESC(c.titolo)}</b>`
-          + `<span class="esito">${ESC(c.esito_nome)}</span>`
+          + `<span class="esito">${ESC(c.esito_nome)}</span>${c.lotto ? ` <span class="lotto">Lotto ${ESC(c.lotto)}</span>` : ""}`
           + `<span class="dettagli">${ESC(c.importo)} · ${c.giorni == null ? "scadenza da verificare" : `scade tra ${c.giorni} gg`}</span>`
           + (c.decisione_etichetta ? `<span class="deciso">${ESC(c.decisione_etichetta)}</span>` : "");
         el.addEventListener("click", () => this.apriGara(c.id_procedura));

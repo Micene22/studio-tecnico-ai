@@ -45,7 +45,7 @@ document.body.dataset.qualita = qualita;
 $("#qualita-chip").textContent = `Qualità ${qualita}`;
 
 costruisciLegenda($("#legenda"));
-const campus = new Campus($("#vetrina"), apriAgente, { gioco: true, qualita });
+const campus = new Campus($("#vetrina"), apriAgente, { gioco: true, qualita, margineAlto: 72 });
 await campus.pronta;
 $("#caricamento").remove();
 const podio = new Podio(campus, { apriGara: apriFascicolo, apriElenco });
@@ -303,7 +303,7 @@ function apriAgente({ agente }) {
 
 // ---------------------------------------------------------------- elenchi dei tabelloni
 function voceGara(c, grigia = false) {
-  const destra = c.esito ? `<span class="chip" style="--c:${COLORI_ESITO[c.esito]}">${esc(c.esito_nome)}</span>`
+  const destra = c.esito ? `<span class="chip" style="--c:${COLORI_ESITO[c.esito]}">${esc(c.esito_nome)}${c.lotto ? ` · lotto ${esc(c.lotto)}` : ""}</span>`
     : c.cartello ? `<span class="chip cartello">${esc(c.cartello)}</span>` : "";
   return `<button type="button" class="voce ${grigia ? "grigia" : ""}" data-id="${esc(c.id_procedura)}">
     <span class="titolo">${esc(c.titolo)}</span>${destra}
