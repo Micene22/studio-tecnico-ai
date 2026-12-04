@@ -6,3 +6,6 @@ profilo_studio.toml
 *.pyc
 .cruscotto/
 logs/
+
+# vetrina 3D: zip dei modelli scaricati a mano (si tengono solo i .glb usati, in vetrina/modelli/)
+vetrina/_scaricati/

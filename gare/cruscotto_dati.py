@@ -452,3 +452,131 @@ def leggi_totale_chiamate(conn) -> dict:
     r = conn.execute("SELECT count(*), coalesce(sum(token_ingresso), 0), coalesce(sum(token_uscita), 0),"
                      " coalesce(sum(costo_eur), 0), count(DISTINCT bando_id) FROM chiamate_api").fetchone()
     return {"chiamate": r[0], "token_ingresso": r[1], "token_uscita": r[2], "costo_eur": float(r[3]), "gare": r[4]}
+
+
+# ---------------------------------------------------------------- Home 3D (compito 9): stato dei reparti
+
+STATI_REPARTO = ("lavoro", "attesa", "errore", "fermo", "in_arrivo")
+NOMI_STATI = {"lavoro": "al lavoro", "attesa": "in attesa", "errore": "errore", "fermo": "fermo",
+              "in_arrivo": "in arrivo"}
+
+
+@dataclass
+class Reparto:
+    """Un edificio del campus: stato vero dal database e dai log, 1-2 numeri sull'etichetta, dettaglio al passaggio."""
+    chiave: str                 # 'gare' | 'schede' | 'scadenziario' | 'email' | 'contabilita'
+    nome: str
+    stato: str                  # uno di STATI_REPARTO
+    etichette: list[str] = field(default_factory=list)
+    dettaglio: list[str] = field(default_factory=list)
+    scheda: str | None = None   # scheda del cruscotto che si apre col clic (None = non cliccabile)
+    motivo: str = ""            # perché questo stato, in una frase
+
+    def come_dict(self) -> dict:
+        return {"chiave": self.chiave, "nome": self.nome, "stato": self.stato, "etichette": self.etichette,
+                "dettaglio": self.dettaglio, "scheda": self.scheda, "motivo": self.motivo}
+
+
+def _plurale(n: int, uno: str, molti: str) -> str:
+    return f"{n} {uno if n == 1 else molti}"
+
+
+def gare_da_decidere(gare: list[Gara], decisioni: dict, oggi: date) -> list[Gara]:
+    """Passano il filtro, il modello non le ha escluse, non sono scadute e nessuno ha ancora deciso."""
+    return [g for g in gare if g.passa and g.giudizio != "non pertinente" and g.id_procedura not in decisioni
+            and not ((d := g.giorni_mancanti(oggi)) is not None and d < 0)]
+
+
+def _passo_fallito(giri: dict, passo: str) -> str | None:
+    """Nome del giro più recente se in quel giro il passo è fallito (codice diverso da 0), altrimenti None."""
+    recenti = sorted((g for g in giri.values() if g.inizio), key=lambda g: g.inizio, reverse=True)
+    for g in recenti:
+        if passo in g.passi:
+            return g.giro if g.passi[passo] not in (0, "0") else None
+    return None
+
+
+def stati_reparti(gare: list[Gara], ultima: UltimaRicerca | None, decisioni: dict, schede: dict, scadenze: list,
+                  oggi: date, *, coda_schede: int = 0, ricerca_in_corso: bool = False,
+                  giro_in_corso: str | None = None, giri: dict | None = None,
+                  avviso_mattina: str | None = None, proroghe: list | None = None) -> list[Reparto]:
+    """Stato di ogni reparto, con la stessa logica del Riepilogo. Nessun movimento finto: 'lavoro' solo con un
+    giro o una ricerca davvero in corso.
+
+    Priorità: errore > lavoro > attesa > fermo.
+    """
+    from gare import scadenziario as scad
+
+    giri = giri or {}
+    r = riepiloga(gare, ultima, oggi)
+    reparti = []
+
+    # ---- Gare: ricerca su TED, filtro e valutazione rapida
+    da_decidere = gare_da_decidere(gare, decisioni, oggi)
+    nuovi = ultima.nuovi if ultima and ultima.nuovi is not None else None
+    etichette = ([_plurale(nuovi, "bando nuovo", "bandi nuovi")] if nuovi is not None else []) + \
+                [_plurale(len(da_decidere), "da decidere", "da decidere")]
+    dettaglio = [f"Ultima ricerca: {ultima.iniziata:%d/%m %H:%M}" if ultima and ultima.iniziata
+                 else "Nessuna ricerca registrata",
+                 f"Passano il filtro: {r.passano} su {r.totale}", f"Pertinenti per il modello: {r.pertinenti}",
+                 f"Da valutare: {r.da_valutare}", f"Scadono entro 7 giorni: {r.scadono_7_giorni}"]
+    if ultima and ultima.errore:
+        stato, motivo = "errore", f"Ultima ricerca fermata da un errore: {ultima.errore}"
+    elif (giro := _passo_fallito(giri, "ricerca")):
+        stato, motivo = "errore", f"Ricerca non riuscita nel giro {giro}"
+    elif avviso_mattina:
+        stato, motivo = "errore", avviso_mattina
+    elif ricerca_in_corso or giro_in_corso == "mattina":
+        stato, motivo = "lavoro", "Ricerca su TED in corso"
+    elif da_decidere or r.da_valutare:
+        stato = "attesa"
+        motivo = ("Gare da decidere" if da_decidere else "Gare da valutare col modello locale")
+    else:
+        stato, motivo = "fermo", "Nessuna gara in attesa"
+    reparti.append(Reparto("gare", "Gare", stato, etichette, dettaglio, "Riepilogo", motivo))
+
+    # ---- Schede: lettura dei disciplinari (coda del piano gratuito)
+    pronte = len(schede)
+    ridotte = sum(1 for s in schede.values() if s.get("qualita") == "ridotta")
+    etichette = [_plurale(pronte, "scheda pronta", "schede pronte")] + \
+                ([_plurale(coda_schede, "in coda", "in coda")] if coda_schede else [])
+    dettaglio = [f"Schede del disciplinare: {pronte}", f"In coda: {coda_schede}",
+                 f"Di qualità ridotta (da rifare): {ridotte}"]
+    if (giro := _passo_fallito(giri, "coda_schede")):
+        stato, motivo = "errore", f"Coda delle schede non riuscita nel giro {giro}"
+    elif giro_in_corso:
+        stato, motivo = "lavoro", f"Giro {giro_in_corso} in corso: coda delle schede"
+    elif coda_schede or ridotte:
+        stato, motivo = "attesa", "Schede in coda" if coda_schede else "Schede di qualità ridotta da rifare"
+    else:
+        stato, motivo = "fermo", "Nessuna scheda in coda"
+    reparti.append(Reparto("schede", "Schede", stato, etichette, dettaglio, "Risultati", motivo))
+
+    # ---- Scadenziario: chiarimenti, sopralluoghi e offerte delle gare decise
+    future = scad.visibili(scadenze, oggi)
+    vicine = [s for s in future if s.urgenza(oggi) in ("rossa", "ambra")]  # come i colori dello scadenziario
+    prossima = scad.prossima(scadenze, oggi)
+    etichette = ([f"prossima {prossima.data:%d/%m}"] if prossima else ["nessuna scadenza"]) + \
+                ([_plurale(len(vicine), "urgente", "urgenti")] if vicine else [])
+    dettaglio = [f"Scadenze in arrivo: {len(future)}", f"Urgenti (meno di 7 giorni): {len(vicine)}"]
+    if prossima:
+        dettaglio.append(f"Prossima: {scad.TIPI[prossima.tipo]} di {prossima.id_fonte} il {prossima.data:%d/%m/%Y}")
+    if proroghe:
+        dettaglio.append(_plurale(len(proroghe), "proroga da vedere", "proroghe da vedere"))
+    if vicine or proroghe:
+        stato, motivo = "attesa", "Scadenze a meno di 7 giorni" if vicine else "Proroghe da vedere"
+    else:
+        stato, motivo = "fermo", "Nessuna scadenza vicina"
+    reparti.append(Reparto("scadenziario", "Scadenziario", stato, etichette, dettaglio, "Scadenziario", motivo))
+
+    # ---- reparti in arrivo: grigi, non cliccabili
+    for chiave, nome in (("email", "Email"), ("contabilita", "Contabilità")):
+        reparti.append(Reparto(chiave, nome, "in_arrivo", ["in arrivo"], [], None, "Reparto non ancora attivo"))
+    return reparti
+
+
+def leggi_coda_schede(conn) -> int:
+    """Schede in attesa nella coda del piano gratuito (0 se la migrazione 008 non c'è)."""
+    if conn.execute("SELECT to_regclass('coda_schede')").fetchone()[0] is None:
+        return 0
+    return conn.execute("SELECT count(*) FROM coda_schede WHERE stato = 'in_attesa'").fetchone()[0]

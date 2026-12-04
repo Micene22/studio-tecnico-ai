@@ -4,7 +4,31 @@ Un agente che ogni mattina cerca le gare pubbliche di servizi di ingegneria e ar
 profilo, legge il disciplinare delle gare interessanti e dice allo studio se ha i requisiti per partecipare,
 da solo o in raggruppamento. **L'AI propone, il codice calcola, la persona decide.**
 
-![Riepilogo del cruscotto in modalità demo](docs/img/01_riepilogo.png)
+![Home 3D del cruscotto in modalità demo: il campus dei reparti](docs/img/00_home.png)
+
+## La Home 3D
+
+La prima pagina del cruscotto è un piccolo campus isometrico in Three.js: ogni edificio è un reparto e i colori sono
+gli stati veri letti dal database e dai log dei giri, gli stessi numeri del Riepilogo.
+
+| Reparto | Stato | Clic |
+|---|---|---|
+| **Gare** (ricerca e triage) | verde con una ricerca o il giro del mattino in corso; ambra con gare da decidere o da valutare; rosso se l'ultima ricerca o il giro sono falliti, o se il giro del mattino manca da oltre 26 ore | Riepilogo |
+| **Schede** (lettura dei disciplinari) | verde durante un giro; ambra con schede in coda o di qualità ridotta; rosso se la coda è fallita nell'ultimo giro | Risultati |
+| **Scadenziario** | ambra con scadenze a meno di 7 giorni o proroghe da vedere | Scadenziario |
+| **Email**, **Contabilità** | grigi, "in arrivo" | — |
+
+Sopra ogni edificio un'etichetta con uno o due numeri; passando col mouse un riquadro con il dettaglio. I personaggi
+camminano tra gli edifici **solo quando un reparto lavora davvero** e aspettano davanti alla porta quando è in
+attesa: niente movimento finto. Lo stato si rilegge ogni 20 secondi senza ricaricare la scena.
+
+- **Tutto in locale**: la pagina (`vetrina/`) la serve Streamlit stesso come componente; Three.js 0.187.0 è copiato in
+  `vetrina/vendor/` (versione e sha256 in `VERSIONE.md`). Nessun CDN: funziona offline.
+- **Modelli**: l'edificio Schede (il tempio con le colonne), il terreno, gli alberi e le nuvole sono fatti in codice; gli
+  altri edifici vengono dal City Kit (Commercial) e i personaggi dai Mini Characters di **Kenney** (licenza CC0, elenco
+  in `vetrina/modelli/LICENZE.md`). I colori dei kit sono rifatti in codice con la nostra palette (`vetrina/colori.js`).
+- **Ripiego**: se un modello manca si usa la forma fatta in codice; senza WebGL, una Home 2D con gli stessi numeri e
+  gli stessi clic.
 
 ## Il problema
 
@@ -73,18 +97,19 @@ Collaudi fatti su gare reali, con i giudizi e i controlli fatti a mano da una pe
 | Triage locale (Qwen3 4B) su 20 avvisi reali giudicati a mano | 9/9 gare pertinenti trovate, **0 falsi negativi**; 15/20 in accordo, i 5 errori sono tutti falsi positivi (li ferma la persona). Criterio scelto: nessuna gara buona persa |
 | Schede del disciplinare (Gemini 3.6 Flash) su 3 disciplinari reali | **30/30 dati corretti** rispetto al PDF, **0 inventati**; citazioni verificate in codice; 50-95 secondi e 0,08-0,15 € equivalenti per scheda (0 € reali col piano gratuito) |
 | Requisiti dello studio su 3 gare (6 lotti) | numeri ricontrollati a mano requisito per requisito (fatturato, servizi analoghi e di punta, mancanti) |
-| Test automatici | 253 test pytest, senza rete né modelli (risposte TED reali salvate, modelli simulati) |
+| Test automatici | 270 test pytest, senza rete né modelli (risposte TED reali salvate, modelli simulati) |
 
 ## Le schermate
 
 | | |
 |---|---|
-| ![Risultati](docs/img/02_risultati.png) | ![Scadenziario](docs/img/06_scadenziario.png) |
-| Gare filtrate con giudizio del modello e decisione | Scadenze di chiarimenti, sopralluogo e offerta |
+| ![Riepilogo](docs/img/01_riepilogo.png) | ![Risultati](docs/img/02_risultati.png) |
+| Stato dei servizi, ultima ricerca, decisioni, spesa API | Gare filtrate con giudizio del modello e decisione |
 | ![Scheda e requisiti](docs/img/03_scheda_e_requisiti.png) | ![Requisiti in raggruppamento](docs/img/04_requisiti_raggruppamento.png) |
 | Scheda del disciplinare, sintesi e semaforo dei requisiti | Lotti per cui serve un raggruppamento, con il mancante |
 
-![Decisione](docs/img/05_decisione.png)
+| ![Decisione](docs/img/05_decisione.png) | ![Scadenziario](docs/img/06_scadenziario.png) |
+| Decisione della persona, con lo storico | Scadenze di chiarimenti, sopralluogo e offerta |
 
 ## Avvio
 
@@ -161,7 +186,9 @@ gare/
   pianificatore.py    giri automatici dentro la finestra del gestionale (nessuna modifica al sistema)
   segreti.py          la chiave API: file del progetto, mai nel codice, nei log o nel database
   demo.py, carica_demo.py   modalità demo e dati demo stabili
+  home.py             Home 3D: componente Streamlit e clic sugli edifici (stati in cruscotto_dati.stati_reparti)
   prompt/             prompt versionati (la versione si salva con ogni risultato)
+vetrina/              Home 3D: index.html, scena.js (Three.js), colori.js, ripiego 2D, vendor/ e modelli/ (CC0)
 migrazioni/           file SQL numerati, applicati in ordine una volta sola
 equivalenze_opere.toml  equivalenze tra ID opere (DM 17/06/2016, tavola Z-1: stessa categoria, grado G ≥)
 prezzi_modelli.toml   prezzi e limiti del piano gratuito, con la data di verifica
@@ -214,5 +241,7 @@ requirements (turnover, similar works by DM 17/06/2016 category, key projects), 
 exact shortfall. A person makes and records the decision; deadlines go to a schedule. Design principles: the AI
 proposes, code calculates, the person decides; "to be verified" rather than false greens; free API tier handled
 with a queue and daily caps; no changes to the operating system. Tested on real tenders: 0 relevant tenders
-missed by triage, 30/30 specification data points correct with 0 invented, 253 automated tests. A demo mode
+missed by triage, 30/30 specification data points correct with 0 invented, 270 automated tests. The home page is an isometric 3D
+campus (Three.js, served locally, CC0 Kenney models recoloured in code) where each building is a department showing
+its real status from the database. A demo mode
 (`gare.carica_demo` + `Avvia_demo.bat`) runs on stable sample data with every external call blocked.

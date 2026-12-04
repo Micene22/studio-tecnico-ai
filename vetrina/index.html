@@ -1,0 +1,67 @@
+<!doctype html>
+<!-- Home 3D del cruscotto (compito 9): componente Streamlit servito da questa cartella, nessun CDN. -->
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Campus</title>
+<link rel="stylesheet" href="stile.css">
+<script type="importmap">
+{"imports": {"three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/"}}
+</script>
+</head>
+<body>
+<div id="vetrina">
+  <canvas id="tela"></canvas>
+  <div id="etichette"></div>
+  <div id="riquadro" hidden></div>
+  <div id="legenda"></div>
+  <div id="caricamento">Preparo il campus…</div>
+</div>
+<div id="piano" hidden></div>
+<script type="module">
+import { altezza, avvia, ricevi, invia } from "./protocollo.js";
+import { costruisciLegenda, ripiego2D, webglDisponibile } from "./ripiego.js";
+
+let scena = null;          // la scena 3D, se WebGL c'è
+let in2D = false;
+let clic = 0;
+
+function apri(scheda) {     // clic su un reparto attivo: Python apre la scheda del cruscotto
+  clic += 1;
+  invia({ scheda, n: clic, t: Date.now() });
+}
+
+let preparazione = null;   // una sola scena anche se arrivano più "render" mentre carica
+
+async function prepara(args) {
+  costruisciLegenda(document.getElementById("legenda"));
+  if (args.forza_2d || !webglDisponibile()) {
+    in2D = true;
+  } else {
+    try {
+      const { Campus } = await import("./scena.js");
+      scena = new Campus(document.getElementById("vetrina"), apri);
+      await scena.pronta;
+    } catch (e) {
+      console.error("Vetrina 3D non disponibile, passo al 2D:", e);
+      scena = null;
+      in2D = true;
+    }
+  }
+  document.getElementById("caricamento").remove();
+}
+
+ricevi(async (args) => {
+  preparazione ??= prepara(args);
+  await preparazione;
+  if (in2D) {
+    ripiego2D(document.getElementById("vetrina"), document.getElementById("piano"), args.reparti, apri);
+    altezza(document.getElementById("piano").scrollHeight + 8);
+  } else {
+    scena.aggiorna(args.reparti);
+  }
+});
+avvia(560);
+</script>
+</body>
+</html>

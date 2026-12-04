@@ -11,7 +11,7 @@ import pandas as pd
 import streamlit as st
 
 from gare import cruscotto_dati as dati
-from gare import automazione, decisioni, demo, impostazioni, segreti
+from gare import automazione, decisioni, demo, home, impostazioni, segreti
 from gare import scadenziario as scad
 from gare.cerca import euro
 from gare.riquadro_requisiti import riquadro_requisiti
@@ -42,6 +42,12 @@ def carica():
         uso = dati.leggi_uso_modello(conn, imp.modello_gemini) if imp.modello_gemini else None
         return (dati.leggi_gare(conn), dati.leggi_ultima_ricerca(conn), (dati.leggi_spesa(conn, imp), uso),
                 (decisioni.correnti(conn), dati.leggi_schede_ultime(conn)))
+
+
+@st.cache_resource(ttl=30, show_spinner=False)
+def coda_schede() -> int:
+    with connetti() as conn:
+        return dati.leggi_coda_schede(conn)
 
 
 @st.cache_resource(ttl=60, show_spinner=False)
@@ -244,12 +250,44 @@ with destra:
 
 # ---------------------------------------------------------------- area principale
 
+home.apri_scheda_richiesta()  # clic su un edificio della Home: apre la scheda giusta
 with principale:
-    scheda_riepilogo, scheda_risultati, scheda_scadenze = st.tabs(["Riepilogo", "Risultati", "Scadenziario"])
+    scheda_home, scheda_riepilogo, scheda_risultati, scheda_scadenze = st.tabs(
+        list(home.SCHEDE), key=home.CHIAVE_SCHEDE, on_change="rerun")
 
 scadenze = scad.costruisci(gare, decisioni_correnti, schede)
 proroghe = scad.proroghe(gare, decisioni_correnti)
 URGENZA = {"rossa": "#c62828", "ambra": "#b26a00", "normale": "", "passata": "#9e9e9e"}
+
+
+# ---- home 3D (compito 9): stati veri, riletti ogni 20 secondi senza ricaricare la scena
+@st.fragment(run_every=20)
+def mostra_home():
+    try:
+        gare_, ultima_, _, (decisioni_, schede_) = carica()
+        coda = coda_schede()
+    except Exception:  # database assente: stessi dati (vuoti) del resto della pagina
+        gare_, ultima_, decisioni_, schede_, coda = gare, ultima, decisioni_correnti, schede, 0
+    scadenze_ = scad.costruisci(gare_, decisioni_, schede_)
+    if MODO_DEMO:  # nella demo niente giri né ricerche: nessun reparto "al lavoro"
+        vivi = {}
+    else:
+        p = automazione.leggi_stato_pianificatore()
+        giri_ = automazione.leggi_ultimi_giri()
+        s = ricerca().stato()
+        vivi = {"giri": giri_, "avviso_mattina": automazione.avviso_mattina(giri_),  # come il Riepilogo
+                "giro_in_corso": p.in_corso if p.attivo else None, "ricerca_in_corso": bool(s and s.in_corso)}
+    reparti = dati.stati_reparti(gare_, ultima_, decisioni_, schede_, scadenze_, OGGI, coda_schede=coda,
+                                 proroghe=scad.proroghe(gare_, decisioni_), **vivi)
+    home.campus(reparti, forza_2d=st.query_params.get("vetrina") == "2d")
+    st.caption(" · ".join(f"**{r.nome}**: {dati.NOMI_STATI[r.stato]}"
+                          + (f" ({', '.join(r.etichette)})" if r.stato != "in_arrivo" else "") for r in reparti)
+               + f" · aggiornato alle {datetime.now():%H:%M:%S}. Clic su un edificio per aprire il reparto.")
+
+
+with scheda_home:
+    if scheda_home.open is not False:  # la scena 3D si disegna solo quando la Home è visibile
+        mostra_home()
 
 # ---- riepilogo
 with scheda_riepilogo:
