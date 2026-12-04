@@ -3,10 +3,13 @@
 # REGOLA: un servizio svolto su un ID qualifica per un ID richiesto della STESSA CATEGORIA con grado di complessità
 #         G PARI O SUPERIORE a quello richiesto. Se il disciplinare scrive una regola propria, vale quella
 #         (scheda: requisiti_generali.regola_equivalenza).
-# FONTI:  D.Lgs. 36/2023, Allegato II.12 (requisiti per i servizi di ingegneria e architettura);
-#         DM 17/06/2016, tavola Z-1 (ID e gradi di complessità); prassi già nelle Linee guida ANAC n. 1.
-#         Il comma esatto non è indicato: va verificato sul testo ufficiale.
+# FONTI:  Linee guida ANAC n. 1 (principio della complessità almeno pari;
+#         non vincolanti col D.Lgs. 36/2023: prevale il disciplinare). Esempio ANAC: E.10 (G 1,20) qualifica per
+#         E.16 (G 1,20), E.09 (G 1,15) no.
+#         ID e gradi di complessità: DM 17/06/2016, tavola Z-1.
 # STATO:  DA VERIFICARE sul testo ufficiale (decisione del 30/11/2026): la conferma spetta al titolare dello studio.
+#         Decisione di Paolo del 04/12/2026, chiusa: la regola resta così; un requisito soddisfatto solo per
+#         equivalenza resta "da verificare" (mai verde pieno).
 #
 # Impianti: IA e IB sono tenuti SEPARATI (interpretazione prudente). Un servizio IB per un ID IA, o viceversa,
 # dà esito "da verificare", mai "non soddisfatto".
@@ -19,7 +22,7 @@
 
 [regola]
 descrizione = "stessa categoria e grado di complessità G pari o superiore"
-fonte = "D.Lgs. 36/2023, Allegato II.12; DM 17/06/2016, tavola Z-1; Linee guida ANAC n. 1"
+fonte = "Linee guida ANAC n. 1 (principio della complessità almeno pari; non vincolanti col D.Lgs. 36/2023: prevale il disciplinare); DM 17/06/2016, tavola Z-1 (ID e gradi)"
 stato = "da verificare sul testo ufficiale"
 categorie_da_verificare_tra_loro = [["IA", "IB"]]   # stessa macro-categoria Impianti, tenute separate
 

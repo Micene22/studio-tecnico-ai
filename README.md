@@ -190,7 +190,8 @@ gare/
   prompt/             prompt versionati (la versione si salva con ogni risultato)
 vetrina/              Home 3D: index.html, scena.js (Three.js), colori.js, ripiego 2D, vendor/ e modelli/ (CC0)
 migrazioni/           file SQL numerati, applicati in ordine una volta sola
-equivalenze_opere.toml  equivalenze tra ID opere (DM 17/06/2016, tavola Z-1: stessa categoria, grado G ≥)
+equivalenze_opere.toml  equivalenze tra ID opere: stessa categoria, grado G ≥ (Linee guida ANAC n. 1, non vincolanti:
+                        prevale il disciplinare; ID e gradi dalla tavola Z-1 del DM 17/06/2016)
 prezzi_modelli.toml   prezzi e limiti del piano gratuito, con la data di verifica
 tests/                pytest; dati/ contiene risposte TED reali salvate
 ```

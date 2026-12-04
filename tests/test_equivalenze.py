@@ -12,7 +12,9 @@ DAI_DISCIPLINARI = json.loads((Path(__file__).parent / "dati" / "g_dai_disciplin
 
 def test_regola_con_fonte_e_stato_da_verificare():
     regola = EQUIVALENZE["regola"]
-    assert "Allegato II.12" in regola["fonte"] and "tavola Z-1" in regola["fonte"]
+    assert regola["fonte"].startswith("Linee guida ANAC n. 1 (principio della complessità almeno pari; non vincolanti "
+                                      "col D.Lgs. 36/2023: prevale il disciplinare)")
+    assert "tavola Z-1" in regola["fonte"] and "II.12" not in regola["fonte"]
     assert regola["stato"].startswith("da verificare")
     assert ["IA", "IB"] in regola["categorie_da_verificare_tra_loro"]
 
