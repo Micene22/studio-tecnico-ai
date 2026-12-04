@@ -12,6 +12,8 @@ import streamlit as st
 
 from gare import cruscotto_dati as dati
 from gare import automazione, decisioni, demo, home, impostazioni, segreti
+from gare.agenti import AGENTI, per_chiave
+from gare.pannello_agente import pannello_agente
 from gare import scadenziario as scad
 from gare.cerca import euro
 from gare.riquadro_requisiti import riquadro_requisiti
@@ -48,6 +50,12 @@ def carica():
 def coda_schede() -> int:
     with connetti() as conn:
         return dati.leggi_coda_schede(conn)
+
+
+@st.cache_resource(ttl=30, show_spinner=False)
+def dati_agenti() -> dati.DatiAgenti:
+    with connetti() as conn:
+        return dati.leggi_dati_agenti(conn)
 
 
 @st.cache_resource(ttl=60, show_spinner=False)
@@ -250,7 +258,7 @@ with destra:
 
 # ---------------------------------------------------------------- area principale
 
-home.apri_scheda_richiesta()  # clic su un edificio della Home: apre la scheda giusta
+home.apri_scheda_richiesta()  # pulsante del pannello di un agente: apre la scheda giusta
 with principale:
     scheda_home, scheda_riepilogo, scheda_risultati, scheda_scadenze = st.tabs(
         list(home.SCHEDE), key=home.CHIAVE_SCHEDE, on_change="rerun")
@@ -260,14 +268,14 @@ proroghe = scad.proroghe(gare, decisioni_correnti)
 URGENZA = {"rossa": "#c62828", "ambra": "#b26a00", "normale": "", "passata": "#9e9e9e"}
 
 
-# ---- home 3D (compito 9): stati veri, riletti ogni 20 secondi senza ricaricare la scena
+# ---- home 3D (compiti 9 e 10): stati veri di reparti e agenti, riletti ogni 20 secondi senza ricaricare la scena
 @st.fragment(run_every=20)
 def mostra_home():
     try:
         gare_, ultima_, _, (decisioni_, schede_) = carica()
-        coda = coda_schede()
+        coda, da = coda_schede(), dati_agenti()
     except Exception:  # database assente: stessi dati (vuoti) del resto della pagina
-        gare_, ultima_, decisioni_, schede_, coda = gare, ultima, decisioni_correnti, schede, 0
+        gare_, ultima_, decisioni_, schede_, coda, da = gare, ultima, decisioni_correnti, schede, 0, dati.DatiAgenti()
     scadenze_ = scad.costruisci(gare_, decisioni_, schede_)
     if MODO_DEMO:  # nella demo niente giri né ricerche: nessun reparto "al lavoro"
         vivi = {}
@@ -277,12 +285,18 @@ def mostra_home():
         s = ricerca().stato()
         vivi = {"giri": giri_, "avviso_mattina": automazione.avviso_mattina(giri_),  # come il Riepilogo
                 "giro_in_corso": p.in_corso if p.attivo else None, "ricerca_in_corso": bool(s and s.in_corso)}
+    proroghe_ = scad.proroghe(gare_, decisioni_)
     reparti = dati.stati_reparti(gare_, ultima_, decisioni_, schede_, scadenze_, OGGI, coda_schede=coda,
-                                 proroghe=scad.proroghe(gare_, decisioni_), **vivi)
-    home.campus(reparti, forza_2d=st.query_params.get("vetrina") == "2d")
+                                 proroghe=proroghe_, **vivi)
+    stati = dati.stati_agenti(AGENTI, da, gare_, ultima_, decisioni_, schede_, scadenze_, OGGI, coda_schede=coda,
+                              proroghe=proroghe_, esiti_requisiti=dati.conta_esiti_requisiti(schede_, OGGI), **vivi)
+    scelto = home.campus(reparti, stati, forza_2d=st.query_params.get("vetrina") == "2d")
+    if scelto and (agente := per_chiave(scelto)):
+        pannello_agente(agente, stati[scelto], apri_pagina=home.apri_scheda, chiudi=home.chiudi_pannello)
     st.caption(" · ".join(f"**{r.nome}**: {dati.NOMI_STATI[r.stato]}"
                           + (f" ({', '.join(r.etichette)})" if r.stato != "in_arrivo" else "") for r in reparti)
-               + f" · aggiornato alle {datetime.now():%H:%M:%S}. Clic su un edificio per aprire il reparto.")
+               + f" · aggiornato alle {datetime.now():%H:%M:%S}. Clic su un edificio per entrare nell'ufficio, "
+               "clic su un agente per il suo pannello.")
 
 
 with scheda_home:

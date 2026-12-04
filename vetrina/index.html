@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Home 3D del cruscotto (compito 9): componente Streamlit servito da questa cartella, nessun CDN. -->
+<!-- Home 3D del cruscotto (compiti 9 e 10): componente Streamlit servito da questa cartella, nessun CDN. -->
 <html lang="it">
 <head>
 <meta charset="utf-8">
@@ -13,6 +13,9 @@
 <div id="vetrina">
   <canvas id="tela"></canvas>
   <div id="etichette"></div>
+  <div id="etichette-ufficio"></div>
+  <button id="indietro" type="button" hidden>← Campus <span></span></button>
+  <div id="velo"></div>
   <div id="riquadro" hidden></div>
   <div id="legenda"></div>
   <div id="caricamento">Preparo il campus…</div>
@@ -26,9 +29,9 @@ let scena = null;          // la scena 3D, se WebGL c'è
 let in2D = false;
 let clic = 0;
 
-function apri(scheda) {     // clic su un reparto attivo: Python apre la scheda del cruscotto
+function apri(valore) {     // clic su un agente ({agente}) o uscita dall'ufficio ({agente: null}): Python apre il pannello
   clic += 1;
-  invia({ scheda, n: clic, t: Date.now() });
+  invia({ ...valore, n: clic, t: Date.now() });
 }
 
 let preparazione = null;   // una sola scena anche se arrivano più "render" mentre carica
@@ -55,10 +58,11 @@ ricevi(async (args) => {
   preparazione ??= prepara(args);
   await preparazione;
   if (in2D) {
-    ripiego2D(document.getElementById("vetrina"), document.getElementById("piano"), args.reparti, apri);
+    ripiego2D(document.getElementById("vetrina"), document.getElementById("piano"), args.reparti, args.agenti || [],
+      args.scelto, apri);
     altezza(document.getElementById("piano").scrollHeight + 8);
   } else {
-    scena.aggiorna(args.reparti);
+    scena.aggiorna(args.reparti, args.agenti || [], args.scelto ?? null);
   }
 });
 avvia(560);

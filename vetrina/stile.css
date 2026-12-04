@@ -60,8 +60,8 @@ html, body { margin: 0; padding: 0; background: transparent; color: var(--testo)
   border: 1px solid #e2ded5; border-top: 5px solid var(--colore); border-radius: 10px; padding: 10px 12px;
   display: flex; flex-direction: column; gap: 3px; min-height: 120px;
 }
-.edificio2d:hover:not([disabled]) { box-shadow: 0 4px 12px rgba(38, 49, 59, 0.15); }
-.edificio2d[disabled] { cursor: default; opacity: 0.65; }
+.edificio2d { cursor: default; }
+.edificio2d.chiuso, .edificio2d.stato-in_arrivo { opacity: 0.75; }
 .edificio2d .nome { font-weight: 700; font-size: 15px; }
 .edificio2d .stato i {
   display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--colore); margin-right: 5px;
@@ -69,3 +69,33 @@ html, body { margin: 0; padding: 0; background: transparent; color: var(--testo)
 .edificio2d .stato { font-size: 12.5px; color: var(--tenue); }
 .edificio2d .numero { font-size: 13.5px; }
 .edificio2d ul { margin: 4px 0 0; padding-left: 16px; font-size: 12px; color: var(--tenue); }
+
+/* uffici (compito 10) */
+#etichette-ufficio { position: absolute; inset: 0; pointer-events: none; }
+.etichetta.agente { font-size: 12px; padding: 3px 8px 4px; }
+.etichetta.agente b { font-size: 13px; }
+.etichetta.agente.scelto { outline: 2px solid var(--colore); outline-offset: 1px; }
+#indietro {
+  position: absolute; left: 12px; top: 10px; z-index: 3; font: inherit; font-size: 13.5px; font-weight: 600;
+  color: var(--testo); background: rgba(251, 250, 247, 0.95); border: 1px solid #d9d3c7; border-radius: 18px;
+  padding: 5px 14px; cursor: pointer; box-shadow: 0 2px 6px rgba(38, 49, 59, 0.14);
+}
+#indietro:hover { background: #fff; }
+#indietro span { font-weight: 400; color: var(--tenue); margin-left: 6px; }
+#velo {
+  position: absolute; inset: 0; pointer-events: none; opacity: 0; z-index: 2;
+  background: #eef1ee; transition: opacity 0.45s ease;
+}
+#velo.su { opacity: 1; }
+#riquadro .apri.chiuso { color: var(--tenue); }
+.agenti2d { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.agente2d {
+  text-align: left; font: inherit; font-size: 13px; color: inherit; background: #fff; cursor: pointer;
+  border: 1px solid #e2ded5; border-left: 4px solid var(--colore); border-radius: 7px; padding: 4px 8px;
+}
+.agente2d:hover:not([disabled]) { box-shadow: 0 3px 9px rgba(38, 49, 59, 0.15); }
+.agente2d[disabled] { cursor: default; opacity: 0.6; }
+.agente2d.scelto { outline: 2px solid var(--colore); }
+.agente2d i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--colore); margin-right: 4px; }
+.agente2d span { color: var(--tenue); font-size: 12px; }
+.agente2d em { float: right; margin-left: 6px; font-style: normal; font-size: 12px; color: var(--tenue); }

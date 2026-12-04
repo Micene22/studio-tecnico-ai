@@ -1,4 +1,4 @@
-"""Compito 9: Home 3D. Stati dei reparti (funzioni pure), clic dalla vetrina, file della vetrina, AppTest della Home.
+"""Compito 9: Home 3D (gli uffici del compito 10 sono in test_agenti.py). Stati dei reparti (funzioni pure), clic dalla vetrina, file della vetrina, AppTest della Home.
 
 Nessuna rete, nessun database: la parte WebGL si collauda a mano nel browser.
 """
@@ -144,16 +144,6 @@ def test_coda_schede_senza_migrazione_008():
     assert dati.leggi_coda_schede(Conn("coda_schede")) == 4
 
 
-# ---------------------------------------------------------------- clic dalla vetrina
-
-def test_clic_dalla_vetrina():
-    assert home.scheda_dal_clic({"scheda": "Risultati", "n": 1, "t": 5}, None) == "Risultati"
-    assert home.scheda_dal_clic({"scheda": "Risultati", "n": 1, "t": 5}, (1, 5)) is None   # già gestito
-    assert home.scheda_dal_clic({"scheda": "Home", "n": 2, "t": 6}, None) is None
-    assert home.scheda_dal_clic({"scheda": "Chiavi", "n": 2, "t": 6}, None) is None
-    assert home.scheda_dal_clic(None, None) is None
-
-
 # ---------------------------------------------------------------- file della vetrina: tutto locale
 
 def test_vetrina_senza_cdn_e_import_map_verso_file_presenti():
@@ -175,7 +165,7 @@ def test_catalogo_dei_modelli_e_licenze():
     catalogo = json.loads((cartella / "catalogo.json").read_text(encoding="utf-8"))
     licenze = (cartella / "LICENZE.md").read_text(encoding="utf-8")
     assert "schede" not in catalogo["edifici"]          # il tempio Schede resta fatto in codice
-    usati = {v["file"] for v in catalogo["edifici"].values()} | set(catalogo["personaggi"]["file"]) |             {a["file"] for a in catalogo.get("arredi", [])}
+    usati = {v["file"] for v in catalogo["edifici"].values()} | set(catalogo["personaggi"]["file"]) |         {a["file"] for a in catalogo.get("arredi", [])} | {v for v in catalogo["mobili"].values() if isinstance(v, str)}
     assert 3 <= len(catalogo["personaggi"]["file"]) <= 5
     for f in usati:                                     # ogni modello usato c'è ed è elencato con la licenza
         assert (cartella / f).is_file() and f"`{f}`" in licenze
@@ -184,6 +174,9 @@ def test_catalogo_dei_modelli_e_licenze():
     for f in presenti | {f.relative_to(cartella).as_posix() for f in cartella.rglob("*.png")}:
         assert f"`{f}`" in licenze and "CC0" in licenze
     assert sum(f.stat().st_size for f in cartella.rglob("*") if f.is_file()) < 30 * 1024 * 1024
+    mobili = [f for f in cartella.glob("mobili/*.glb")]                 # compito 10: Furniture Kit, sotto 5 MB
+    assert mobili and sum(f.stat().st_size for f in mobili) < 5 * 1024 * 1024
+    assert "Furniture Kit 2.0" in licenze
 
 
 # ---------------------------------------------------------------- AppTest: la Home è la prima pagina
@@ -214,6 +207,7 @@ def database_finto(monkeypatch):
     monkeypatch.setattr(dati, "leggi_uso_modello", lambda *_: None)
     monkeypatch.setattr(dati, "leggi_schede_ultime", lambda _: {})
     monkeypatch.setattr(dati, "leggi_coda_schede", lambda _: 2)
+    monkeypatch.setattr(dati, "leggi_dati_agenti", lambda *_: dati.DatiAgenti())
     monkeypatch.setattr(decisioni, "correnti", lambda _: {})
     st.cache_resource.clear()
     yield
@@ -232,11 +226,11 @@ def test_home_prima_pagina_con_gli_stati(database_finto):
     assert "**Email**: in arrivo" in didascalie and "Clic su un edificio" in didascalie
 
 
-def test_clic_su_un_edificio_apre_la_scheda(database_finto):
+def test_pulsante_del_pannello_apre_la_scheda(database_finto):
     from streamlit.testing.v1 import AppTest
 
     app = AppTest.from_file(str(BASE / "cruscotto.py"), default_timeout=30).run()
-    app.session_state["_vetrina_da_aprire"] = "Scadenziario"      # quello che lascia home.campus dopo il clic
+    app.session_state["_vetrina_da_aprire"] = "Scadenziario"      # quello che lascia home.apri_scheda
     app.run()
     assert not app.exception
     assert app.session_state[home.CHIAVE_SCHEDE] == "Scadenziario"

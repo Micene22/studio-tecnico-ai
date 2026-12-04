@@ -580,3 +580,252 @@ def leggi_coda_schede(conn) -> int:
     if conn.execute("SELECT to_regclass('coda_schede')").fetchone()[0] is None:
         return 0
     return conn.execute("SELECT count(*) FROM coda_schede WHERE stato = 'in_attesa'").fetchone()[0]
+
+
+# ---------------------------------------------------------------- uffici (compito 10): stato per agente
+
+@dataclass
+class DatiAgenti:
+    """Quello che serve ai pannelli degli agenti, letto dal database (leggi_dati_agenti) o simulato nei test."""
+    esaminati: int = 0                      # esiti del filtro dell'ultima ricerca
+    passati: int = 0
+    errori_ricerca: list[tuple[datetime, str]] = field(default_factory=list)
+    triage_ultimo: datetime | None = None
+    triage_modello: str | None = None
+    triage_valutati: int = 0                # nell'ultima ricerca
+    triage_pertinenti: int = 0
+    errori_triage: list[tuple[datetime, str]] = field(default_factory=list)
+    scheda_ultima: dict | None = None       # creato, modello, qualita, id_fonte
+    errori_schede: list[tuple[datetime, str]] = field(default_factory=list)
+    spesa: dict[str, dict] = field(default_factory=dict)   # compito -> chiamate, costo_eur, mese_eur, ultima
+    sintesi_ultima: dict | None = None      # creato, stato, modello, id_fonte
+    sintesi_conteggi: dict[str, int] = field(default_factory=dict)
+    errori_sintesi: list[tuple[datetime, str]] = field(default_factory=list)
+
+
+@dataclass
+class StatoAgente:
+    chiave: str
+    stato: str                              # uno di STATI_REPARTO
+    motivo: str
+    ultimo_lavoro: str = ""
+    quando: datetime | None = None
+    esito: str = ""
+    errori: list[str] = field(default_factory=list)
+    spesa: dict | None = None               # None = la funzione non usa API
+    modello: str = ""
+    ridotta: bool = False                   # qualità ridotta (modello di ripiego): in evidenza
+
+    def come_dict(self) -> dict:
+        return {"chiave": self.chiave, "stato": self.stato, "motivo": self.motivo}
+
+
+def _quando(v: datetime | None) -> str:
+    return f"{v.astimezone():%d/%m %H:%M}" if v else "—"
+
+
+def _errori(voci: list[tuple[datetime, str]], quanti: int = 3) -> list[str]:
+    return [f"{_quando(q)} · {testo[:160]}" for q, testo in sorted(voci, key=lambda x: x[0], reverse=True)[:quanti]]
+
+
+def conta_esiti_requisiti(schede: dict, oggi: date, profilo: Path | None = None) -> tuple[dict[str, int], list[str]]:
+    """Lo stesso confronto del riquadro «Requisiti dello studio», su tutte le schede: esiti per lotto ed errori."""
+    from gare.curriculum import Curriculum
+    from gare.requisiti import Equivalenze, confronta
+    from gare.scheda import VERSIONI_CON_LOTTI
+    from gare.scheda_gara import SchedaGara
+    from gare.valuta_requisiti import profilo_predefinito
+
+    conteggi = {"posso": 0, "raggruppamento": 0, "non_posso": 0, "da_verificare": 0}
+    errori = []
+    try:
+        cv, eq = Curriculum.da_file(profilo or profilo_predefinito()), Equivalenze.da_file()
+    except Exception as e:
+        return conteggi, [f"Profilo non leggibile: {type(e).__name__}: {e}"]
+    for id_procedura, d in schede.items():
+        if d.get("versione_prompt") not in VERSIONI_CON_LOTTI:
+            continue
+        try:
+            anno = (d.get("data_pubblicazione") or oggi).year
+            for lotto in confronta(SchedaGara.model_validate(d["scheda"]), cv, anno, eq, qualita=d.get("qualita") or "piena"):
+                conteggi[lotto.esito] = conteggi.get(lotto.esito, 0) + 1
+        except Exception as e:
+            errori.append(f"{id_procedura}: {type(e).__name__}: {e}")
+    return conteggi, errori
+
+
+def stati_agenti(agenti, dati: DatiAgenti, gare: list[Gara], ultima: UltimaRicerca | None, decisioni: dict,
+                 schede: dict, scadenze: list, oggi: date, *, coda_schede: int = 0, ricerca_in_corso: bool = False,
+                 giro_in_corso: str | None = None, giri: dict | None = None, avviso_mattina: str | None = None,
+                 proroghe: list | None = None, esiti_requisiti: tuple[dict, list] | None = None) -> dict[str, StatoAgente]:
+    """Stato di ogni agente dai dati veri, con la stessa logica dei reparti (stati_reparti). Nessun movimento finto:
+    "lavoro" solo con una ricerca o un giro davvero in corso. Priorità: errore > lavoro > attesa > fermo."""
+    from gare import decisioni as dec
+    from gare import scadenziario as scad
+
+    giri = giri or {}
+    r = riepiloga(gare, ultima, oggi)
+    da_decidere = gare_da_decidere(gare, decisioni, oggi)
+    giro_ricerca = ricerca_in_corso or giro_in_corso == "mattina"
+
+    def spesa(agente):
+        if not agente.spesa:
+            return None
+        voci = [dati.spesa.get(c, {}) for c in agente.spesa]
+        return {"chiamate": sum(v.get("chiamate", 0) for v in voci), "costo_eur": sum(v.get("costo_eur", 0.0) for v in voci),
+                "mese_eur": sum(v.get("mese_eur", 0.0) for v in voci)}
+
+    def r_ricerca(a):
+        errori = _errori(dati.errori_ricerca)
+        if ultima and ultima.errore:
+            s, m = "errore", f"Ultima ricerca fermata da un errore: {ultima.errore}"
+        elif (giro := _passo_fallito(giri, "ricerca")):
+            s, m = "errore", f"Ricerca non riuscita nel giro {giro}"
+        elif avviso_mattina:
+            s, m = "errore", avviso_mattina
+        elif giro_ricerca:
+            s, m = "lavoro", "Ricerca su TED in corso"
+        else:
+            s, m = "fermo", "Nessuna ricerca in corso"
+        lavoro = (f"{dati.esaminati} bandi letti, {dati.passati} passati il filtro · {ultima.trovati or 0} avvisi da TED, "
+                  f"{ultima.nuovi or 0} nuovi, {ultima.rettifiche or 0} rettifiche") if ultima else "Nessuna ricerca registrata"
+        esito = "" if not ultima else "errore" if ultima.errore else "conclusa" if ultima.finita else "non conclusa"
+        return StatoAgente(a.chiave, s, m, lavoro, ultima.iniziata if ultima else None, esito, errori,
+                           modello="nessun modello: filtro in codice (CPV, regioni, importo per lotto, scadenza)")
+
+    def r_triage(a):
+        if giro_ricerca:
+            s, m = "lavoro", "Valutazione rapida in corso con la ricerca"
+        elif r.da_valutare:
+            s, m = "attesa", f"{_plurale(r.da_valutare, 'bando', 'bandi')} da valutare: LM Studio era spento o ha risposto male"
+        else:
+            s, m = "fermo", "Nessun bando da valutare"
+        lavoro = (f"{dati.triage_valutati} valutati nell'ultima ricerca, {dati.triage_pertinenti} pertinenti · "
+                  f"in archivio {r.pertinenti} pertinenti su {r.passano} che passano il filtro")
+        return StatoAgente(a.chiave, s, m, lavoro, dati.triage_ultimo, "ok" if dati.triage_ultimo else "", _errori(dati.errori_triage),
+                           modello=f"{dati.triage_modello} (locale, LM Studio)" if dati.triage_modello else "modello locale (LM Studio)")
+
+    def r_scheda(a):
+        ridotte = sum(1 for d in schede.values() if d.get("qualita") == "ridotta")
+        if (giro := _passo_fallito(giri, "coda_schede")):
+            s, m = "errore", f"Coda delle schede non riuscita nel giro {giro}"
+        elif giro_in_corso:
+            s, m = "lavoro", f"Giro {giro_in_corso} in corso: coda delle schede"
+        elif coda_schede or ridotte:
+            s, m = "attesa", (f"{_plurale(coda_schede, 'scheda', 'schede')} in coda" if coda_schede
+                              else f"{_plurale(ridotte, 'scheda', 'schede')} di qualità ridotta da rifare")
+        else:
+            s, m = "fermo", "Nessuna scheda in coda"
+        u = dati.scheda_ultima
+        lavoro = (f"Scheda di {u['id_fonte']}" + (" (qualità ridotta)" if u.get("qualita") == "ridotta" else "")
+                  + f" · {_plurale(len(schede), 'scheda pronta', 'schede pronte')}, {coda_schede} in coda") if u else "Nessuna scheda"
+        return StatoAgente(a.chiave, s, m, lavoro, u["creato"] if u else None, "completa" if u else "", _errori(dati.errori_schede),
+                           spesa(a), (u or {}).get("modello", "Gemini (API)"), bool(u and u.get("qualita") == "ridotta"))
+
+    def r_requisiti(a):
+        conteggi, errori = esiti_requisiti or conta_esiti_requisiti(schede, oggi)
+        da_guardare = [g for g in da_decidere if g.id_procedura in schede]
+        if errori:
+            s, m = "errore", f"Confronto non riuscito per {_plurale(len(errori), 'scheda', 'schede')}"
+        elif da_guardare:
+            s, m = "attesa", f"{_plurale(len(da_guardare), 'gara', 'gare')} con i requisiti pronti e nessuna decisione"
+        else:
+            s, m = "fermo", "Nessun requisito da guardare"
+        lotti = sum(conteggi.values())
+        lavoro = (f"{_plurale(len(schede), 'scheda verificata', 'schede verificate')}, {_plurale(lotti, 'lotto', 'lotti')}: "
+                  f"{conteggi['posso']} posso, {conteggi['raggruppamento']} in raggruppamento, "
+                  f"{conteggi['non_posso']} non posso, {conteggi['da_verificare']} da verificare")
+        ultima_scheda = max((d["creato"] for d in schede.values() if d.get("creato")), default=None)
+        return StatoAgente(a.chiave, s, m, lavoro, ultima_scheda, "calcolato ora", errori[:3],
+                           modello="nessun modello: confronto in codice col profilo dello studio")
+
+    def r_sintesi(a):
+        u = dati.sintesi_ultima
+        senza = sum(1 for d in schede.values() if not d.get("sintesi") or d["sintesi"]["stato"] != "ok")
+        if u and u["stato"] == "errore":
+            s, m = "errore", "L'ultima sintesi non è riuscita"
+        elif giro_in_corso:
+            s, m = "lavoro", f"Giro {giro_in_corso} in corso"
+        elif senza:
+            s, m = "attesa", f"{_plurale(senza, 'scheda', 'schede')} senza sintesi valida"
+        else:
+            s, m = "fermo", "Tutte le schede hanno la sintesi"
+        c = dati.sintesi_conteggi
+        lavoro = (f"Sintesi di {u['id_fonte']}: {u['stato']} · {c.get('ok', 0)} valide, {c.get('scartata', 0)} scartate, "
+                  f"{c.get('errore', 0)} non riuscite") if u else "Nessuna sintesi"
+        return StatoAgente(a.chiave, s, m, lavoro, u["creato"] if u else None, u["stato"] if u else "",
+                           _errori(dati.errori_sintesi), spesa(a), (u or {}).get("modello", "Gemini (API)"))
+
+    def r_decisioni(a):
+        if da_decidere:
+            s, m = "attesa", f"{_plurale(len(da_decidere), 'gara', 'gare')} da decidere"
+        else:
+            s, m = "fermo", "Nessuna gara da decidere"
+        conta = {k: sum(d.decisione == k for d in decisioni.values()) for k in dec.DECISIONI}
+        ultima_d = max(decisioni.values(), key=lambda d: (d.creato is not None, d.creato or 0), default=None)
+        per_id = {g.id_procedura: g.id_fonte for g in gare}
+        lavoro = (f"{ultima_d.etichetta} su {per_id.get(ultima_d.id_procedura, ultima_d.id_procedura)} ({ultima_d.chi}) · "
+                  f"{conta['partecipo']} partecipo, {conta['da_approfondire']} da approfondire, {conta['scarto']} scartate"
+                  ) if ultima_d else "Nessuna decisione registrata"
+        return StatoAgente(a.chiave, s, m, lavoro, ultima_d.creato if ultima_d else None, "registrata" if ultima_d else "",
+                           modello="nessun modello: decide la persona")
+
+    def r_scadenze(a):
+        future = scad.visibili(scadenze, oggi)
+        vicine = [x for x in future if x.urgenza(oggi) in ("rossa", "ambra")]
+        prossima = scad.prossima(scadenze, oggi)
+        if vicine or proroghe:
+            s, m = "attesa", (f"{_plurale(len(vicine), 'scadenza', 'scadenze')} a meno di 7 giorni" if vicine
+                              else f"{_plurale(len(proroghe), 'proroga', 'proroghe')} da vedere")
+        else:
+            s, m = "fermo", "Nessuna scadenza vicina"
+        lavoro = (f"{_plurale(len(future), 'scadenza in arrivo', 'scadenze in arrivo')}"
+                  + (f", prossima: {scad.TIPI[prossima.tipo]} di {prossima.id_fonte} il {prossima.data:%d/%m/%Y}" if prossima else ""))
+        return StatoAgente(a.chiave, s, m, lavoro, None, "", modello="nessun modello: date dalla scheda o da TED")
+
+    regole = {"ricerca": r_ricerca, "triage": r_triage, "scheda": r_scheda, "requisiti": r_requisiti,
+              "sintesi": r_sintesi, "decisioni": r_decisioni, "scadenze": r_scadenze,
+              "in_arrivo": lambda a: StatoAgente(a.chiave, "in_arrivo", "Funzione non ancora attiva")}
+    return {a.chiave: regole[a.regola](a) for a in agenti}
+
+
+REGOLE_AGENTI = ("ricerca", "triage", "scheda", "requisiti", "sintesi", "decisioni", "scadenze", "in_arrivo")
+
+
+def leggi_dati_agenti(conn, ora: datetime | None = None) -> DatiAgenti:
+    from gare.costi import inizi_periodi
+
+    d = DatiAgenti()
+    q = lambda sql, *p: conn.execute(sql, p).fetchall()  # noqa: E731
+    ultima = q("SELECT id FROM esecuzioni ORDER BY iniziata DESC LIMIT 1")
+    if ultima:
+        eid = ultima[0][0]
+        d.esaminati, d.passati = q("SELECT count(*), count(*) FILTER (WHERE passa) FROM esiti_filtro"
+                                   " WHERE esecuzione_id = %s", eid)[0]
+        d.triage_valutati, d.triage_pertinenti = q(
+            "SELECT count(*) FILTER (WHERE stato = 'valutato'), count(*) FILTER (WHERE pertinente)"
+            " FROM valutazioni_triage WHERE esecuzione_id = %s", eid)[0]
+    d.errori_ricerca = q("SELECT iniziata, errore FROM esecuzioni WHERE errore IS NOT NULL ORDER BY iniziata DESC LIMIT 3")
+    if (t := q("SELECT creato, modello FROM valutazioni_triage ORDER BY creato DESC LIMIT 1")):
+        d.triage_ultimo, d.triage_modello = t[0]
+    d.errori_triage = q("SELECT creato, errore FROM valutazioni_triage WHERE errore IS NOT NULL ORDER BY creato DESC LIMIT 3")
+    if (s := q("SELECT s.creato, s.modello, s.qualita, b.id_fonte FROM schede_gara s JOIN bandi b ON b.id = s.bando_id"
+               " WHERE s.stato = 'completa' ORDER BY s.creato DESC LIMIT 1")):
+        d.scheda_ultima = dict(zip(("creato", "modello", "qualita", "id_fonte"), s[0]))
+    d.errori_schede = q("SELECT creato, modello || ': ' || coalesce(errore, 'errore') FROM chiamate_api"
+                        " WHERE compito = 'scheda_disciplinare' AND esito = 'errore' ORDER BY creato DESC LIMIT 3")
+    if conn.execute("SELECT to_regclass('coda_schede')").fetchone()[0] is not None:
+        d.errori_schede += q("SELECT aggiornato, 'coda: ' || ultimo_errore FROM coda_schede"
+                             " WHERE ultimo_errore IS NOT NULL ORDER BY aggiornato DESC LIMIT 3")
+    mese = inizi_periodi(ora)["mese"]
+    for compito, chiamate, costo, nel_mese in q(
+            "SELECT compito, count(*), coalesce(sum(costo_eur), 0), coalesce(sum(costo_eur) FILTER (WHERE creato >= %s), 0)"
+            " FROM chiamate_api GROUP BY compito", mese):
+        d.spesa[compito] = {"chiamate": chiamate, "costo_eur": float(costo), "mese_eur": float(nel_mese)}
+    if (s := q("SELECT r.creato, r.stato, r.modello, b.id_fonte FROM sintesi_requisiti r JOIN schede_gara s ON"
+               " s.id = r.scheda_id JOIN bandi b ON b.id = s.bando_id ORDER BY r.creato DESC LIMIT 1")):
+        d.sintesi_ultima = dict(zip(("creato", "stato", "modello", "id_fonte"), s[0]))
+    d.sintesi_conteggi = dict(q("SELECT stato, count(*) FROM sintesi_requisiti GROUP BY stato"))
+    d.errori_sintesi = q("SELECT creato, stato || ': ' || coalesce(errore, array_to_string(numeri_non_trovati, ', '))"
+                         " FROM sintesi_requisiti WHERE stato <> 'ok' ORDER BY creato DESC LIMIT 3")
+    return d

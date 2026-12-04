@@ -19,6 +19,12 @@ const daHsl = (h, s, l) => new THREE.Color().setHSL(h / 360, s, Math.min(1, Math
 // la regola, esportata per l'anteprima: [tinta, saturazione, luminosità] -> colore nostro
 export function tintaNostra(h, s, l, modo) {
   if (modo === "grigio") return daHsl(210, 0.04, 0.35 + l * 0.5);          // reparto "in arrivo"
+  if (modo === "mobili") {                                                 // Furniture Kit: colori di materiale
+    if (s < 0.25) return daHsl(212, 0.1, 0.16 + l * 0.6);                  // metalli: grigio ardesia
+    if (h >= 15 && h < 50) return daHsl(32, 0.3, 0.42 + l * 0.25);         // legno: noce chiaro, tenue
+    if (h >= 75 && h < 180) return daHsl(148, 0.24, 0.3 + l * 0.3);        // piante: salvia
+    return daHsl(212, 0.3, 0.32 + l * 0.3);                                // tessuti: blu ardesia
+  }
   if (s < 0.2) {                                                           // neutri: come il tempio Schede
     if (l > 0.72) return daHsl(40, 0.24, 0.9 + (l - 0.72) * 0.25);         // muri: bianco caldo
     if (l < 0.33) return daHsl(212, 0.2, 0.24 + l * 0.35);                 // tetti e cornici: ardesia

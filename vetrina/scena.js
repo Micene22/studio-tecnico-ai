@@ -7,6 +7,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
 import { COLORI_STATO, NOMI_STATO } from "./ripiego.js";
 import { PELLE_MINI, ricoloraModello } from "./colori.js";
+import { Ufficio, caricaMobili } from "./ufficio.js";
 
 // ---------------------------------------------------------------- palette (nostra: toni sobri, un accento per stato)
 const P = {
@@ -193,7 +194,7 @@ function posa(oggetto, x, y, z) {
 
 // ---------------------------------------------------------------- personaggi in codice
 
-function personaggioInCodice(seme) {
+export function personaggioInCodice(seme) {
   const g = new THREE.Group();
   const scegli = (lista) => lista[seme % lista.length];
   const abito = new THREE.MeshStandardMaterial({ color: scegli(P.abiti), roughness: 0.9 });
@@ -221,7 +222,7 @@ function personaggioInCodice(seme) {
   return g;
 }
 
-function fumetto(testo, coloreFondo) {   // "!" sopra il personaggio quando il reparto è in errore
+export function fumetto(testo, coloreFondo) {   // "!" sopra il personaggio quando il reparto è in errore
   const c = document.createElement("canvas");
   c.width = c.height = 64;
   const x = c.getContext("2d");
@@ -272,6 +273,16 @@ export class Campus {
     this.personaggi = [];
     this.nuvole = [];
     this.sopra = null;
+    this.uffici = {};           // chiave dell'edificio -> Ufficio (costruito alla prima visita)
+    this.dentro = null;         // l'ufficio in cui si è entrati (null = campus)
+    this.agenti = [];
+    this.scelto = null;
+    this.animazioni = [];
+    this.strato2 = contenitore.querySelector("#etichette-ufficio");
+    this.indietro = contenitore.querySelector("#indietro");
+    this.velo = contenitore.querySelector("#velo");
+    this.indietro.addEventListener("click", () => this.esci());
+    window.addEventListener("keydown", (ev) => { if (ev.key === "Escape") this.esci(); });
     this.orologio = new THREE.Clock();
     this.prestazioniBasse = (navigator.hardwareConcurrency || 4) <= 4;
     this.pronta = this._costruisci();
@@ -287,6 +298,8 @@ export class Campus {
     this.renderer = r;
 
     this.scena = new THREE.Scene();
+    this.campo = new THREE.Group();       // il campus; gli uffici sono gruppi a parte, uno visibile alla volta
+    this.scena.add(this.campo);
     this.camera = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.1, 200);
     this.camera.position.set(30, 25, 30);
     this.controlli = new OrbitControls(this.camera, this.tela);
@@ -325,8 +338,9 @@ export class Campus {
       if (!gltf) continue;
       ricoloraModello(gltf.scene, "colore", PELLE_MINI);
       const alto = new THREE.Box3().setFromObject(gltf.scene).getSize(new THREE.Vector3()).y || 1;
-      this.persone.push({ gltf, scala: (catalogo.personaggi.altezza || 1.5) / alto });
+      this.persone.push({ gltf, alto, scala: (catalogo.personaggi.altezza || 1.5) / alto });
     }
+    this.mobili = await caricaMobili(caricaGlb, this.loader, catalogo.mobili);
     for (const a of catalogo.arredi || []) {   // pochi dettagli del kit, solo dove si abbinano
       const gltf = await caricaGlb(this.loader, a.file);
       if (!gltf) continue;
@@ -334,7 +348,7 @@ export class Campus {
       gltf.scene.scale.setScalar(a.scala || 1);
       gltf.scene.position.copy(daSchermo(a.u, a.v));
       gltf.scene.rotation.y = a.rot || 0;
-      this.scena.add(gltf.scene);
+      this.campo.add(gltf.scene);
     }
 
     this._eventi();
@@ -347,26 +361,26 @@ export class Campus {
   _terreno() {
     const zoccolo = cilindro(15.6, 15.2, 1.2, P.zoccolo, 64);
     zoccolo.position.y = -0.62;
-    this.scena.add(zoccolo);
+    this.campo.add(zoccolo);
     const prato = cilindro(15.5, 15.5, 0.12, P.prato, 64);
     prato.position.y = -0.04;
     prato.castShadow = false;
-    this.scena.add(prato);
+    this.campo.add(prato);
     const piazza = cilindro(3.2, 3.2, 0.06, P.piazza, 40);
     piazza.position.copy(PIAZZA).setY(0.04);
     piazza.castShadow = false;
-    this.scena.add(piazza);
+    this.campo.add(piazza);
     const fontana = cilindro(1.1, 1.2, 0.4, P.muroB, 24);
     fontana.position.copy(PIAZZA).setY(0.2);
-    this.scena.add(fontana);
+    this.campo.add(fontana);
     const acqua = cilindro(0.95, 0.95, 0.05, P.acqua, 24);
     acqua.position.copy(PIAZZA).setY(0.41);
     acqua.castShadow = false;
-    this.scena.add(acqua);
+    this.campo.add(acqua);
     this.acqua = acqua;
     const getto = cilindro(0.12, 0.2, 0.9, P.muroB, 10);
     getto.position.copy(PIAZZA).setY(0.6);
-    this.scena.add(getto);
+    this.campo.add(getto);
   }
 
   _vialetto(da, a) {
@@ -376,7 +390,7 @@ export class Campus {
     m.position.copy(da).add(a).multiplyScalar(0.5).setY(0.03);
     m.rotation.y = Math.atan2(dir.x, dir.z);
     m.receiveShadow = true;
-    this.scena.add(m);
+    this.campo.add(m);
   }
 
   _alberi() {
@@ -400,7 +414,7 @@ export class Campus {
       albero.add(chioma);
       albero.position.copy(p);
       albero.scale.setScalar(0.85 + caso() * 0.5);
-      this.scena.add(albero);
+      this.campo.add(albero);
       messi++;
     }
   }
@@ -425,7 +439,7 @@ export class Campus {
       });
       n.scale.set(1, 0.55, 0.8);
       n.userData = { u: -22 + i * 12, v: -6 + (i % 2) * 9, y: 11 + (i % 3) * 1.5, velocita: 0.35 + i * 0.07 };
-      this.scena.add(n);
+      this.campo.add(n);
       this.nuvole.push(n);
     }
   }
@@ -455,7 +469,7 @@ export class Campus {
     }
     const { gruppo, w, d, cima } = costruito;
     gruppo.position.copy(conf.pos);
-    this.scena.add(gruppo);
+    this.campo.add(gruppo);
 
     // anello dello stato attorno alla base e faro sul tetto
     const raggio = Math.hypot(w, d) / 2 + 0.55;
@@ -463,7 +477,7 @@ export class Campus {
       new THREE.MeshBasicMaterial({ color: COLORI_STATO.fermo, transparent: true, opacity: 0.85 }));
     anello.rotation.x = -Math.PI / 2;
     anello.position.copy(conf.pos).setY(0.07);
-    this.scena.add(anello);
+    this.campo.add(anello);
     const faro = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 8), new THREE.MeshBasicMaterial({ color: COLORI_STATO.fermo }));
     faro.position.set(0, cima - 0.05, 0);
     gruppo.add(faro);
@@ -496,7 +510,10 @@ export class Campus {
   }
 
   // ---------------------------------------------------------------- dati dal cruscotto
-  aggiorna(reparti) {
+  aggiorna(reparti, agenti = [], scelto = null) {
+    this.agenti = agenti;
+    this.scelto = scelto;
+    for (const [k, u] of Object.entries(this.uffici)) u.aggiorna(agenti.filter((a) => a.ufficio === k), scelto);
     for (const rep of reparti) {
       const e = this.edifici[rep.chiave];
       if (!e) continue;
@@ -532,7 +549,7 @@ export class Campus {
     const firma = Object.entries(this.edifici).map(([k, e]) => `${k}:${e.reparto?.stato}`).join("|");
     if (firma === this.firmaPersonaggi) return;
     this.firmaPersonaggi = firma;
-    this.personaggi.forEach((p) => this.scena.remove(p.oggetto));
+    this.personaggi.forEach((p) => this.campo.remove(p.oggetto));
     this.personaggi = [];
     let seme = 1;
     const attivi = Object.entries(this.edifici).filter(([k]) => !["email", "contabilita"].includes(k));
@@ -579,28 +596,34 @@ export class Campus {
       oggetto.position.copy(opzioni.fermo);
       oggetto.lookAt(this.camera.position.x, 0, this.camera.position.z);
     }
-    this.scena.add(oggetto);
+    this.campo.add(oggetto);
     const p = { oggetto, mixer, fase: seme * 1.7, ...opzioni };
     this.personaggi.push(p);
     return p;
   }
 
   // ---------------------------------------------------------------- mouse e clic
+  _haUfficio(chiave) {
+    return this.agenti.some((a) => a.ufficio === chiave);
+  }
+
   _eventi() {
     this.raggio = new THREE.Raycaster();
-    const colpi = () => Object.values(this.edifici).map((e) => e.colpo);
+    const colpi = () => (this.dentro ? this.uffici[this.dentro].colpi : Object.values(this.edifici).map((e) => e.colpo));
     const chiaveSotto = (ev) => {
       const r = this.tela.getBoundingClientRect();
       const ndc = new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
       this.raggio.setFromCamera(ndc, this.camera);
-      return this.raggio.intersectObjects(colpi(), false)[0]?.object.userData.chiave ?? null;
+      const u = this.raggio.intersectObjects(colpi(), false)[0]?.object.userData;
+      return (this.dentro ? u?.agente : u?.chiave) ?? null;
     };
     this.tela.addEventListener("pointermove", (ev) => {
       this.ultimoPuntatore = ev;
+      if (this.transizione) return;
       const k = chiaveSotto(ev);
       this.sopra = k;
-      const e = k && this.edifici[k];
-      this.tela.style.cursor = e?.reparto?.scheda ? "pointer" : "default";
+      const cliccabile = this.dentro ? this.uffici[this.dentro].postazioni[k]?.a.attivo : this._haUfficio(k);
+      this.tela.style.cursor = cliccabile ? "pointer" : "default";
       if (k) this._mostraRiquadro(k, ev);
       else this.riquadro.hidden = true;
     });
@@ -612,13 +635,30 @@ export class Campus {
     this.tela.addEventListener("pointerdown", (ev) => { giu = [ev.clientX, ev.clientY]; });
     this.tela.addEventListener("pointerup", (ev) => {
       if (!giu || Math.hypot(ev.clientX - giu[0], ev.clientY - giu[1]) > 5) return;  // era un trascinamento
+      if (this.transizione) return;
       const k = chiaveSotto(ev);
-      const scheda = k && this.edifici[k].reparto?.scheda;
-      if (scheda) this.apri(scheda);
+      if (!k) return;
+      if (!this.dentro) {
+        if (this._haUfficio(k)) this.entra(k);
+        return;
+      }
+      const u = this.uffici[this.dentro];
+      if (!u.postazioni[k]?.a.attivo) return;      // Email: agenti in arrivo, non cliccabili
+      this.scelto = k;
+      u.aggiorna(this.agenti.filter((a) => a.ufficio === this.dentro), k);
+      this.apri({ agente: k });
     });
   }
 
   _mostraRiquadro(chiave, ev) {
+    if (this.dentro) {
+      const r = this.uffici[this.dentro].riquadro(chiave);
+      if (!r || !ev) return;
+      this.riquadro.style.setProperty("--colore", r.colore);
+      this.riquadro.innerHTML = r.html;
+      this._posaRiquadro(ev);
+      return;
+    }
     const rep = this.edifici[chiave]?.reparto;
     if (!rep || !ev) return;
     const c = COLORI_STATO[rep.stato];
@@ -626,13 +666,99 @@ export class Campus {
     this.riquadro.innerHTML = `<h4>${esc(rep.nome)} · ${NOMI_STATO[rep.stato]}</h4>`
       + `<div class="motivo" style="color:${c}">${esc(rep.motivo)}</div>`
       + (rep.dettaglio.length ? `<ul>${rep.dettaglio.map((d) => `<li>${esc(d)}</li>`).join("")}</ul>` : "")
-      + (rep.scheda ? `<div class="apri">Clic per aprire «${esc(rep.scheda)}»</div>` : "");
+      + (this._haUfficio(chiave) ? `<div class="apri">Clic per entrare nell'ufficio</div>`
+        : `<div class="apri chiuso">Ufficio chiuso</div>`);
+    this._posaRiquadro(ev);
+  }
+
+  _posaRiquadro(ev) {
     this.riquadro.hidden = false;
     const r = this.contenitore.getBoundingClientRect();
     const x = ev.clientX - r.left, y = ev.clientY - r.top;
     const larg = this.riquadro.offsetWidth, alt = this.riquadro.offsetHeight;
     this.riquadro.style.left = `${Math.min(x + 16, r.width - larg - 8)}px`;
     this.riquadro.style.top = `${Math.max(8, Math.min(y + 14, r.height - alt - 8))}px`;
+  }
+
+  // ---------------------------------------------------------------- entrare e uscire dagli uffici (circa 1 secondo)
+  _anima(ms, f) {
+    return new Promise((fatto) => this.animazioni.push({ t0: performance.now(), ms, f, fatto }));
+  }
+
+  _zoom(z) {
+    this.camera.zoom = z;
+    this.camera.updateProjectionMatrix();
+  }
+
+  _guarda(punto) {                       // sposta il centro della vista tenendo la stessa angolazione
+    const scarto = this.camera.position.clone().sub(this.controlli.target);
+    this.controlli.target.copy(punto);
+    this.camera.position.copy(punto).add(scarto);
+  }
+
+  _zoomUfficio(u) {
+    const largo = u.lato * Math.SQRT2 * 1.18, alto = u.lato * 0.62 + 3.6;
+    return Math.min((this.alto * this.aspetto) / largo, this.alto / alto);
+  }
+
+  async entra(chiave) {
+    if (this.transizione || this.dentro) return;
+    this.transizione = true;
+    this.riquadro.hidden = true;
+    this.sopra = null;
+    const agenti = this.agenti.filter((a) => a.ufficio === chiave);
+    let u = this.uffici[chiave];
+    if (!u) {
+      u = new Ufficio({ chiave, nome: this.edifici[chiave]?.reparto?.nome || chiave, agenti, mobili: this.mobili,
+        persone: this.persone, catalogo: this.catalogo, strato: this.strato2 });
+      this.scena.add(u.radice);
+      this.uffici[chiave] = u;
+    }
+    u.aggiorna(agenti, this.scelto);
+    this.campusTarget ??= this.controlli.target.clone();
+    const da = this.controlli.target.clone();
+    const verso = this.edifici[chiave].gruppo.position.clone().setY(this.edifici[chiave].cima / 2);
+    this.velo.classList.add("su");
+    await this._anima(450, (k) => {
+      this._guarda(da.clone().lerp(verso, k));
+      this._zoom(1 + 1.6 * k);
+    });
+    this.campo.visible = false;
+    this.strato.hidden = true;
+    u.mostra(true);
+    this.dentro = chiave;
+    this._guarda(u.centro);
+    const z = this._zoomUfficio(u);
+    this.indietro.hidden = false;
+    this.indietro.querySelector("span").textContent = `Ufficio ${u.nome}`
+      + (agenti.every((a) => !a.attivo) ? " · in arrivo" : "");
+    this.velo.classList.remove("su");
+    await this._anima(500, (k) => this._zoom(z * (0.8 + 0.2 * k)));
+    this.transizione = false;
+  }
+
+  async esci() {
+    if (this.transizione || !this.dentro) return;
+    this.transizione = true;
+    this.riquadro.hidden = true;
+    this.sopra = null;
+    const u = this.uffici[this.dentro];
+    const z = this.camera.zoom;
+    this.velo.classList.add("su");
+    await this._anima(450, (k) => this._zoom(z * (1 - 0.25 * k)));
+    u.mostra(false);
+    this.dentro = null;
+    this.indietro.hidden = true;
+    this.campo.visible = true;
+    this.strato.hidden = false;
+    this._guarda(this.campusTarget);
+    this.velo.classList.remove("su");
+    await this._anima(500, (k) => this._zoom(1.6 - 0.6 * k));
+    this.transizione = false;
+    if (this.scelto) {                     // fuori dall'ufficio il pannello si chiude
+      this.scelto = null;
+      this.apri({ agente: null });
+    }
   }
 
   // ---------------------------------------------------------------- animazione
@@ -642,6 +768,9 @@ export class Campus {
     this.renderer.setSize(w, h, false);
     const aspetto = w / h;
     const alto = Math.max(23, 33 / aspetto);
+    this.alto = alto;
+    this.aspetto = aspetto;
+    if (this.dentro && !this.transizione) this._zoom(this._zoomUfficio(this.uffici[this.dentro]));
     Object.assign(this.camera, { left: -alto * aspetto / 2, right: alto * aspetto / 2, top: alto / 2, bottom: -alto / 2 });
     this.camera.updateProjectionMatrix();
   }
@@ -650,7 +779,19 @@ export class Campus {
     if (!this.tela.clientWidth || document.hidden) return;   // scheda nascosta: niente lavoro per la GPU
     const dt = Math.min(this.orologio.getDelta(), 0.1);
     const t = this.orologio.elapsedTime;
+    const adesso = performance.now();
+    this.animazioni = this.animazioni.filter((a) => {
+      const x = Math.min(1, (adesso - a.t0) / a.ms);
+      a.f(x < 0.5 ? 2 * x * x : 1 - (-2 * x + 2) ** 2 / 2);
+      if (x >= 1) a.fatto();
+      return x < 1;
+    });
     this.controlli.update();
+    if (this.dentro && !this.campo.visible) {
+      this.uffici[this.dentro].fotogramma(dt, t, this.camera, this.tela.clientWidth, this.tela.clientHeight, this.sopra);
+      this.renderer.render(this.scena, this.camera);
+      return;
+    }
 
     for (const n of this.nuvole) {           // sfondo: nuvole lente (sempre, non è "lavoro")
       n.userData.u += n.userData.velocita * dt;
@@ -661,7 +802,7 @@ export class Campus {
 
     for (const [chiave, e] of Object.entries(this.edifici)) {
       const stato = e.reparto?.stato;
-      const sopra = this.sopra === chiave && e.reparto?.scheda;
+      const sopra = this.sopra === chiave && this._haUfficio(chiave);
       e.scala += ((sopra ? 1.04 : 1) - e.scala) * Math.min(1, dt * 12);
       e.gruppo.scale.setScalar(e.scala);
       e.etichetta.classList.toggle("sopra", !!sopra);
@@ -739,6 +880,6 @@ export class Campus {
   }
 }
 
-function esc(testo) {
+export function esc(testo) {
   return String(testo).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 }

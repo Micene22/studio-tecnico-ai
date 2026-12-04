@@ -1,20 +1,57 @@
 {
-  "nota": "Modelli .glb usati dalla scena (Kenney, CC0: vedi LICENZE.md). Se una voce manca o il file non c'è, la scena usa la forma in codice. L'edificio Schede è sempre in codice.",
+  "nota": "Modelli .glb usati dalla scena (Kenney, CC0: vedi LICENZE.md). Se una voce manca o il file non c'è, la scena usa la forma in codice. L'edificio Schede è sempre in codice. I mobili arredano gli uffici (compito 10).",
   "edifici": {
-    "gare": {"file": "citta/building-skyscraper-a.glb", "scala": 2.5, "parabola": true},
-    "scadenziario": {"file": "citta/building-m.glb", "scala": 2.3, "orologio": 0.78},
-    "email": {"file": "citta/building-c.glb", "scala": 2.9},
-    "contabilita": {"file": "citta/building-n.glb", "scala": 2.0}
+    "gare": {
+      "file": "citta/building-skyscraper-a.glb",
+      "scala": 2.5,
+      "parabola": true
+    },
+    "scadenziario": {
+      "file": "citta/building-m.glb",
+      "scala": 2.3,
+      "orologio": 0.78
+    },
+    "email": {
+      "file": "citta/building-c.glb",
+      "scala": 2.9
+    },
+    "contabilita": {
+      "file": "citta/building-n.glb",
+      "scala": 2.0
+    }
   },
   "personaggi": {
-    "file": ["personaggi/character-male-a.glb", "personaggi/character-female-a.glb",
-             "personaggi/character-female-d.glb", "personaggi/character-male-e.glb"],
+    "file": [
+      "personaggi/character-male-a.glb",
+      "personaggi/character-female-a.glb",
+      "personaggi/character-female-d.glb",
+      "personaggi/character-male-e.glb"
+    ],
     "altezza": 1.5,
     "camminata": "walk",
     "fermo": "idle"
   },
   "arredi": [
-    {"file": "citta/detail-parasol-a.glb", "u": -2.6, "v": 9.2, "scala": 3.2},
-    {"file": "citta/detail-parasol-a.glb", "u": 2.6, "v": 9.2, "scala": 3.2}
-  ]
+    {
+      "file": "citta/detail-parasol-a.glb",
+      "u": -2.6,
+      "v": 9.2,
+      "scala": 3.2
+    },
+    {
+      "file": "citta/detail-parasol-a.glb",
+      "u": 2.6,
+      "v": 9.2,
+      "scala": 3.2
+    }
+  ],
+  "mobili": {
+    "larghezza_scrivania": 1.7,
+    "scrivania": "mobili/desk.glb",
+    "sedia": "mobili/chairDesk.glb",
+    "schermo": "mobili/computerScreen.glb",
+    "tastiera": "mobili/computerKeyboard.glb",
+    "pianta": "mobili/pottedPlant.glb",
+    "libreria": "mobili/bookcaseOpen.glb"
+  }
 }
