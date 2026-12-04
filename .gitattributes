@@ -1,0 +1,4 @@
+# vetrina 3D: librerie e modelli di terzi copiati byte per byte (gli sha256 sono in VERSIONE.md e LICENZE.md)
+vetrina/vendor/** -text
+*.glb binary
+*.png binary
