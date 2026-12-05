@@ -1,0 +1,2 @@
+Risposte di /api prese dalla DEMO (dati di esempio) e portate in modalità reale (demo=false,
+giro disponibile, nessun ultimo giro). Usate da test_gioco_reale.py: nessun dato vero dello studio.

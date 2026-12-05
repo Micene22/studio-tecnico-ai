@@ -222,6 +222,21 @@ ul.attenzione { padding-left: 18px; }
 }
 #avviso.errore { border-color: #f0624d; color: #ffd2c9; }
 
+/* compito 15: riepilogo di fine giro, evidente e fermo finché non si chiude */
+#fine-giro {
+  position: fixed; z-index: 45; left: 50%; top: calc(var(--alto-barra) + 28px); transform: translateX(-50%);
+  width: min(460px, calc(100vw - 40px)); padding: 16px 20px; border-radius: 16px; color: var(--chiaro);
+  background: var(--vetro); border: 2px solid #4fc07a; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
+  animation: entra-fine-giro 0.35s ease-out;
+}
+#fine-giro.errore { border-color: #f0624d; }
+#fine-giro h3 { margin: 0 0 2px; font-size: 19px; }
+#fine-giro .quando { margin: 0 0 10px; opacity: 0.75; font-size: 13px; }
+#fine-giro ul { margin: 0 0 12px; padding-left: 18px; line-height: 1.6; }
+#fine-giro .ho-visto { font: inherit; font-weight: 600; padding: 7px 16px; border-radius: 10px; cursor: pointer;
+  color: #1d2a1f; background: #ffd25e; border: 0; }
+@keyframes entra-fine-giro { from { opacity: 0; transform: translate(-50%, -12px); } }
+
 /* ---------------------------------------------------------------- Fase 3: navigazione dei luoghi, eventi, pannelli */
 #luoghi-nav {
   position: absolute; z-index: 6; left: 14px; top: calc(var(--alto-barra) + 74px); display: flex; flex-direction: column; gap: 6px;

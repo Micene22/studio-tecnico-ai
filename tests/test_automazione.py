@@ -5,6 +5,8 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+import pytest
+
 from gare import automazione as au
 from gare import pianificatore as pf
 
@@ -112,3 +114,34 @@ def test_script_dentro_la_cartella_del_progetto():
     demo = demo.decode("ascii")
     assert "set MODALITA_DEMO=1" in demo and "streamlit run gestionale.py" in demo and "--server.port 8502" in demo
     assert "http://localhost:8502/gioco" in demo and "gare.pianificatore" not in demo
+
+
+# ---------------------------------------------------------------- compito 15: niente seconda copia del modello
+
+def _modello_caricato(elenco: str, modello: str) -> bool:
+    import re
+    import shutil
+    import subprocess
+
+    ps = shutil.which("powershell") or shutil.which("powershell.exe")
+    if ps is None:
+        pytest.skip("serve PowerShell")
+    testo = (BASE / "automazione" / "giro.ps1").read_text(encoding="utf-8-sig")
+    funzione = re.search(r"function Modello-Caricato.*?\n}\n", testo, re.S).group(0)
+    script = funzione + f"\nif (Modello-Caricato @'\n{elenco}\n'@ '{modello}') {{ 'SI' }} else {{ 'NO' }}\n"
+    import base64
+    codificato = base64.b64encode(script.encode("utf-16-le")).decode()
+    r = subprocess.run([ps, "-NoProfile", "-NonInteractive", "-EncodedCommand", codificato], capture_output=True,
+                       text=True, timeout=60)
+    return r.stdout.strip().splitlines()[-1] == "SI"
+
+
+def test_modello_gia_caricato_si_riusa():
+    m = "qwen/qwen3-4b-2507"
+    assert _modello_caricato('[{"identifier": "qwen/qwen3-4b-2507", "modelKey": "qwen/qwen3-4b-2507"}]', m)
+    assert _modello_caricato('[{"identifier": "qwen/qwen3-4b-2507:2", "modelKey": "altro"}]', m)
+    assert not _modello_caricato("[]", m)
+    assert not _modello_caricato('[{"identifier": "qwen/qwen3-8b", "modelKey": "qwen/qwen3-8b"}]', m)
+    assert not _modello_caricato("non è json", m)
+    giro = (BASE / "automazione" / "giro.ps1").read_text(encoding="utf-8-sig")
+    assert giro.index("ps --json") < giro.index("load $modello")

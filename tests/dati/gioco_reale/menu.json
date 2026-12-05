@@ -1,0 +1,70 @@
+{
+ "demo": false,
+ "info_demo": null,
+ "chiave": {
+  "demo": false,
+  "impostata": false,
+  "ultime4": null,
+  "origine": null
+ },
+ "spesa": {
+  "piano": "gratuito",
+  "periodi": {
+   "giorno": 0.347,
+   "settimana": 0.6469,
+   "mese": 0.347
+  },
+  "tetti": {
+   "giorno": 10.0,
+   "settimana": 50.0,
+   "mese": 500.0
+  },
+  "stati": {
+   "giorno": "ok",
+   "settimana": "ok",
+   "mese": "ok"
+  },
+  "uso_oggi": {
+   "chiamate": 7,
+   "token_ingresso": 209233,
+   "token_uscita": 58724,
+   "costo_reale_eur": 0.0
+  },
+  "totale_demo": null
+ },
+ "impostazioni": {
+  "piano": "gratuito",
+  "tetto_giorno_eur": 10.0,
+  "tetto_settimana_eur": 50.0,
+  "tetto_mese_eur": 500.0,
+  "cambio_usd_eur": 0.92,
+  "qualita_grafica": "alta"
+ },
+ "servizi": [
+  {
+   "nome": "Database",
+   "colore": "verde",
+   "testo": "Supabase raggiungibile"
+  },
+  {
+   "nome": "Profilo hardware",
+   "colore": "verde",
+   "testo": "standard: valutazione rapida in locale, schede via API"
+  }
+ ],
+ "esecuzione": {
+  "spenta": false,
+  "attivo": false,
+  "in_corso": null,
+  "prossimo": null,
+  "prossimo_alle": null,
+  "avviso": null,
+  "giri": {},
+  "giro": {
+   "disponibile": true,
+   "in_corso": false,
+   "passo": null,
+   "ultimo": null
+  }
+ }
+}

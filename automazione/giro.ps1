@@ -60,6 +60,19 @@ function Leggi-Env([string]$chiave) {
     return $null
 }
 
+function Modello-Caricato([string]$elenco, [string]$modello) {
+    # compito 15: `lms ps --json` dice i modelli già in memoria. Se c'è già (anche come "<modello>:2"), si riusa:
+    # un secondo `lms load` ne caricherebbe un'altra copia (altri GB di memoria video).
+    if (-not $elenco -or -not $modello) { return $false }
+    try { $caricati = @($elenco | ConvertFrom-Json) } catch { return $false }
+    foreach ($m in $caricati) {
+        foreach ($nome in @($m.identifier, $m.modelKey, $m.path)) {
+            if ($nome -and ($nome -eq $modello -or $nome -like "${modello}:*")) { return $true }
+        }
+    }
+    return $false
+}
+
 # ---- blocco: una sola esecuzione per volta
 if ((Test-Path $Blocco) -and -not $BloccoPreso) {
     $pidVecchio = (Get-Content $Blocco -ErrorAction SilentlyContinue | Select-Object -First 1)
@@ -92,10 +105,16 @@ try {
         if (Test-Path $lms) {
             Scrivi "--- LM Studio: avvio del server e caricamento di $modello"
             & $lms server start 2>&1 | ForEach-Object { "$_" } | Out-File -FilePath $Log -Append -Encoding utf8
-            if ($modello) {
-                & $lms load $modello --gpu max -y 2>&1 | ForEach-Object { "$_" } | Out-File -FilePath $Log -Append -Encoding utf8
-            }
             $esiti['lm_studio'] = $LASTEXITCODE
+            if ($modello) {
+                $elenco = (& $lms ps --json 2>$null) -join "`n"
+                if (Modello-Caricato $elenco $modello) {
+                    Scrivi "--- LM Studio: $modello è già caricato, lo riuso (nessuna seconda copia)"
+                } else {
+                    & $lms load $modello --gpu max -y 2>&1 | ForEach-Object { "$_" } | Out-File -FilePath $Log -Append -Encoding utf8
+                    $esiti['lm_studio'] = $LASTEXITCODE
+                }
+            }
         } else {
             Scrivi "LM Studio (lms) non trovato: la valutazione rapida resterà 'da valutare'."
             $esiti['lm_studio'] = -1

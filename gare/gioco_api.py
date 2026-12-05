@@ -421,8 +421,27 @@ def stato_giro() -> dict:
                                          "inizio": _ora_locale(a.inizio)},
         "ultimo": None if ultimo is None else {"giro": ultimo.giro, "modo": ultimo.modo, "esito": ultimo.esito,
                                                "inizio": _ora_locale(ultimo.inizio), "fine": _ora_locale(ultimo.fine),
-                                               "passi": ultimo.passi},
+                                               "passi": ultimo.passi, "numeri": _numeri_giro(ultimo)},
     }
+
+
+_NUMERI_GIRI: dict = {}          # (inizio, fine) -> numeri: un giro finito non cambia più
+
+
+def _numeri_giro(u) -> dict | None:
+    """Compito 15: i numeri dell'ultimo giro finito, con le righe dell'avviso di fine giro. None se non si leggono."""
+    if u.inizio is None or u.fine is None:
+        return None
+    chiave = (u.inizio, u.fine)
+    if chiave not in _NUMERI_GIRI:
+        try:
+            with db.connetti() as conn:
+                n = dati.numeri_giro(conn, u.inizio, u.fine)
+        except Exception:                               # database giù: l'avviso mostra solo l'esito
+            return None
+        _NUMERI_GIRI.clear()
+        _NUMERI_GIRI[chiave] = n | {"righe": dati.righe_numeri_giro(n)}
+    return _NUMERI_GIRI[chiave]
 
 
 def conferma_giro(coda: int, spesa) -> dict:

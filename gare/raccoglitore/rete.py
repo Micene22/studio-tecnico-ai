@@ -12,8 +12,13 @@ from urllib.robotparser import RobotFileParser
 
 import httpx
 
+# Nome client onesto. Non siamo un crawler AI e non raccogliamo dati per addestramento: scarichiamo i documenti pubblici
+# di singole gare per uso interno. Per questo rientriamo nelle regole di «User-agent: *» anche dove robots.txt vieta i
+# crawler AI per nome (es. TuttoGare, 05/12/2026: decisione del PM). Regola: se un sito vieta «*» o questo nome, ci
+# fermiamo (lo fa consentito(), a ogni richiesta). Mai cambiare nome per aggirare un divieto.
 NOME_CLIENT = "GestionaleGare/1.0 (raccolta di documenti di gara pubblici; uso interno)"
 REDIRECT_MASSIMI = 5
+PAUSA_MASSIMA_ROBOTS = 30.0      # Crawl-delay rispettato fino a 30 s (compito 15: TuttoGare chiede 5 s)
 
 
 class ErroreRaccolta(Exception):
@@ -102,10 +107,23 @@ class Rete:
         self.scaricati = self.file_scaricati = 0
 
     # ---------------------------------------------------------------- robots.txt e pause
+    def _pausa(self, host: str) -> float:
+        """La pausa tra due richieste: la nostra (3 s) o il Crawl-delay del robots.txt, se più lungo (al massimo 30 s)."""
+        pausa = self.limiti.pausa_s
+        for base, regole in self._robots.items():
+            if urlsplit(base).netloc == host:
+                try:
+                    ritardo = regole.crawl_delay(NOME_CLIENT)
+                except (AttributeError, TypeError):
+                    ritardo = None
+                if ritardo:
+                    pausa = max(pausa, min(float(ritardo), PAUSA_MASSIMA_ROBOTS))
+        return pausa
+
     def _attendi(self, host: str):
         ultima = self._ultima.get(host)
         if ultima is not None:
-            resta = self.limiti.pausa_s - (self.orologio() - ultima)
+            resta = self._pausa(host) - (self.orologio() - ultima)
             if resta > 0:
                 self.dormi(resta)
         self._ultima[host] = self.orologio()

@@ -1,0 +1,209 @@
+{
+ "oggi": "2026-12-01",
+ "demo": false,
+ "studio": "Studio Associato Demo Ingegneria e Architettura",
+ "qualita_grafica": "alta",
+ "barra": {
+  "bandi_nuovi": 3,
+  "da_decidere": 5,
+  "prossima_scadenza": {
+   "data": "2026-12-11",
+   "giorni": 10,
+   "tipo": "Chiarimenti",
+   "id_fonte": "795324-2026",
+   "id_procedura": "98adc4b0-1cec-42d0-9204-acb29a66e2fc"
+  },
+  "spesa_mese_eur": 0.35,
+  "piano": "gratuito"
+ },
+ "giro": {
+  "disponibile": true,
+  "in_corso": false,
+  "passo": null,
+  "ultimo": null
+ },
+ "reparti": [
+  {
+   "chiave": "gare",
+   "nome": "Gare",
+   "stato": "attesa",
+   "etichette": [
+    "3 bandi nuovi",
+    "5 da decidere"
+   ],
+   "dettaglio": [
+    "Ultima ricerca: 01/12 23:10",
+    "Passano il filtro: 8 su 13",
+    "Pertinenti per il modello: 8",
+    "Da valutare: 0",
+    "Scadono entro 7 giorni: 0"
+   ],
+   "scheda": "Riepilogo",
+   "motivo": "Gare da decidere"
+  },
+  {
+   "chiave": "schede",
+   "nome": "Schede",
+   "stato": "fermo",
+   "etichette": [
+    "3 schede pronte"
+   ],
+   "dettaglio": [
+    "Schede del disciplinare: 3",
+    "In coda: 0",
+    "Di qualità ridotta (da rifare): 0"
+   ],
+   "scheda": "Risultati",
+   "motivo": "Nessuna scheda in coda"
+  },
+  {
+   "chiave": "scadenziario",
+   "nome": "Scadenziario",
+   "stato": "fermo",
+   "etichette": [
+    "prossima 11/12"
+   ],
+   "dettaglio": [
+    "Scadenze in arrivo: 4",
+    "Urgenti (meno di 7 giorni): 0",
+    "Prossima: Chiarimenti di 795324-2026 il 11/12/2026"
+   ],
+   "scheda": "Scadenziario",
+   "motivo": "Nessuna scadenza vicina"
+  },
+  {
+   "chiave": "email",
+   "nome": "Email",
+   "stato": "in_arrivo",
+   "etichette": [
+    "in arrivo"
+   ],
+   "dettaglio": [],
+   "scheda": null,
+   "motivo": "Reparto non ancora attivo"
+  },
+  {
+   "chiave": "contabilita",
+   "nome": "Contabilità",
+   "stato": "in_arrivo",
+   "etichette": [
+    "in arrivo"
+   ],
+   "dettaglio": [],
+   "scheda": null,
+   "motivo": "Reparto non ancora attivo"
+  }
+ ],
+ "agenti": [
+  {
+   "chiave": "ricercatore",
+   "ufficio": "gare",
+   "nome": "Ricercatore",
+   "funzione": "ricerca su TED e filtro",
+   "attivo": true,
+   "personaggio": 0,
+   "stato": "fermo",
+   "motivo": "Nessuna ricerca in corso"
+  },
+  {
+   "chiave": "valutatore",
+   "ufficio": "gare",
+   "nome": "Valutatore",
+   "funzione": "valutazione rapida col modello locale",
+   "attivo": true,
+   "personaggio": 1,
+   "stato": "fermo",
+   "motivo": "Nessun bando da valutare"
+  },
+  {
+   "chiave": "raccoglitore",
+   "ufficio": "gare",
+   "nome": "Raccoglitore",
+   "funzione": "documenti di gara dai portali pubblici",
+   "attivo": true,
+   "personaggio": 3,
+   "stato": "fermo",
+   "motivo": "Nessuna gara da raccogliere"
+  },
+  {
+   "chiave": "lettore",
+   "ufficio": "schede",
+   "nome": "Lettore",
+   "funzione": "scheda del disciplinare",
+   "attivo": true,
+   "personaggio": 2,
+   "stato": "fermo",
+   "motivo": "Nessuna scheda in coda"
+  },
+  {
+   "chiave": "verificatore",
+   "ufficio": "schede",
+   "nome": "Verificatore",
+   "funzione": "requisiti dello studio",
+   "attivo": true,
+   "personaggio": 3,
+   "stato": "fermo",
+   "motivo": "Nessun requisito da guardare"
+  },
+  {
+   "chiave": "relatore",
+   "ufficio": "schede",
+   "nome": "Relatore",
+   "funzione": "sintesi dei requisiti",
+   "attivo": true,
+   "personaggio": 0,
+   "stato": "fermo",
+   "motivo": "Tutte le schede hanno la sintesi"
+  },
+  {
+   "chiave": "archivista",
+   "ufficio": "scadenziario",
+   "nome": "Archivista",
+   "funzione": "decisioni",
+   "attivo": true,
+   "personaggio": 1,
+   "stato": "attesa",
+   "motivo": "5 gare da decidere"
+  },
+  {
+   "chiave": "segretario",
+   "ufficio": "scadenziario",
+   "nome": "Segretario",
+   "funzione": "scadenze",
+   "attivo": true,
+   "personaggio": 2,
+   "stato": "fermo",
+   "motivo": "Nessuna scadenza vicina"
+  },
+  {
+   "chiave": "lettura",
+   "ufficio": "email",
+   "nome": "Lettura",
+   "funzione": "lettura delle email",
+   "attivo": false,
+   "personaggio": 3,
+   "stato": "in_arrivo",
+   "motivo": "Funzione non ancora attiva"
+  },
+  {
+   "chiave": "scrittura",
+   "ufficio": "email",
+   "nome": "Scrittura",
+   "funzione": "bozze delle risposte",
+   "attivo": false,
+   "personaggio": 0,
+   "stato": "in_arrivo",
+   "motivo": "Funzione non ancora attiva"
+  },
+  {
+   "chiave": "invio",
+   "ufficio": "email",
+   "nome": "Invio",
+   "funzione": "invio delle email",
+   "attivo": false,
+   "personaggio": 1,
+   "stato": "in_arrivo",
+   "motivo": "Funzione non ancora attiva"
+  }
+ ]
+}

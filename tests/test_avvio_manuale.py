@@ -227,3 +227,61 @@ def test_vista_classica_pulsante_disattivato_durante_un_giro(giro_finto):
     stato["in_corso"] = True
     app = AppTest.from_function(_pagina_pulsante, default_timeout=30).run()
     assert [(b.label, b.disabled) for b in app.button] == [("⏳ giro in corso", True)] and lanci == []
+
+
+# ---------------------------------------------------------------- compito 15: numeri e riquadro di fine giro
+
+def test_numeri_del_giro_dalla_finestra_del_giro():
+    from datetime import datetime
+
+    from gare import cruscotto_dati as dati
+
+    class C:
+        def __init__(self):
+            self.sql = []
+
+        def execute(self, sql, p=None):
+            self.sql.append((sql, p))
+            if "to_regclass" in sql:
+                r = ("x",)
+            elif "FROM esecuzioni" in sql:
+                r = (2, 41)
+            elif "FROM schede_gara" in sql:
+                r = (1, 1)
+            elif "FROM chiamate_api" in sql:
+                r = (0.1234,)
+            else:
+                r = None
+            righe = [("scaricati", 1), ("da_caricare_a_mano", 3)] if "FROM raccolte" in sql else []
+            return type("R", (), {"fetchone": lambda s: r, "fetchall": lambda s: righe})()
+
+    c = C()
+    n = dati.numeri_giro(c, datetime(2026, 1, 1, 13, 0), datetime(2026, 1, 1, 13, 20))
+    assert n == {"bandi_nuovi": 2, "trovati": 41, "raccolte": {"scaricati": 1, "da_caricare_a_mano": 3},
+                 "schede_fatte": 1, "schede_da_fare": 1, "spesa_eur": 0.1234}
+    assert all(p[0].tzinfo is not None for s, p in c.sql if "BETWEEN" in s)          # finestra con il fuso
+    assert dati.righe_numeri_giro(n) == ["Bandi nuovi: 2 (su 41 trovati su TED)",
+                                         "Documenti raccolti: 1 gara · da caricare a mano: 3",
+                                         "Schede fatte: 1 · rimaste da fare: 1", "Spesa del giro: 0,12 €"]
+
+
+def test_riquadro_fine_giro_nella_vista_classica():
+    from streamlit.testing.v1 import AppTest
+
+    def app():
+        from datetime import datetime, timedelta
+
+        from gare.pannello_giro import riquadro_fine_giro
+        ora = datetime.now().astimezone()
+        u = {"giro": "manuale", "esito": "ok", "fine": (ora - timedelta(minutes=1)).isoformat(),
+             "numeri": {"righe": ["Bandi nuovi: 0 (PROVA)"]}}
+        riquadro_fine_giro(u)
+        riquadro_fine_giro(u | {"esito": "errore", "numeri": None})
+        riquadro_fine_giro(u | {"fine": (ora - timedelta(hours=30)).isoformat()})     # vecchio: niente
+        riquadro_fine_giro(None)
+
+    at = AppTest.from_function(app).run()
+    assert not at.exception
+    assert len(at.success) == 1 and "Giro manuale (Avvia ora) finito" in at.success[0].value
+    assert "Bandi nuovi: 0 (PROVA)" in at.success[0].value
+    assert len(at.error) == 1 and "con errori" in at.error[0].value and "non si leggono" in at.error[0].value

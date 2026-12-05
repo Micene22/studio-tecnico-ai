@@ -26,6 +26,54 @@ ORDER BY c.scadenza NULLS LAST, c.id_fonte
 """
 
 
+# Compito 15: gare «a mano» non scadute da ritentare. Si ritenta quando cambia il modulo della piattaforma (il link
+# ora è riconosciuto da un altro modulo, es. 826901 con il modulo Lazio) oppure una volta al giorno; mai quando il
+# blocco è robots.txt o l'accesso riservato (lì si ritenta solo se cambia il modulo). Al massimo RITENTATIVI_PER_GIRO.
+RITENTATIVI_PER_GIRO = 10
+_MOTIVI_SENZA_RITENTATIVO = ("robots.txt", "serve l'accesso", "portale senza raccolta automatica",
+                             "nessun link ai documenti nell'avviso")
+
+_SQL_A_MANO = """
+SELECT r.bando_id, c.id_fonte, c.url_documenti, c.scadenza, r.piattaforma, r.motivo, r.aggiornato
+FROM raccolte r JOIN bandi_correnti c ON c.id = r.bando_id
+WHERE r.stato = 'da_caricare_a_mano'
+  AND (c.scadenza IS NULL OR c.scadenza >= %(oggi)s)
+  AND NOT EXISTS (SELECT 1 FROM documenti d JOIN bandi b ON b.id = d.bando_id
+                  WHERE b.fonte = c.fonte AND b.id_procedura = c.id_procedura)
+  AND COALESCE((SELECT decisione FROM decisioni x WHERE x.fonte = c.fonte AND x.id_procedura = c.id_procedura
+                ORDER BY x.creato DESC LIMIT 1), '') <> 'scarto'
+ORDER BY c.scadenza NULLS LAST, c.id_fonte
+"""
+
+
+def va_ritentata(piattaforma: str, motivo: str, aggiornato, link: list[str], oggi: date) -> str | None:
+    """Perché ritentarla (testo per il log), o None."""
+    from gare.raccoglitore.portali import portale_per
+
+    portale = portale_per(link[0]) if link else None
+    if portale is None or not portale.supportato:
+        return None
+    if portale.nome != piattaforma:
+        return f"nuovo modulo: {portale.nome}"
+    if any(m in (motivo or "") for m in _MOTIVI_SENZA_RITENTATIVO):
+        return None
+    giorno = aggiornato.astimezone().date() if hasattr(aggiornato, "astimezone") else aggiornato
+    return "nuovo tentativo del giorno" if giorno is None or giorno < oggi else None
+
+
+def da_ritentare(conn, oggi: date | None = None, massimo: int = RITENTATIVI_PER_GIRO) -> list[dict]:
+    oggi = oggi or date.today()
+    gare = []
+    for bando_id, id_fonte, link, scadenza, piattaforma, motivo, aggiornato in conn.execute(
+            _SQL_A_MANO, {"oggi": oggi}).fetchall():
+        perche = va_ritentata(piattaforma, motivo, aggiornato, list(link or []), oggi)
+        if perche:
+            gare.append({"bando_id": bando_id, "id_fonte": id_fonte, "link": list(link or []), "scadenza": scadenza,
+                         "ritento": perche})
+    gare.sort(key=lambda g: not g["ritento"].startswith("nuovo modulo"))     # prima i moduli nuovi
+    return gare[:massimo]
+
+
 def gare_indicate(conn, id_fonti: list[str]) -> list[dict]:
     """Solo le gare indicate (es. le 3 gare di prova), ultima versione, senza i filtri del giro."""
     numeri = [s.split("-")[0] for s in id_fonti]
@@ -44,6 +92,60 @@ def _file_json(esito: EsitoRaccolta) -> str:
     return json.dumps([{k: v for k, v in f.items() if k != "percorso"} for f in esito.file], ensure_ascii=False)
 
 
+def _accoda_documenti(archivio, bando_id: int, file: list[dict], leggi_pdf) -> int | None:
+    """Disciplinare (A) e fino a 2 capitolati: salvati in documenti e messi in coda per la scheda."""
+    ordine = ([f for f in file if f["ruolo"] == "disciplinare"]
+              + [f for f in file if f["ruolo"] == "capitolato"])[:DOCUMENTI_IN_SCHEDA]
+    documenti = [leggi_pdf(f["percorso"], lettera=chr(ord("A") + i)) for i, f in enumerate(ordine)]
+    ids = [archivio.salva_documento(bando_id, d) for d in documenti]
+    return archivio.accoda(bando_id, ids, "documenti dal Raccoglitore")
+
+
+# Compito 15: gare «scaricati» mai messe in coda (es. 795337, raccolta di prova con --senza-coda), ancora valide e
+# senza documenti né scheda: si accodano al giro dopo, con i file già nella cartella (nessun nuovo download).
+_SQL_SENZA_CODA = """
+SELECT r.bando_id, c.id_fonte, r.file
+FROM raccolte r JOIN bandi_correnti c ON c.id = r.bando_id
+WHERE r.stato = 'scaricati' AND r.coda_id IS NULL
+  AND (c.scadenza IS NULL OR c.scadenza >= %(oggi)s)
+  AND NOT EXISTS (SELECT 1 FROM documenti d JOIN bandi b ON b.id = d.bando_id
+                  WHERE b.fonte = c.fonte AND b.id_procedura = c.id_procedura)
+  AND NOT EXISTS (SELECT 1 FROM schede_gara s JOIN bandi b ON b.id = s.bando_id
+                  WHERE b.fonte = c.fonte AND b.id_procedura = c.id_procedura AND s.stato = 'completa')
+  AND COALESCE((SELECT decisione FROM decisioni x WHERE x.fonte = c.fonte AND x.id_procedura = c.id_procedura
+                ORDER BY x.creato DESC LIMIT 1), '') <> 'scarto'
+ORDER BY c.scadenza NULLS LAST, c.id_fonte
+"""
+
+
+def accoda_raccolte_senza_coda(conn, oggi: date | None = None, leggi_pdf=None, radice=None) -> list[tuple[str, str]]:
+    """Mette in coda le gare già raccolte ma mai accodate. Restituisce (id_fonte, esito) per il riepilogo del giro."""
+    from gare.db_schede import ArchivioSchede
+    from gare.documenti import DocumentoNonLeggibile
+    from gare.documenti import leggi_pdf as _leggi
+    from gare.raccoglitore.file_sicuri import Cartella
+
+    leggi_pdf = leggi_pdf or _leggi
+    fatti = []
+    for bando_id, id_fonte, file in conn.execute(_SQL_SENZA_CODA, {"oggi": oggi or date.today()}).fetchall():
+        cartella = Cartella(id_fonte, radice) if radice else Cartella(id_fonte)
+        file = [dict(f, percorso=cartella.percorso / f["nome"]) for f in (file or [])]
+        mancanti = [f["nome"] for f in file if f["ruolo"] in ("disciplinare", "capitolato") and not f["percorso"].exists()]
+        if mancanti or not any(f["ruolo"] == "disciplinare" for f in file):
+            fatti.append((id_fonte, f"non in coda: file non più nella cartella ({', '.join(mancanti) or 'disciplinare'})"))
+            continue
+        archivio = ArchivioSchede(conn)
+        try:
+            with archivio.transazione():
+                coda_id = _accoda_documenti(archivio, bando_id, file, leggi_pdf)
+                conn.execute("UPDATE raccolte SET coda_id = %s, aggiornato = now() WHERE bando_id = %s", (coda_id, bando_id))
+        except DocumentoNonLeggibile as e:
+            fatti.append((id_fonte, f"non in coda: documenti non leggibili ({e})"))
+            continue
+        fatti.append((id_fonte, "scheda in coda" if coda_id else "già in coda"))
+    return fatti
+
+
 def salva(conn, bando_id: int, esito: EsitoRaccolta, leggi_pdf=None, accoda: bool = True) -> int | None:
     """Scrive l'esito; se i documenti ci sono e il disciplinare è riconosciuto, li salva e mette in coda la scheda.
     Restituisce l'id della richiesta in coda (None se non accodata). accoda=False: solo l'esito (prove)."""
@@ -56,15 +158,10 @@ def salva(conn, bando_id: int, esito: EsitoRaccolta, leggi_pdf=None, accoda: boo
     archivio = ArchivioSchede(conn)
     with archivio.transazione():
         if esito.stato == "scaricati" and accoda:
-            ordine = ([f for f in esito.file if f["ruolo"] == "disciplinare"]
-                      + [f for f in esito.file if f["ruolo"] == "capitolato"])[:DOCUMENTI_IN_SCHEDA]
             try:
-                documenti = [leggi_pdf(f["percorso"], lettera=chr(ord("A") + i)) for i, f in enumerate(ordine)]
+                coda_id = _accoda_documenti(archivio, bando_id, esito.file, leggi_pdf)
             except DocumentoNonLeggibile as e:
                 esito.stato, esito.motivo = "da_controllare", f"documenti scaricati, ma non leggibili: {e}"
-            else:
-                ids = [archivio.salva_documento(bando_id, d) for d in documenti]
-                coda_id = archivio.accoda(bando_id, ids, "documenti dal Raccoglitore")
         conn.execute(
             "INSERT INTO raccolte (bando_id, piattaforma, link, stato, motivo, file, disciplinare, avvisi, coda_id)"
             " VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s::jsonb, %s)"

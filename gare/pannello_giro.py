@@ -1,4 +1,6 @@
 """Vista classica: pulsante «Avvia ora» con la conferma (compito 13). La stessa logica del /gioco (gioco_api)."""
+from datetime import datetime, timedelta
+
 import streamlit as st
 
 from gare import avvio_manuale, gioco_api
@@ -12,6 +14,7 @@ def pulsante_avvia_ora():
         passo = stato["passo"]["nome"] if stato["passo"] else ""
         st.button("⏳ giro in corso", disabled=True, help=f"Passo: {passo}" if passo else None)
         return
+    riquadro_fine_giro(stato["ultimo"])
     if not st.session_state.get("conferma_giro"):
         if st.button("▶️ Avvia ora", help="Ricerca TED, filtro, valutazione rapida e coda delle schede, come alle 06:00"):
             st.session_state["conferma_giro"] = True
@@ -36,3 +39,19 @@ def pulsante_avvia_ora():
     if no.button("Annulla"):
         st.session_state["conferma_giro"] = False
         st.rerun()
+
+
+def riquadro_fine_giro(u: dict | None, ora: datetime | None = None) -> None:
+    """Compito 15: esito e numeri dell'ultimo giro, per le 24 ore dopo la fine (come il riquadro del /gioco)."""
+    if not u or not u.get("fine"):
+        return
+    fine = datetime.fromisoformat(u["fine"])
+    if (ora or datetime.now(fine.tzinfo)) - fine > timedelta(hours=24):
+        return
+    ok = u["esito"] == "ok"
+    nome = gioco_api.NOMI_GIRO.get(u["giro"], u["giro"])
+    righe = (u.get("numeri") or {}).get("righe") or ["I numeri del giro non si leggono adesso (database non raggiungibile)."]
+    a_capo = "  \n"                                   # a capo in Markdown
+    testo = (f"**Giro {nome} finito{'' if ok else ' con errori'}** · {fine:%d/%m %H:%M}" + a_capo
+             + a_capo.join(righe) + ("" if ok else a_capo + "Dettagli e log nella sezione Esecuzione."))
+    (st.success if ok else st.error)(testo, icon="✅" if ok else "⚠️")

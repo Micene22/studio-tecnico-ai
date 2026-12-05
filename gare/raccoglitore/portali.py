@@ -130,7 +130,7 @@ PORTALI: list[Portale] = [
     Portale("Tendering (START Toscana, Alto Adige)", host=r(r"start\.toscana\.it|bandi-altoadige\.it|"
                                                           r"ausschreibungen-suedtirol\.it"),
             doc=r(r"/download|/attachment|/file/", re.I), pagine=r(r"/tendering/tenders/[^/]+/view/", re.I)),
-    Portale("Piattaforme regionali (Intercenter, Lazio, EmPULIA, SardegnaCAT)",
+    Portale("Regione Lazio (Centrale Acquisti)",
             host=r(r"centraleacquisti\.regione\.lazio\.it"), percorso=r(r"dettaglio-bando.*id_doc=\d+"),
             api=_api_lazio,
             nota="Regione Lazio: allegati letti dall'API pubblica della pagina (gare/raccoglitore/lazio.py)"),

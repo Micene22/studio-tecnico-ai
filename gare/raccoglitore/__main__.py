@@ -42,7 +42,13 @@ def main():
                 for r in archivio.leggi_raccolte(conn, 30):
                     print(f"- {r['id_fonte']} [{r['piattaforma']}] {r['stato']}: {r['motivo']}")
                 return
+            if not args.solo and not args.senza_coda:          # compito 15: raccolte di prova mai messe in coda
+                for id_fonte, cosa in archivio.accoda_raccolte_senza_coda(conn):
+                    print(f"- {id_fonte} (già raccolta): {cosa}", flush=True)
             gare = archivio.gare_indicate(conn, args.solo) if args.solo else archivio.candidate(conn)
+            if not args.solo:                                  # compito 15: gare a mano da ritentare (con un tetto)
+                gia = {g["bando_id"] for g in gare}
+                gare += [g for g in archivio.da_ritentare(conn) if g["bando_id"] not in gia]
             if not gare:
                 print("Nessuna gara da raccogliere.")
                 return
@@ -57,6 +63,7 @@ def main():
                 coda = archivio.salva(conn, g["bando_id"], esito, accoda=not args.senza_coda)
                 conti[esito.stato] = conti.get(esito.stato, 0) + 1
                 print(f"- {g['id_fonte']} [{esito.piattaforma}] {esito.stato}: {esito.motivo}"
+                      + (f" · ritentata ({g['ritento']})" if g.get("ritento") else "")
                       + (" · scheda in coda" if coda else ""), flush=True)
                 print(f"    {secondi:.0f} s · {len(esito.file)} file · {rete.scaricati / 2**20:.1f} MB · link: {esito.link}")
                 for f in esito.file:

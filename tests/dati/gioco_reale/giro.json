@@ -1,0 +1,16 @@
+{
+ "disponibile": true,
+ "in_corso": false,
+ "passo": null,
+ "ultimo": null,
+ "conferma": {
+  "coda": 0,
+  "residui": {
+   "giorno": null,
+   "settimana": null,
+   "mese": null
+  },
+  "tetti_superati": [],
+  "avviso": null
+ }
+}

@@ -55,6 +55,18 @@ def _nome_dal_link(url: str, testo: str, dal_server: str | None = None) -> str:
     return (testo or dal_server or ultimo or "documento")[:100]
 
 
+_META_REFRESH = re.compile(r"""<meta[^>]+http-equiv\s*=\s*["']?refresh["']?[^>]*content\s*=\s*["']?\s*\d*\s*;?\s*url\s*=\s*([^"'>\s]+)""",
+                           re.IGNORECASE)
+
+
+def meta_refresh(testo: str, base: str) -> str | None:
+    """Il «rimando» di una pagina con <meta http-equiv="refresh" content="0;URL=...">, come indirizzo completo."""
+    from urllib.parse import urljoin
+
+    m = _META_REFRESH.search(testo[:20_000])
+    return urljoin(base, m.group(1).strip()) if m else None
+
+
 def prima_pagina_pdf(percorso) -> str:
     """Solo il testo della prima pagina (pypdf, nessun programma esterno). Stringa vuota se non si legge."""
     try:
@@ -83,7 +95,7 @@ def raccogli(id_fonte: str, link: list[str], rete: Rete, cartella: Cartella | No
 
     da_scaricare: dict[str, str] = {}       # url -> testo del link
     codici = set().union(*(codici_gara(u) for u in link))
-    coda, viste, cenni, motivo_accesso = [], set(), None, None
+    coda, viste, cenni, motivo_accesso, rimandi_home = [], set(), None, None, []
     for u in link:
         if ESTENSIONI_DOC.search(urlsplit(u).path) or (portale.doc and portale.doc.search(u)):
             da_scaricare.setdefault(u, "")
@@ -121,6 +133,12 @@ def raccogli(id_fonte: str, link: list[str], rete: Rete, cartella: Cartella | No
                 continue
             testo = r.testo
             cenni = cenni or cenni_di_accesso(testo)
+            if (rimando := meta_refresh(testo, r.url)) and rimando not in viste:
+                if pagina_generica(rimando):       # compito 15 (843350 TuttoGare): la pagina della gara rimanda alla home
+                    rimandi_home.append(url)
+                else:
+                    coda.insert(0, rimando)
+                continue
             for l in leggi_link(testo, r.url):
                 if portale.e_documento(l):
                     da_scaricare.setdefault(l.url, l.testo)
@@ -154,6 +172,9 @@ def raccogli(id_fonte: str, link: list[str], rete: Rete, cartella: Cartella | No
     if not esito.file:
         if motivo_accesso or cenni:
             return esito.a_mano(f"serve l'accesso al portale per i documenti ({motivo_accesso or cenni})")
+        if rimandi_home and not da_scaricare:
+            return esito.a_mano("la pagina della gara rimanda alla home del portale: la gara non è visibile senza "
+                                "accesso oppure il link dell'avviso non è più valido")
         if esito.avvisi and all("non risponde" in a or "errore di rete" in a for a in esito.avvisi):
             esito.stato, esito.motivo = "errore", esito.avvisi[0]
             return esito

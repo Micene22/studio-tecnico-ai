@@ -1,0 +1,206 @@
+"""Compito 15, punto 1: /gioco aperto in MODALITÀ REALE (demo=false, «Avvia ora» disponibile) con l'API simulata.
+Il test fallisce a qualunque errore in console, eccezione JavaScript o chiamata a una /api non prevista.
+
+Nessuna rete esterna e nessun database: un piccolo server locale serve vetrina/ e risponde a /api con i file di
+tests/dati/gioco_reale/ (dati della demo portati in modalità reale). Il browser è Edge headless via CDP; se Edge
+non c'è il test si salta. Nessun giro parte: la POST di /api/giro/avvia risponde il server finto.
+"""
+import asyncio
+import json
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+CARTELLA = Path(__file__).resolve().parent.parent
+DATI = Path(__file__).parent / "dati" / "gioco_reale"
+EDGE = next((p for p in (Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
+                         Path(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe")) if p.exists()), None)
+TOKEN = "token-di-prova"
+
+websockets = pytest.importorskip("websockets")
+uvicorn = pytest.importorskip("uvicorn")
+pytestmark = pytest.mark.skipif(EDGE is None, reason="serve Microsoft Edge per aprire /gioco")
+
+
+def _porta_libera() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def giro_finito_di_prova() -> dict:
+    """Ultimo giro finito da poco (il riquadro di fine giro vale 24 ore): valori evidentemente di prova."""
+    from datetime import datetime, timedelta
+
+    ora = datetime.now().astimezone()
+    righe = ["Bandi nuovi: 0 (PROVA)", "Documenti raccolti: 0 gare (PROVA) · da caricare a mano: 0",
+             "Schede fatte: 0 (PROVA)", "Spesa del giro: 0,00 € (PROVA)"]
+    return {"giro": "manuale", "modo": "manuale", "esito": "ok", "inizio": (ora - timedelta(minutes=3)).isoformat(),
+            "fine": (ora - timedelta(minutes=1)).isoformat(), "passi": {}, "numeri": {"righe": righe}}
+
+
+def _app(chiamate: list, sconosciute: list, giro_finito: bool = False):
+    from starlette.applications import Starlette
+    from starlette.responses import HTMLResponse, JSONResponse, Response
+    from starlette.routing import Mount, Route
+    from starlette.staticfiles import StaticFiles
+
+    def leggi(nome):
+        return json.loads((DATI / f"{nome}.json").read_text(encoding="utf-8"))
+
+    async def pagina(_r):
+        html = (CARTELLA / "vetrina" / "gioco.html").read_text(encoding="utf-8").replace("__TOKEN__", TOKEN)
+        return HTMLResponse(html)
+
+    async def api(r):
+        nome = r.url.path.removeprefix("/api/")
+        chiamate.append((r.method, nome))
+        if r.headers.get("x-gestionale-token") != TOKEN:
+            sconosciute.append(f"senza token: {nome}")
+            return JSONResponse({"errore": "token"}, status_code=401)
+        if nome == "giro/avvia":
+            return JSONResponse({"avviato": True, "pid": 0, "messaggio": "PROVA: nessun giro vero"})
+        if nome == "decisione" or nome == "chiave" or nome == "impostazioni":
+            return JSONResponse({"ok": True, "messaggio": "PROVA: non salvato"})
+        if (DATI / f"{nome}.json").exists():
+            d = leggi(nome)
+            if giro_finito and nome in ("stato", "giro"):
+                (d["giro"] if nome == "stato" else d)["ultimo"] = giro_finito_di_prova()
+            return JSONResponse(d)
+        sconosciute.append(nome)
+        return JSONResponse({"errore": f"api non prevista nel test: {nome}"}, status_code=404)
+
+    async def favicon(_r):                      # il server vero la serve (Streamlit)
+        return Response(status_code=204)
+
+    return Starlette(routes=[Route("/gioco", pagina), Route("/favicon.ico", favicon), Route("/api/{p:path}", api, methods=["GET", "POST"]),
+                             Mount("/gioco", StaticFiles(directory=CARTELLA / "vetrina"))])
+
+
+class _Server(uvicorn.Server):
+    def install_signal_handlers(self):
+        pass
+
+
+async def _apri_gioco(url: str, porta_cdp: int, profilo: str, giro_finito: bool = False) -> tuple[list, dict]:
+    errori = []
+    edge = subprocess.Popen([str(EDGE), "--headless=new", f"--remote-debugging-port={porta_cdp}",
+                             f"--user-data-dir={profilo}", "--no-first-run", "--enable-unsafe-swiftshader",
+                             "--ignore-gpu-blocklist", "--window-size=1600,900", "about:blank"],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(60):
+            try:
+                pagine = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{porta_cdp}/json").read())
+                break
+            except OSError:
+                await asyncio.sleep(0.5)
+        else:
+            pytest.fail("Edge headless non risponde")
+        ws_url = next(p["webSocketDebuggerUrl"] for p in pagine if p["type"] == "page")
+        async with websockets.connect(ws_url, max_size=80_000_000) as ws:
+            n = 0
+
+            async def cdp(metodo, **parametri):
+                nonlocal n
+                n += 1
+                mio = n
+                await ws.send(json.dumps({"id": mio, "method": metodo, "params": parametri}))
+                while True:
+                    m = json.loads(await asyncio.wait_for(ws.recv(), 60))
+                    tipo = m.get("method")
+                    if tipo == "Runtime.exceptionThrown":
+                        d = m["params"]["exceptionDetails"]
+                        errori.append("eccezione: " + str(d.get("exception", {}).get("description") or d.get("text")))
+                    elif tipo == "Runtime.consoleAPICalled" and m["params"]["type"] in ("error", "assert"):
+                        errori.append("console: " + " ".join(str(a.get("value", a.get("description")))
+                                                             for a in m["params"]["args"]))
+                    elif tipo == "Log.entryAdded" and m["params"]["entry"]["level"] == "error":
+                        e = m["params"]["entry"]
+                        errori.append(f"log: {e.get('text')} {e.get('url', '')}")
+                    if m.get("id") == mio:
+                        return m.get("result", {})
+
+            async def js(codice):
+                r = await cdp("Runtime.evaluate", expression=codice, returnByValue=True, awaitPromise=True)
+                if "exceptionDetails" in r:
+                    errori.append("nel test: " + str(r["exceptionDetails"].get("exception", {}).get("description")))
+                return r.get("result", {}).get("value")
+
+            async def attendi(condizione, secondi=60):
+                for _ in range(int(secondi * 4)):
+                    if await js(condizione):
+                        return True
+                    await asyncio.sleep(0.25)
+                return False
+
+            await cdp("Runtime.enable")
+            await cdp("Log.enable")
+            await cdp("Page.enable")
+            await cdp("Page.navigate", url=url)
+            pronta = await attendi("!!window.gioco && !document.getElementById('caricamento')", 90)
+            await asyncio.sleep(2)
+            esito = {"pronta": pronta}
+            if pronta and giro_finito:
+                esito["fine_giro"] = await js("document.querySelector('#fine-giro')?.innerText || ''")
+                await js("document.querySelector('#fine-giro .ho-visto').click()")
+                esito["chiuso"] = await js("!document.querySelector('#fine-giro')")
+                await js("gioco.api('/api/stato')")
+            if pronta:
+                esito["avvia_visibile"] = await js("!document.querySelector('#avvia-ora').hidden")
+                await js("document.querySelector('#avvia-ora').click()")
+                esito["conferma"] = await attendi("!!document.querySelector('.conferma-giro')", 10)
+                if esito["conferma"]:
+                    await js("document.querySelector('.conferma-giro').click()")
+                    await asyncio.sleep(1)
+                await js("gioco.apriAgente({agente: 'raccoglitore'})")
+                await asyncio.sleep(1)
+                for p in ("impostazioni", "spesa", "chiavi", "esecuzione"):
+                    await js(f"document.querySelector('[data-pannello={p}]').click()")
+                    await asyncio.sleep(0.6)
+                await js("gioco.apriFascicolo('98adc4b0-1cec-42d0-9204-acb29a66e2fc')")
+                await asyncio.sleep(1.5)
+                esito["fascicolo"] = await js("!!document.querySelector('#fascicolo:not([hidden])')")
+                await cdp("Runtime.evaluate", expression="1")          # raccoglie gli ultimi messaggi
+        return errori, esito
+    finally:
+        edge.terminate()
+        try:
+            edge.wait(10)
+        except subprocess.TimeoutExpired:
+            edge.kill()
+
+
+@pytest.mark.parametrize("giro_finito", [False, True], ids=["senza_giri", "giro_appena_finito"])
+def test_gioco_in_modalita_reale_senza_errori_in_console(giro_finito):
+    chiamate, sconosciute = [], []
+    porta = _porta_libera()
+    server = _Server(uvicorn.Config(_app(chiamate, sconosciute, giro_finito), host="127.0.0.1", port=porta, log_level="warning"))
+    filo = threading.Thread(target=server.run, daemon=True)
+    filo.start()
+    for _ in range(100):
+        if server.started:
+            break
+        time.sleep(0.05)
+    try:
+        with tempfile.TemporaryDirectory() as profilo:
+            errori, esito = asyncio.run(_apri_gioco(f"http://127.0.0.1:{porta}/gioco", _porta_libera(), profilo,
+                                                     giro_finito))
+    finally:
+        server.should_exit = True
+        filo.join(10)
+    assert errori == [], "errori nel browser:\n" + "\n".join(errori)
+    assert sconosciute == []
+    assert esito["pronta"], "la pagina non ha finito di caricarsi"
+    assert esito["avvia_visibile"] and esito["conferma"], "«Avvia ora» non risponde in modalità reale"
+    assert ("POST", "giro/avvia") in chiamate
+    assert {"stato", "podio", "luoghi", "giro", "menu", "raccoglitore", "fascicolo"} <= {n for _, n in chiamate}
+    if giro_finito:                     # compito 15, punto 2: riepilogo evidente che resta finché non si chiude
+        assert "Giro manuale (Avvia ora) finito" in esito["fine_giro"] and "Bandi nuovi" in esito["fine_giro"]
+        assert esito["chiuso"]

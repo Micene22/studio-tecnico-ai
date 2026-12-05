@@ -9,6 +9,10 @@ import { Luoghi } from "./luoghi.js";
 const TOKEN = document.querySelector('meta[name="token"]').content;
 const CHIAVE_QUALITA = "gestionale.qualita_grafica";    // solo nella demo: lì le impostazioni non si salvano
 const OGNI_MS = 20000;
+const CHIAVE_GIRO_VISTO = "gestionale.giro_visto";     // compito 15: riepilogo di fine giro già chiuso
+const NOMI_GIRI = { mattina: "del mattino", sera: "della sera", manuale: "manuale (Avvia ora)" };
+// Attenzione: le funzioni chiamate all'avvio (mostraStato e seguenti) girano prima delle righe sotto «avvio»:
+// costanti e variabili che usano vanno dichiarate qui sopra (compito 15, errore «before initialization»).
 const $ = (s, r = document) => r.querySelector(s);
 
 async function api(percorso, corpo) {
@@ -107,7 +111,6 @@ function mostraStato(s) {
 }
 
 // ---------------------------------------------------------------- compito 13: «Avvia ora»
-let giroAttivo = false;
 
 function mostraGiro(g) {
   const b = $("#avvia-ora");
@@ -117,13 +120,35 @@ function mostraGiro(g) {
   b.classList.toggle("in-corso", g.in_corso);
   $("span", b).textContent = g.in_corso ? "giro in corso" : "Avvia ora";
   b.title = g.in_corso ? `Giro in corso${g.passo ? `: ${g.passo.nome}` : ""}` : "Avvia ora il giro completo: ricerca TED, filtro, valutazione, schede";
-  const prima = giroAttivo;
-  giroAttivo = g.in_corso;
-  if (prima && !g.in_corso && g.ultimo) {        // appena finito: riepilogo
-    avviso(`Giro finito: ${g.ultimo.esito}${g.ultimo.esito !== "ok" ? " (dettagli in ⏱️ Esecuzione)" : ""}`, g.ultimo.esito !== "ok");
-  }
+  if (!g.in_corso) mostraFineGiro(g.ultimo);     // compito 15: riepilogo evidente, finché non si chiude
   clearTimeout(mostraGiro.t);
   if (g.in_corso) mostraGiro.t = setTimeout(() => aggiornaTutto().catch(() => {}), 5000);   // avanzamento più fitto
+}
+
+// Compito 15: alla fine di un giro un riquadro con esito e numeri (bandi nuovi, raccolte, schede, spesa). Resta finché
+// non si preme «Ho visto» (anche se la pagina era chiusa quando il giro è finito: vale per le 24 ore dopo la fine).
+
+function mostraFineGiro(u) {
+  const vecchio = !u?.fine || Date.now() - new Date(u.fine).getTime() > 24 * 3600 * 1000;
+  if (vecchio || localStorage.getItem(CHIAVE_GIRO_VISTO) === u.inizio) return;
+  let r = $("#fine-giro");
+  if (!r) {
+    r = document.createElement("section");
+    r.id = "fine-giro";
+    document.body.append(r);
+  }
+  const ok = u.esito === "ok";
+  const righe = u.numeri?.righe || ["I numeri del giro non si leggono adesso (database non raggiungibile)."];
+  r.className = ok ? "" : "errore";
+  r.innerHTML = `<h3>${ok ? "✅" : "⚠️"} Giro ${esc(NOMI_GIRI[u.giro] || u.giro)} finito${ok ? "" : " con errori"}</h3>
+    <p class="quando">${esc(oraIt(u.inizio))} → ${esc(oraIt(u.fine))}</p>
+    <ul>${righe.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
+    ${ok ? "" : `<p>Dettagli e log in ⏱️ Esecuzione.</p>`}
+    <button type="button" class="ho-visto">Ho visto</button>`;
+  $(".ho-visto", r).addEventListener("click", () => {
+    localStorage.setItem(CHIAVE_GIRO_VISTO, u.inizio);
+    r.remove();
+  });
 }
 
 $("#avvia-ora").addEventListener("click", async () => {

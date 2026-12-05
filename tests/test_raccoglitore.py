@@ -394,7 +394,7 @@ def test_giro_ps1_lancia_il_raccoglitore_prima_della_coda_e_dati_fuori_da_git():
     testo = (BASE / "automazione" / "giro.ps1").read_text(encoding="utf-8-sig")
     assert testo.index("'gare.raccoglitore'") < testo.index("'gare.coda_schede'")
     assert "Scrivi-Passo 'raccoglitore'" in testo
-    assert "dati/" in (BASE / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert "/dati/" in (BASE / ".gitignore").read_text(encoding="utf-8").splitlines()     # solo la radice: tests/dati resta in git
     assert (BASE / "migrazioni" / "010_raccolte.sql").exists()
 
 
@@ -602,3 +602,120 @@ def test_lazio_api_cambiata_torna_a_mano(tmp_path):
     e = raccogli("826901-2026", [URL_LAZIO], rete, Cartella("826901-2026", tmp_path))
     assert e.stato == "da_caricare_a_mano" and "JavaScript" in e.motivo and e.file == []
     assert any("API del portale" in a for a in e.avvisi)
+
+
+# ---------------------------------------------------------------- compito 15: raccolte mai messe in coda (795337)
+
+class ConnSenzaCoda(Conn):
+    def __init__(self, righe):
+        super().__init__()
+        self.righe = righe
+
+    def execute(self, sql, params=None):
+        r = super().execute(sql, params)
+        if "r.coda_id IS NULL" in sql:
+            righe = self.righe
+            return type("R", (), {"fetchone": lambda s: None, "fetchall": lambda s: righe})()
+        return r
+
+
+def test_gara_raccolta_senza_coda_va_in_coda_al_giro_dopo(tmp_path):
+    from gare.documenti import leggi_pdf
+
+    cartella = Cartella("795337-2026", tmp_path)
+    cartella.salva_pdf(pdf(tmp_path, "d", "DISCIPLINARE DI GARA " * 5), "AMM01_0_Disciplinare di gara.pdf", "x")
+    cartella.salva_pdf(pdf(tmp_path, "f", "Fascicolo unico " * 5), "Fascicolo.pdf", "x")
+    file = [{"nome": "AMM01_0_Disciplinare di gara.pdf", "ruolo": "disciplinare"}, {"nome": "Fascicolo.pdf", "ruolo": "altro"}]
+    conn = ConnSenzaCoda([(7, "795337-2026", file), (8, "800000-2026", [{"nome": "sparito.pdf", "ruolo": "disciplinare"}])])
+    fatti = archivio.accoda_raccolte_senza_coda(conn, leggi_pdf=leggi_pdf, radice=tmp_path)
+    assert fatti[0] == ("795337-2026", "scheda in coda")
+    assert fatti[1][0] == "800000-2026" and "non più nella cartella" in fatti[1][1]
+    testi = [s for s, _ in conn.sql]
+    assert sum("INSERT INTO documenti" in s for s in testi) == 1               # solo il disciplinare, non «altro»
+    assert any("INSERT INTO coda_schede" in s for s in testi)
+    assert any("UPDATE raccolte SET coda_id" in s and p[1] == 7 for s, p in conn.sql)
+    sql = archivio._SQL_SENZA_CODA
+    assert "schede_gara" in sql and "'scarto'" in sql and "scadenza >=" in sql and "FROM documenti" in sql
+
+
+# ---------------------------------------------------------------- compito 15: gare a mano ritentate
+
+def test_gare_a_mano_ritentate_se_cambia_il_modulo_o_una_volta_al_giorno():
+    from datetime import date, datetime, timezone
+
+    oggi, ieri = date(2026, 12, 6), datetime(2026, 12, 5, 13, 0, tzinfo=timezone.utc)
+    adesso = datetime.now(timezone.utc)
+    js = "nessun link a documenti PDF o ZIP nella pagina pubblica della gara (se il portale li carica in JavaScript…)"
+    regionali = "Piattaforme regionali (Intercenter, Lazio, EmPULIA, SardegnaCAT)"
+    # 826901: era «regionali», ora il link è del modulo Lazio → si ritenta subito, anche se aggiornata oggi
+    assert archivio.va_ritentata(regionali, js, adesso, [URL_LAZIO], oggi).startswith("nuovo modulo")
+    # stesso modulo: una volta al giorno
+    tg = "https://appalti.comune.laquila.it/gare/id12345-dettaglio"
+    from gare.raccoglitore.portali import portale_per
+    nome_tg = portale_per(tg).nome
+    assert archivio.va_ritentata(nome_tg, js, ieri, [tg], oggi) == "nuovo tentativo del giorno"
+    assert archivio.va_ritentata(nome_tg, js, datetime.combine(oggi, datetime.min.time()).astimezone(), [tg], oggi) is None
+    # robots.txt, accesso riservato, portali non supportati: niente nuove richieste (finché il modulo non cambia)
+    assert archivio.va_ritentata(nome_tg, "il sito non consente la raccolta automatica (robots.txt): x", ieri, [tg], oggi) is None
+    assert archivio.va_ritentata(nome_tg, "serve l'accesso al portale: login", ieri, [tg], oggi) is None
+    sintel = "https://www.sintel.regione.lombardia.it/eprocdata/x"
+    assert archivio.va_ritentata("Sintel (Lombardia)", js, ieri, [sintel], oggi) is None
+    assert archivio.va_ritentata(nome_tg, js, ieri, [], oggi) is None
+
+
+def test_ritentativi_con_tetto_e_prima_i_moduli_nuovi():
+    from datetime import date, datetime, timezone
+
+    ieri = datetime(2026, 12, 5, 13, 0, tzinfo=timezone.utc)
+    js = "nessun link a documenti PDF o ZIP nella pagina pubblica della gara"
+    tg = "https://ente.it/gara/{}"
+    righe = [(i, f"{i}-2026", [tg.format(i)], None, "Generico (link diretti e pagine pubbliche)", js, ieri) for i in range(15)]
+    righe.append((99, "826901-2026", [URL_LAZIO], None, "Piattaforme regionali (Intercenter, Lazio, EmPULIA, SardegnaCAT)",
+                  js, datetime.now(timezone.utc)))
+
+    class C(Conn):
+        def execute(self, sql, params=None):
+            return type("R", (), {"fetchall": lambda s: righe})()
+
+    gare = archivio.da_ritentare(C(), date(2026, 12, 6))
+    assert len(gare) == archivio.RITENTATIVI_PER_GIRO and gare[0]["id_fonte"] == "826901-2026"
+    sql = archivio._SQL_A_MANO
+    assert "'da_caricare_a_mano'" in sql and "scadenza >=" in sql and "'scarto'" in sql and "FROM documenti" in sql
+
+
+# ---------------------------------------------------------------- compito 15: TuttoGare 843350 (rimando alla home)
+
+ROBOTS_TUTTOGARE = ("User-agent: ClaudeBot\nUser-agent: GPTBot\nDisallow: /\n\n"
+                    "User-agent: *\nDisallow:\nCrawl-delay: 5\n")
+RIMANDO_HOME = "<meta http-equiv='refresh' content='0;URL=/index.php' />"        # la risposta vera (56 byte)
+
+
+def test_tuttogare_rimando_alla_home_non_e_javascript(tmp_path):
+    p = Portale({"/gare/dettaglio.php": (200, "text/html", RIMANDO_HOME)}, robots=ROBOTS_TUTTOGARE)
+    e = raccogli("843350-2026", ["https://comunelaquila.tuttogare.it/gare/dettaglio.php?codice=1056"], rete_per(p)[0],
+                 Cartella("843350-2026", tmp_path))
+    assert e.piattaforma == "TuttoGare" and e.stato == "da_caricare_a_mano"
+    assert "rimanda alla home" in e.motivo and "JavaScript" not in e.motivo
+    assert [r.url.path for r in p.richieste] == ["/robots.txt", "/gare/dettaglio.php"]       # la home non si apre
+
+
+def test_rimando_a_una_pagina_della_gara_si_segue(tmp_path):
+    p = Portale({"/gare/dettaglio.php": (200, "text/html", "<meta http-equiv=\"refresh\" content=\"0; url=/gare/id1056-dettaglio\">"),
+                 "/gare/id1056-dettaglio": (200, "text/html", html(("/documenti/1?download", "Disciplinare di gara.pdf"))),
+                 "/documenti/1": (200, "application/pdf", pdf(tmp_path, "d", "DISCIPLINARE DI GARA " * 5))},
+                robots=ROBOTS_TUTTOGARE)
+    rete, pause = rete_per(p)
+    e = raccogli("843350-2026", ["https://comunelaquila.tuttogare.it/gare/dettaglio.php?codice=1056"], rete,
+                 Cartella("843350-2026", tmp_path))
+    assert e.stato == "scaricati" and e.disciplinare == "Disciplinare di gara.pdf"
+    assert pause and all(x == pytest.approx(5, abs=0.5) for x in pause)            # Crawl-delay: 5 rispettato
+
+
+def test_crawl_delay_con_un_tetto():
+    p = Portale({}, robots="User-agent: *\nCrawl-delay: 600\n")
+    rete, _ = rete_per(p)
+    rete.consentito("https://lento.it/x")
+    assert rete._pausa("lento.it") == 30.0
+    rete2, _ = rete_per(Portale({}, robots="User-agent: *\nDisallow:\n"))
+    rete2.consentito("https://svelto.it/x")
+    assert rete2._pausa("svelto.it") == 3.0

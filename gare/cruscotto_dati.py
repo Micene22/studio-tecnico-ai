@@ -871,3 +871,40 @@ def leggi_dati_agenti(conn, ora: datetime | None = None) -> DatiAgenti:
         from gare.raccoglitore.archivio import leggi_raccolte
         d.raccolte = leggi_raccolte(conn)
     return d
+
+
+# ---------------------------------------------------------------- compito 15: i numeri di un giro finito
+
+def numeri_giro(conn, inizio: datetime, fine: datetime) -> dict:
+    """Quello che il giro ha fatto tra inizio e fine (ora locale): bandi nuovi della ricerca, raccolte per esito,
+    schede fatte o rimaste da fare, spesa delle chiamate API. Le tabelle mancanti contano zero."""
+    da, a = inizio.astimezone(), fine.astimezone()
+    esiste = lambda t: conn.execute("SELECT to_regclass(%s)", (t,)).fetchone()[0] is not None
+    n = {"bandi_nuovi": 0, "trovati": 0, "raccolte": {}, "schede_fatte": 0, "schede_da_fare": 0, "spesa_eur": 0.0}
+    r = conn.execute("SELECT COALESCE(SUM(nuovi), 0), COALESCE(SUM(trovati), 0) FROM esecuzioni"
+                     " WHERE iniziata BETWEEN %s AND %s", (da, a)).fetchone()
+    n["bandi_nuovi"], n["trovati"] = int(r[0]), int(r[1])
+    if esiste("raccolte"):
+        n["raccolte"] = dict(conn.execute("SELECT stato, COUNT(*) FROM raccolte WHERE aggiornato BETWEEN %s AND %s"
+                                          " GROUP BY stato", (da, a)).fetchall())
+    if esiste("schede_gara"):
+        r = conn.execute("SELECT COUNT(*) FILTER (WHERE stato = 'completa'), COUNT(*) FILTER (WHERE stato = 'da_fare')"
+                         " FROM schede_gara WHERE creato BETWEEN %s AND %s", (da, a)).fetchone()
+        n["schede_fatte"], n["schede_da_fare"] = int(r[0]), int(r[1])
+    if esiste("chiamate_api"):
+        n["spesa_eur"] = float(conn.execute("SELECT COALESCE(SUM(costo_eur), 0) FROM chiamate_api"
+                                            " WHERE creato BETWEEN %s AND %s", (da, a)).fetchone()[0])
+    return n
+
+
+def righe_numeri_giro(n: dict) -> list[str]:
+    """Le righe dell'avviso di fine giro (stesse nel 3D e nella vista classica)."""
+    r = n.get("raccolte") or {}
+    raccolte = r.get("scaricati", 0) + r.get("da_controllare", 0)
+    return [
+        f"Bandi nuovi: {n['bandi_nuovi']} (su {n['trovati']} trovati su TED)",
+        f"Documenti raccolti: {raccolte} {'gara' if raccolte == 1 else 'gare'} · da caricare a mano: "
+        f"{r.get('da_caricare_a_mano', 0)}" + (f" · errori: {r['errore']}" if r.get("errore") else ""),
+        f"Schede fatte: {n['schede_fatte']}" + (f" · rimaste da fare: {n['schede_da_fare']}" if n["schede_da_fare"] else ""),
+        f"Spesa del giro: {n['spesa_eur']:.2f} €".replace(".", ","),
+    ]
