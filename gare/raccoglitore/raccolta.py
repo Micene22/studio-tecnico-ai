@@ -95,6 +95,19 @@ def raccogli(id_fonte: str, link: list[str], rete: Rete, cartella: Cartella | No
         return esito.a_mano("il link porta alla home o alla ricerca del portale, non alla gara")
 
     try:
+        if portale.api is not None:                  # allegati dall'API pubblica che la pagina chiama in JavaScript
+            for u in list(coda):
+                try:
+                    trovati = portale.api(rete, u)
+                except (VietatoDaRobots, AccessoRiservato):
+                    raise
+                except ErroreRaccolta as e:            # API cambiata o giù: si prova la pagina, come senza modulo
+                    esito.avvisi.append(f"API del portale non utilizzabile ({e}): letta la pagina")
+                    trovati = []
+                for l in trovati:
+                    da_scaricare.setdefault(l.url, l.testo)
+                if trovati:
+                    coda.remove(u)
         while coda and len(viste) < PAGINE_PER_GARA:
             url = coda.pop(0)
             if url in viste:

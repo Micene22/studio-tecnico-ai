@@ -528,3 +528,77 @@ def test_pagina_senza_link_ai_documenti_dice_del_javascript(tmp_path):
     e = raccogli("826901-2026", ["https://centraleacquisti.regione.lazio.it/dettaglio-bando?id_doc=17340808"],
                  rete_per(p)[0], Cartella("826901-2026", tmp_path))
     assert e.stato == "da_caricare_a_mano" and "JavaScript" in e.motivo
+
+
+# ---------------------------------------------------------------- Regione Lazio: API pubblica della pagina (simulata)
+
+class Lazio:
+    """Centrale Acquisti (API JSON in POST) + stella (allegati). Risposta simulata con la struttura letta dal codice
+    della pagina: un'unica chiave, output.BANDO_GARA_PORTALE.SECTIONS, voci ALLEGATO {TECNICAL_VALUE, FILENAME}."""
+
+    def __init__(self, tmp_path, robots_stella=404):
+        self.richieste, self.corpi, self.robots_stella = [], [], robots_stella
+        self.pdf = {"DISC*1": pdf(tmp_path, "d", "DISCIPLINARE DI GARA\nServizi tecnici"),
+                    "CSA*2": pdf(tmp_path, "c", "Capitolato speciale")}
+
+    def __call__(self, req: httpx.Request) -> httpx.Response:
+        self.richieste.append(req)
+        host = req.url.host
+        if req.url.path == "/robots.txt":
+            if host.startswith("stella"):
+                return httpx.Response(self.robots_stella, text="User-agent: *\nDisallow: /\n")
+            return httpx.Response(200, text="User-Agent: *\nDisallow:\n")
+        if req.url.path.endswith("/feed/getXmlDocument"):
+            self.corpi.append(json.loads(req.content))
+            return httpx.Response(200, json={"dettaglio": {"output": {"BANDO_GARA_PORTALE": {"SECTIONS": {
+                "DOCUMENTAZIONE": {"ROWS": [
+                    {"DESCRIZIONE": {"content": "Disciplinare di gara"},
+                     "ALLEGATO": {"TECNICAL_VALUE": "DISC*1", "FILENAME": "Disciplinare.pdf"}},
+                    {"DESCRIZIONE": {"content": "Capitolato"},
+                     "ALLEGATO": {"TECNICAL_VALUE": "CSA*2", "FILENAME": "Capitolato speciale.pdf"}}]},
+                "AVVISI": [{"SIGN_ATTACH": {"TECNICAL_VALUE": "DISC*1", "FILENAME": "Disciplinare.pdf"}}]}}}}})
+        if req.url.path.endswith("DisplayAttach.ASP"):
+            valore = req.url.params["TECHVALUE"]
+            return httpx.Response(200, content=self.pdf[valore], headers={"content-type": "application/octet-stream"})
+        return httpx.Response(200, text="<html><script>var baseUrlAllegati='';</script></html>")
+
+
+URL_LAZIO = ("https://centraleacquisti.regione.lazio.it/bandi-e-strumenti-di-acquisto/dettaglio-bando"
+             "?tipo_doc=BANDO_GARA_PORTALE&id_doc=17340808")
+
+
+def test_lazio_allegati_dall_api_della_pagina(tmp_path):
+    from gare.raccoglitore import lazio
+
+    sito = Lazio(tmp_path)
+    rete = Rete(client=httpx.Client(transport=httpx.MockTransport(sito)), dormi=lambda s: None)
+    e = raccogli("826901-2026", [URL_LAZIO], rete, Cartella("826901-2026", tmp_path))
+    assert e.stato == "scaricati" and e.disciplinare == "Disciplinare.pdf"
+    assert sorted(f["nome"] for f in e.file) == ["Capitolato speciale.pdf", "Disciplinare.pdf"]
+    assert sito.corpi == [{"idDoc": "17340808", "typeDoc": "BANDO_GARA_PORTALE", "ml_xslt": "", "params": ""}]
+    metodi = [(r.method, r.url.path) for r in sito.richieste if r.url.path != "/robots.txt"]
+    assert metodi[0] == ("POST", "/o/centrale-acquisti-service-rest/feed/getXmlDocument")
+    assert all(m == "GET" for m, _ in metodi[1:]) and len(metodi) == 3        # niente pagina HTML, 2 allegati
+    assert lazio.escape_js("a b*c/é") == "a%20b*c/%E9"
+    assert lazio.url_allegato("X*1").endswith("TECHVALUE=X*1&FORMAT=I%2CN")
+
+
+def test_lazio_rispetta_il_robots_di_stella(tmp_path):
+    sito = Lazio(tmp_path, robots_stella=200)                    # se stella vietasse: niente download, a mano
+    rete = Rete(client=httpx.Client(transport=httpx.MockTransport(sito)), dormi=lambda s: None)
+    e = raccogli("826901-2026", [URL_LAZIO], rete, Cartella("826901-2026", tmp_path))
+    assert e.stato == "da_caricare_a_mano" and e.file == []
+    assert not any(r.url.path.endswith("DisplayAttach.ASP") for r in sito.richieste)
+
+
+def test_lazio_api_cambiata_torna_a_mano(tmp_path):
+    def rotto(req):
+        if req.url.path == "/robots.txt":
+            return httpx.Response(404)
+        if req.method == "POST":
+            return httpx.Response(200, text="<html>pagina di errore</html>")
+        return httpx.Response(200, text="<html><h1>Bando</h1></html>")
+    rete = Rete(client=httpx.Client(transport=httpx.MockTransport(rotto)), dormi=lambda s: None)
+    e = raccogli("826901-2026", [URL_LAZIO], rete, Cartella("826901-2026", tmp_path))
+    assert e.stato == "da_caricare_a_mano" and "JavaScript" in e.motivo and e.file == []
+    assert any("API del portale" in a for a in e.avvisi)

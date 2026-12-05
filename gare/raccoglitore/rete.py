@@ -131,7 +131,7 @@ class Rete:
         return self._robots[base].can_fetch(NOME_CLIENT, url)
 
     # ---------------------------------------------------------------- richieste
-    def _richiesta(self, url: str, massimo: int) -> Risposta:
+    def _richiesta(self, url: str, massimo: int, json_post: dict | None = None) -> Risposta:
         for _ in range(REDIRECT_MASSIMI + 1):
             if urlsplit(url).scheme not in ("http", "https"):
                 raise ErroreRaccolta(f"indirizzo non web: {url[:80]}")
@@ -139,8 +139,11 @@ class Rete:
                 raise VietatoDaRobots(f"robots.txt del sito non consente {urlsplit(url).path[:60]}")
             self._attendi(urlsplit(url).netloc)
             try:
-                with self.client.stream("GET", url) as r:
+                metodo = "GET" if json_post is None else "POST"
+                with self.client.stream(metodo, url, json=json_post) as r:
                     if r.is_redirect and "location" in r.headers:
+                        if json_post is not None:          # un POST rimandato altrove non si ripete
+                            raise AccessoRiservato("il portale rimanda altrove la richiesta dei dati del bando")
                         url = urljoin(url, r.headers["location"])
                         if re.search(r"login|signin|sso|spid|auth", urlsplit(url).path, re.IGNORECASE):
                             raise AccessoRiservato(f"il portale rimanda alla pagina di accesso ({urlsplit(url).path[:50]})")
@@ -174,6 +177,16 @@ class Rete:
         if "html" in (r.tipo or "") and (motivo := chiede_accesso(r.testo)):
             raise AccessoRiservato(f"la pagina chiede l'accesso ({motivo})")
         return r
+
+    def dati_json(self, url: str, corpo: dict):
+        """POST JSON di sola lettura alle API pubbliche che la pagina stessa chiama (es. Regione Lazio): stesse regole
+        di robots.txt, pause e limiti delle pagine. Restituisce il JSON letto (ErroreRaccolta se non è JSON)."""
+        import json
+        r = self._richiesta(url, self.limiti.pagina_max, json_post=corpo)
+        try:
+            return json.loads(r.contenuto.decode("utf-8", errors="replace"))
+        except ValueError as e:
+            raise ErroreRaccolta("il portale non ha risposto con dati JSON") from e
 
     def scarica(self, url: str) -> Risposta:
         if self.file_scaricati >= self.limiti.file_per_gara:

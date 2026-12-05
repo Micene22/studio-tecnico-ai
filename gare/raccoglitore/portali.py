@@ -79,6 +79,7 @@ class Portale:
     doc: re.Pattern | None = None            # indirizzi che sono documenti (oltre a .pdf/.zip)
     pagine: re.Pattern | None = None         # pagine della stessa gara da aprire (es. la scheda «documentazione»)
     nota: str = ""
+    api: object = None                       # api(rete, url) -> [Link]: per i portali che caricano gli allegati in JS
 
     def riconosce(self, url: str) -> bool:
         p = urlsplit(url)
@@ -100,6 +101,11 @@ class Portale:
         if not codici or not any(c in l.url.lower() for c in codici):
             return False
         return bool(self.pagine.search(l.url)) and not PAROLE_SCARTO.search(l.testo)
+
+
+def _api_lazio(rete, url: str) -> list:
+    from gare.raccoglitore import lazio          # import qui: lazio usa Link di questo modulo
+    return lazio.link_documenti(rete, url)
 
 
 r = re.compile
@@ -124,6 +130,10 @@ PORTALI: list[Portale] = [
     Portale("Tendering (START Toscana, Alto Adige)", host=r(r"start\.toscana\.it|bandi-altoadige\.it|"
                                                           r"ausschreibungen-suedtirol\.it"),
             doc=r(r"/download|/attachment|/file/", re.I), pagine=r(r"/tendering/tenders/[^/]+/view/", re.I)),
+    Portale("Piattaforme regionali (Intercenter, Lazio, EmPULIA, SardegnaCAT)",
+            host=r(r"centraleacquisti\.regione\.lazio\.it"), percorso=r(r"dettaglio-bando.*id_doc=\d+"),
+            api=_api_lazio,
+            nota="Regione Lazio: allegati letti dall'API pubblica della pagina (gare/raccoglitore/lazio.py)"),
     Portale("Piattaforme regionali (Intercenter, Lazio, EmPULIA, SardegnaCAT)",
             host=r(r"intercenter\.regione\.emilia-romagna\.it|centraleacquisti\.regione\.lazio\.it|empulia\.it|"
                    r"sardegnacat\.regione\.sardegna\.it"),
