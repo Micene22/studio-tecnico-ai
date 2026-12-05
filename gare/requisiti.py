@@ -385,7 +385,7 @@ def esito_lotto(lotto: str | None, esiti: list[EsitoRequisito], scheda: SchedaGa
     if not mancanti:
         e.esito = "posso" if not dubbi else "da_verificare"
         e.testo = ("Posso partecipare" if not dubbi
-                   else f"Posso partecipare, con {len(dubbi)} requisiti da verificare")
+                   else f"Posso partecipare, con {len(dubbi)} {'requisito' if len(dubbi) == 1 else 'requisiti'} da verificare")
         if qualita == "ridotta":  # mai un verde pieno su dati forse incompleti (collaudo del PM, 01/12/2026)
             e.esito = "da_verificare"
             e.testo += f" ({QUALITA_RIDOTTA})"

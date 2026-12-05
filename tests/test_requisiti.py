@@ -157,7 +157,7 @@ def test_esito_complessivo_posso_raggruppamento_non_posso():
     vietato = unico_esito(scheda([servizio("analoghi", "S.03", 2_000_000)], ammessi=False))
     assert vietato.esito == "non_posso"
     dubbio = unico_esito(scheda([servizio("analoghi", "IB.08", 500_000)]))
-    assert dubbio.esito == "da_verificare" and "1 requisiti da verificare" in dubbio.testo
+    assert dubbio.esito == "da_verificare" and "con 1 requisito da verificare" in dubbio.testo
 
 
 def test_righe_del_curriculum_usate_nel_file_di_collaudo():
