@@ -35,6 +35,8 @@ app = st.App(
         Route("/api/decisione", api.api_decisione, methods=["POST"]),
         Route("/api/menu", api.api_menu),
         Route("/api/luoghi", api.api_luoghi),
+        Route("/api/giro", api.api_giro),
+        Route("/api/giro/avvia", api.api_avvia_giro, methods=["POST"]),
         Route("/api/chiave", api.api_chiave, methods=["POST"]),
         Route("/api/impostazioni", api.api_impostazioni, methods=["POST"]),
         Mount("/gioco", FileVetrina(directory=CARTELLA / "vetrina", html=False), name="gioco"),

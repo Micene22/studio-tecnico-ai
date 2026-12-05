@@ -21,7 +21,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse
 
-from gare import automazione, db, demo
+from gare import automazione, avvio_manuale, db, demo
 from gare import cruscotto_dati as dati
 from gare import decisioni as dec
 from gare import impostazioni as imp_mod
@@ -144,8 +144,11 @@ def _vivi() -> dict:
         return {}
     giri = automazione.leggi_ultimi_giri()
     p = automazione.leggi_stato_pianificatore()
-    return {"giri": giri, "avviso_mattina": automazione.avviso_mattina(giri),
-            "giro_in_corso": p.in_corso if p.attivo else None}
+    in_corso = p.in_corso if p.attivo else None
+    a = avvio_manuale.leggi_avanzamento()
+    if a and a.giro == "manuale":     # il giro manuale fa la ricerca come quello del mattino, poi la coda
+        in_corso = "mattina" if a.passo in ("avvio", "ricerca") else "manuale"
+    return {"giri": giri, "avviso_mattina": automazione.avviso_mattina(giri), "giro_in_corso": in_corso}
 
 
 def barra(d: dict) -> dict:
@@ -176,6 +179,7 @@ def stato(_request=None, _corpo=None) -> dict:
         "oggi": d["oggi"].isoformat(), "demo": demo.attiva(), "studio": profilo.nome,
         "qualita_grafica": imp_mod.carica().qualita_grafica,
         "barra": barra(d),
+        "giro": stato_giro(),
         "reparti": [r.come_dict() for r in reparti],
         "agenti": [{"chiave": a.chiave, "ufficio": a.ufficio, "nome": a.nome, "funzione": a.funzione,
                     "attivo": a.attivo, "personaggio": a.personaggio, "stato": stati[a.chiave].stato,
@@ -380,6 +384,65 @@ def api_decisione_dati(_request, corpo: dict) -> dict:
     return {"ok": True, "etichetta": d.etichetta, "chi": d.chi, "messaggio": f"Registrato per {g.id_fonte}: {dec.DECISIONI[scelta]}"}
 
 
+# ---------------------------------------------------------------- compito 13: pulsante «Avvia ora»
+
+def _ora_locale(v: datetime | None) -> str | None:
+    return v.astimezone().isoformat() if v else None      # giro.ps1 scrive l'ora locale senza fuso
+
+
+def stato_giro() -> dict:
+    """Giro in corso (pianificato o manuale, stesso lucchetto) e ultimo giro registrato. In demo: niente."""
+    if demo.attiva():
+        return {"disponibile": False, "in_corso": False, "passo": None, "ultimo": None}
+    a = avvio_manuale.leggi_avanzamento()
+    giri = automazione.leggi_ultimi_giri()
+    ultimo = max(giri.values(), key=lambda g: g.inizio or datetime.min, default=None)
+    return {
+        "disponibile": True, "in_corso": a is not None or avvio_manuale.giro_in_corso(),
+        "passo": None if a is None else {"giro": a.giro, "modo": a.modo, "passo": a.passo,
+                                         "nome": avvio_manuale.NOMI_PASSO.get(a.passo, a.passo),
+                                         "inizio": _ora_locale(a.inizio)},
+        "ultimo": None if ultimo is None else {"giro": ultimo.giro, "modo": ultimo.modo, "esito": ultimo.esito,
+                                               "inizio": _ora_locale(ultimo.inizio), "fine": _ora_locale(ultimo.fine),
+                                               "passi": ultimo.passi},
+    }
+
+
+def conferma_giro(coda: int, spesa) -> dict:
+    """Cosa mostrare prima di partire: schede in coda e quanto resta dei tetti (None = nessun tetto)."""
+    residui, superati = {}, []
+    if spesa is not None:
+        for periodo, tetto in spesa.tetti.items():
+            speso = spesa.spese_eur.get(periodo, 0.0)
+            residui[periodo] = None if not tetto else round(max(0.0, tetto - speso), 2)
+            if tetto and speso >= tetto:
+                superati.append(periodo)
+    return {"coda": coda, "residui": residui, "tetti_superati": superati,
+            "avviso": ("Tetto di spesa raggiunto: il giro farà la ricerca e si fermerà prima delle schede, come quello "
+                       "automatico.") if superati else None}
+
+
+def api_giro_dati(_request=None, _corpo=None) -> dict:
+    if demo.attiva():
+        raise RichiestaNonValida("Nella demo i giri sono spenti", 403)
+    with db.connetti() as conn:
+        coda = dati.leggi_coda_schede(conn)
+        spesa = dati.leggi_spesa(conn, imp_mod.carica())
+    return stato_giro() | {"conferma": conferma_giro(coda, spesa)}
+
+
+def api_avvia_giro_dati(_request, corpo: dict) -> dict:
+    if demo.attiva():
+        raise RichiestaNonValida("Nella demo i giri sono spenti", 403)
+    if corpo.get("conferma") is not True:
+        raise RichiestaNonValida("Serve la conferma: il giro usa TED, il modello locale e le API delle schede")
+    try:
+        pid = avvio_manuale.avvia()
+    except avvio_manuale.AvvioNonPossibile as e:
+        raise RichiestaNonValida(str(e), 409) from e
+    return {"avviato": True, "pid": pid, "messaggio": "Giro avviato: l'avanzamento compare nel flusso degli eventi"}
+
+
 # ---------------------------------------------------------------- menu: chiavi, spesa, impostazioni, esecuzione
 
 def stato_chiave() -> dict:
@@ -414,7 +477,8 @@ def api_menu_dati(_request=None, _corpo=None) -> dict:
                        "prossimo_alle": p.prossimo_alle.isoformat() if p.prossimo_alle else None,
                        "avviso": None if demo.attiva() else automazione.avviso_mattina(giri),
                        "giri": {k: {"inizio": v.inizio.isoformat() if v.inizio else None, "esito": v.esito,
-                                    "passi": v.passi} for k, v in giri.items()}},
+                                    "passi": v.passi, "modo": v.modo} for k, v in giri.items()},
+                       "giro": stato_giro()},
     }
 
 
@@ -576,19 +640,45 @@ def cantiere(d: dict) -> dict:
     return {"lotti": lotti}
 
 
-def eventi(d: dict, creati_bandi: dict, quanti: int = 12) -> list[dict]:
-    """Flusso degli eventi, dai dati veri: bandi arrivati, schede pronte, decisioni. Mai dopo la fine di «oggi»
-    (nella demo il 01/12/2026: niente eventi «dal futuro»)."""
+NOMI_GIRO = {"mattina": "del mattino", "sera": "della sera", "manuale": "manuale (Avvia ora)"}
+
+
+def eventi(d: dict, creati_bandi: dict, quanti: int = 12, giri: dict | None = None,
+           avanzamento: "avvio_manuale.Avanzamento | None" = None) -> list[dict]:
+    """Flusso degli eventi, dai dati veri: bandi arrivati o scartati dal filtro, ricerche, schede pronte, decisioni,
+    giri (in corso, finiti, con errori). Mai dopo la fine di «oggi» (nella demo il 01/12/2026: niente eventi «dal
+    futuro»). I giri arrivano da logs/ (mai nella demo)."""
     limite = fine_giornata(d["oggi"])
     per_id = {g.id_procedura: g for g in d["gare"]}
     elenco = []
     for g in d["gare"]:
         quando = creati_bandi.get(g.id)
-        if quando:
+        if quando and g.passa is False:
+            motivo = g.motivi_scarto[0] if g.motivi_scarto else "fuori profilo"
+            elenco.append({"tipo": "scartata", "quando": quando, "id_procedura": g.id_procedura,
+                           "testo": f"Scartata dal filtro {g.id_fonte} · {motivo}"})
+        elif quando:
             regioni = g.regioni_effettive[0]
             regione = (", ".join(regioni[:2]) + (f" +{len(regioni) - 2}" if len(regioni) > 2 else "")) or "regione n.d."
             elenco.append({"tipo": "bando", "quando": quando, "id_procedura": g.id_procedura,
                            "testo": f"Nuovo bando {g.id_fonte} · {regione} · {importo_breve(sum(g.importi_lotti))}"})
+    u = d.get("ultima")
+    if u and u.finita:
+        testo = (f"Ricerca TED: errore · {u.errore}" if getattr(u, "errore", None)
+                 else f"Ricerca TED: {u.trovati or 0} trovati, {u.nuovi or 0} nuovi")
+        elenco.append({"tipo": "errore" if getattr(u, "errore", None) else "ricerca", "quando": u.finita,
+                       "id_procedura": None, "testo": testo})
+    for g in (giri or {}).values():
+        if g.fine:
+            sbagliati = [k for k, v in g.passi.items() if k != "lm_studio" and str(v) != "0"]
+            testo = f"Giro {NOMI_GIRO.get(g.giro, g.giro)} finito · " + (
+                "ok" if g.esito == "ok" else f"errori ({', '.join(sbagliati) or g.esito})")
+            elenco.append({"tipo": "giro" if g.esito == "ok" else "errore", "quando": g.fine.astimezone(),
+                           "id_procedura": None, "testo": testo})
+    if avanzamento is not None:
+        elenco.append({"tipo": "in_corso", "quando": (avanzamento.ora or avanzamento.inizio or datetime.now()).astimezone(),
+                       "id_procedura": None, "testo": f"Giro {NOMI_GIRO.get(avanzamento.giro, avanzamento.giro)} in corso · "
+                       f"{avvio_manuale.NOMI_PASSO.get(avanzamento.passo, avanzamento.passo)}"})
     for idp, s in d["schede"].items():
         if s.get("creato") and idp in per_id:
             elenco.append({"tipo": "scheda", "quando": s["creato"], "id_procedura": idp,
@@ -597,6 +687,9 @@ def eventi(d: dict, creati_bandi: dict, quanti: int = 12) -> list[dict]:
         if x.creato and idp in per_id:
             elenco.append({"tipo": "decisione", "quando": x.creato, "id_procedura": idp,
                            "testo": f"{x.etichetta} · {per_id[idp].id_fonte}"})
+    for e in elenco:          # orari senza fuso (file dei giri, dati di prova): ora locale
+        if e["quando"].tzinfo is None:
+            e["quando"] = e["quando"].astimezone()
     elenco = [e for e in elenco if e["quando"] <= limite]
     elenco.sort(key=lambda e: e["quando"], reverse=True)
     return [e | {"quando": e["quando"].isoformat()} for e in elenco[:quanti]]
@@ -613,10 +706,14 @@ def api_luoghi_dati(_request=None, _corpo=None) -> dict:
     d = _leggi_tutto()
     with db.connetti() as conn:
         creati = _creati_bandi(conn, d["gare"])
+    giri = None if demo.attiva() else automazione.leggi_ultimi_giri()
+    avanzamento = None if demo.attiva() else avvio_manuale.leggi_avanzamento()
     return {"bacheca": bacheca(d, servizi()), "calendario": calendario(d), "cantiere": cantiere(d),
-            "eventi": eventi(d, creati)}
+            "eventi": eventi(d, creati, giri=giri, avanzamento=avanzamento)}
 
 
+api_giro = protetta(api_giro_dati)
+api_avvia_giro = protetta(api_avvia_giro_dati)
 api_stato = protetta(stato)
 api_podio = protetta(api_podio_dati)
 api_fascicolo = protetta(api_fascicolo_dati)

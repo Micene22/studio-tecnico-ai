@@ -34,7 +34,8 @@ function avviso(testo, errore = false) {
 const dataIt = (iso) => (iso ? new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString("it-IT") : "—");
 const euro = (v) => (v == null ? "—" : `${v.toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`);
 const oraIt = (iso) => new Date(iso).toLocaleString("it-IT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-const ICONE_EVENTO = { bando: "📥", scheda: "📄", decisione: "🔖" };
+const ICONE_EVENTO = { bando: "📥", scartata: "⛔", scheda: "📄", decisione: "🔖", ricerca: "🔎", giro: "✅",
+  in_corso: "⏳", errore: "⚠️" };
 
 // ---------------------------------------------------------------- avvio
 let stato = await api("/api/stato").catch((e) => {
@@ -101,7 +102,64 @@ function mostraStato(s) {
   $("#n-scadenza").classList.toggle("urgente", !!p && p.giorni <= 7);
   $("#n-spesa b").textContent = b.spesa_mese_eur == null ? "—" : euro(b.spesa_mese_eur);
   $("#n-spesa small").textContent = b.piano ? `Spesa del mese · ${b.piano}` : "Spesa del mese";
+  mostraGiro(s.giro);
 }
+
+// ---------------------------------------------------------------- compito 13: «Avvia ora»
+let giroAttivo = false;
+
+function mostraGiro(g) {
+  const b = $("#avvia-ora");
+  b.hidden = !g?.disponibile;                    // in demo il pulsante non c'è
+  if (!g?.disponibile) return;
+  b.disabled = g.in_corso;
+  b.classList.toggle("in-corso", g.in_corso);
+  $("span", b).textContent = g.in_corso ? "giro in corso" : "Avvia ora";
+  b.title = g.in_corso ? `Giro in corso${g.passo ? `: ${g.passo.nome}` : ""}` : "Avvia ora il giro completo: ricerca TED, filtro, valutazione, schede";
+  const prima = giroAttivo;
+  giroAttivo = g.in_corso;
+  if (prima && !g.in_corso && g.ultimo) {        // appena finito: riepilogo
+    avviso(`Giro finito: ${g.ultimo.esito}${g.ultimo.esito !== "ok" ? " (dettagli in ⏱️ Esecuzione)" : ""}`, g.ultimo.esito !== "ok");
+  }
+  clearTimeout(mostraGiro.t);
+  if (g.in_corso) mostraGiro.t = setTimeout(() => aggiornaTutto().catch(() => {}), 5000);   // avanzamento più fitto
+}
+
+$("#avvia-ora").addEventListener("click", async () => {
+  let g;
+  try {
+    g = await api("/api/giro");
+  } catch (e) {
+    return avviso(e.message, true);
+  }
+  if (g.in_corso) return mostraGiro(g);
+  const c = g.conferma;
+  const residui = Object.entries(c.residui).map(([k, v]) => `<tr><td>${NOMI_PERIODO[k] || esc(k)}</td>
+    <td>${v == null ? "nessun tetto" : euro(v)}</td></tr>`).join("");
+  const p = pannello("▶️ Avvia ora il giro", `
+    <p>Fa la stessa cosa del giro delle 06:00: <b>ricerca su TED</b>, filtro del profilo, valutazione rapida con il
+      modello locale, poi la <b>coda delle schede</b>.</p>
+    <div class="riga-stato"><b>Schede in coda</b> · ${c.coda}</div>
+    <h3>Quanto resta dei tetti di spesa</h3>
+    <table class="tabella"><tr><th>Periodo</th><th>Resta</th></tr>${residui}</table>
+    ${c.avviso ? `<p class="attenzione">${esc(c.avviso)}</p>` : ""}
+    <p class="tenue">Gira in background: l'avanzamento compare nel flusso degli eventi in basso a destra.</p>
+    <div class="riga-pulsanti"><button type="button" class="primario conferma-giro">Avvia il giro</button>
+      <button type="button" class="annulla-giro">Annulla</button></div>`);
+  $(".annulla-giro", p).addEventListener("click", () => { p.hidden = true; });
+  $(".conferma-giro", p).addEventListener("click", async (ev) => {
+    ev.target.disabled = true;
+    try {
+      const r = await api("/api/giro/avvia", { conferma: true });
+      p.hidden = true;
+      avviso(r.messaggio);
+      await aggiornaTutto();
+    } catch (e) {
+      ev.target.disabled = false;
+      avviso(e.message, true);
+    }
+  });
+});
 
 $("#n-decidere").addEventListener("click", () => vaiAlPodio());
 $("#n-spesa").addEventListener("click", () => apriPannello("spesa"));
@@ -283,6 +341,7 @@ function pannelloImpostazioni(m) {
         ${numero("tetto_mese_eur", "Tetto mese (€)", i.tetto_mese_eur)}
         ${numero("cambio_usd_eur", "Cambio USD → EUR", i.cambio_usd_eur)}
       </fieldset>
+      ${ultimoGiro(m.esecuzione.giro)}
       <div class="riga-stato">${pallino(profilo?.colore || "grigio")}<b>Profilo hardware</b> · ${esc(profilo?.testo || "—")}
         <span class="tenue">(si cambia nel .env)</span></div>
       ${demo ? `<p class="tenue">Nella demo si salva solo la qualità grafica, in questo browser.</p>` : ""}
@@ -316,6 +375,14 @@ function pannelloImpostazioni(m) {
   });
 }
 
+function ultimoGiro(g) {        // nelle impostazioni: ultimo giro, ora, esito, manuale o automatico
+  if (!g?.disponibile) return "";
+  const u = g.ultimo;
+  return `<div class="riga-stato">${pallino(!u ? "grigio" : u.esito === "ok" ? "verde" : "rosso")}<b>Ultimo giro</b> · ${u
+    ? `${esc(u.giro)} ${u.modo === "manuale" ? "(avviato a mano)" : "(automatico)"}, ${new Date(u.inizio).toLocaleString("it-IT")}, ${esc(u.esito)}`
+    : "nessuno registrato"}${g.in_corso ? " · <b>giro in corso</b>" : ""}</div>`;
+}
+
 function pannelloEsecuzione(m) {
   const e = m.esecuzione;
   const giri = Object.entries(e.giri);
@@ -325,8 +392,9 @@ function pannelloEsecuzione(m) {
         ? (e.in_corso ? `al lavoro: ${esc(e.in_corso)}` : "acceso, in attesa") : "non attivo: avvialo con Avvia_gestionale.bat"}</div>
     ${e.prossimo ? `<p>Prossimo giro: <b>${esc(e.prossimo)}</b>${e.prossimo_alle ? ` alle ${new Date(e.prossimo_alle).toLocaleString("it-IT")}` : ""}</p>` : ""}
     ${e.avviso ? `<p class="attenzione">${esc(e.avviso)}</p>` : ""}
+    ${e.giro?.in_corso ? `<p class="attenzione">Giro in corso${e.giro.passo ? `: ${esc(e.giro.passo.nome)}` : ""}.</p>` : ""}
     ${giri.length ? `<table class="tabella"><tr><th>Giro</th><th>Iniziato</th><th>Esito</th></tr>${giri.map(([k, g]) =>
-      `<tr><td>${esc(k)}</td><td>${g.inizio ? new Date(g.inizio).toLocaleString("it-IT") : "—"}</td><td>${esc(g.esito)}</td></tr>`).join("")}</table>` : ""}
+      `<tr><td>${esc(k)}${g.modo === "manuale" ? " (a mano)" : ""}</td><td>${g.inizio ? new Date(g.inizio).toLocaleString("it-IT") : "—"}</td><td>${esc(g.esito)}${g.esito !== "ok" ? ` <span class="tenue">${esc(Object.entries(g.passi).filter(([n, v]) => n !== "lm_studio" && String(v) !== "0").map(([n]) => n).join(", "))}</span>` : ""}</td></tr>`).join("")}</table>` : ""}
     <h3>Servizi</h3>
     ${m.servizi.map((s) => `<div class="riga-stato">${pallino(s.colore)}<b>${esc(s.nome)}</b> · ${esc(s.testo)}</div>`).join("")}`);
 }
@@ -485,11 +553,14 @@ function mostraEventi(eventi) {
   const el = $("#eventi");
   const chiave = (e) => `${e.tipo}|${e.id_procedura}|${e.quando}`;
   const primi = eventi.slice(0, 5);
-  el.innerHTML = primi.map((e) => `<button type="button" class="evento ${eventiVisti && !eventiVisti.has(chiave(e)) ? "nuovo" : ""}"
-    data-id="${esc(e.id_procedura)}"><span class="icona">${ICONE_EVENTO[e.tipo] || "•"}</span><span>${esc(e.testo)}</span>
+  el.innerHTML = primi.map((e) => `<button type="button" class="evento ${esc(e.tipo)} ${eventiVisti && !eventiVisti.has(chiave(e)) ? "nuovo" : ""}"
+    data-id="${esc(e.id_procedura || "")}"><span class="icona">${ICONE_EVENTO[e.tipo] || "•"}</span><span>${esc(e.testo)}</span>
     <small>${oraIt(e.quando)}</small></button>`).join("");
   eventiVisti = new Set(eventi.map(chiave));
-  for (const b of el.querySelectorAll(".evento")) b.addEventListener("click", () => apriFascicolo(b.dataset.id));
+  // gli eventi di una gara aprono il fascicolo, quelli dei giri il pannello dell'esecuzione
+  for (const b of el.querySelectorAll(".evento")) {
+    b.addEventListener("click", () => (b.dataset.id ? apriFascicolo(b.dataset.id) : apriPannello("esecuzione")));
+  }
 }
 
 // ---------------------------------------------------------------- fascicolo e timbro

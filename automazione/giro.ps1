@@ -5,15 +5,19 @@
 #   giro.ps1 -Giro mattina   06:00: avvia LM Studio e carica il modello, ricerca TED (7 giorni) con salvataggio e
 #                            valutazione rapida, poi un giro della coda delle schede
 #   giro.ps1 -Giro sera      22:00: solo la coda delle schede (sera e notte i modelli Flash rispondono meglio)
+#   giro.ps1 -Giro manuale   pulsante "Avvia ora" (compito 13): come il mattino, quando lo decide l'utente.
+#                            Con -BloccoPreso il lucchetto l'ha già preso il gestionale (gare/avvio_manuale.py).
 #
 # - Usa sempre il Python della .venv e percorsi ricavati dalla posizione dello script: funziona da qualunque cartella.
 # - Log giornalieri in CodeMVP\logs\giro_<AAAAMMGG>_<mattina|sera>.log, cancellati dopo 30 giorni.
 # - Una sola esecuzione per volta (file di blocco logs\giro.lock con il PID): se un giro è ancora in corso, esce subito.
-# - Riepilogo dell'ultimo giro in logs\ultimo_giro_<mattina|sera>.json: lo legge il cruscotto.
+# - Riepilogo dell'ultimo giro in logs\ultimo_giro_<mattina|sera|manuale>.json: lo legge il cruscotto.
+# - Durante il giro, logs\giro_in_corso.json dice il passo in corso (flusso degli eventi del /gioco).
 # - Se LM Studio non parte, la ricerca va avanti e la valutazione rapida resta "da valutare".
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('mattina', 'sera')][string]$Giro,
-    [int]$GiorniLog = 30
+    [Parameter(Mandatory = $true)][ValidateSet('mattina', 'sera', 'manuale')][string]$Giro,
+    [int]$GiorniLog = 30,
+    [switch]$BloccoPreso
 )
 
 $ErrorActionPreference = 'Continue'
@@ -24,6 +28,8 @@ New-Item -ItemType Directory -Force -Path $Logs | Out-Null
 $Log = Join-Path $Logs ("giro_{0}_{1}.log" -f (Get-Date -Format 'yyyyMMdd'), $Giro)
 $Blocco = Join-Path $Logs 'giro.lock'
 $Riepilogo = Join-Path $Logs ("ultimo_giro_{0}.json" -f $Giro)
+$InCorso = Join-Path $Logs 'giro_in_corso.json'
+$Modo = $(if ($Giro -eq 'manuale') { 'manuale' } else { 'automatico' })
 
 function Scrivi([string]$testo) {
     ('{0} {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $testo) | Out-File -FilePath $Log -Append -Encoding utf8
@@ -38,6 +44,13 @@ function Esegui([string]$nome, [string[]]$argomenti) {
     return $codice
 }
 
+function Scrivi-Passo([string]$passo) {
+    # avanzamento per il flusso degli eventi: giro, modo, inizio, passo in corso
+    $stato = [ordered]@{ giro = $Giro; modo = $Modo; pid = $PID; inizio = $inizio.ToString('s'); passo = $passo
+                         ora = (Get-Date).ToString('s') }
+    ($stato | ConvertTo-Json) | Out-File -FilePath $InCorso -Encoding utf8
+}
+
 function Leggi-Env([string]$chiave) {
     $file = Join-Path $Radice '.env'
     if (-not (Test-Path $file)) { return $null }
@@ -48,7 +61,7 @@ function Leggi-Env([string]$chiave) {
 }
 
 # ---- blocco: una sola esecuzione per volta
-if (Test-Path $Blocco) {
+if ((Test-Path $Blocco) -and -not $BloccoPreso) {
     $pidVecchio = (Get-Content $Blocco -ErrorAction SilentlyContinue | Select-Object -First 1)
     $vivo = $false
     if ($pidVecchio -match '^\d+$') { $vivo = [bool](Get-Process -Id ([int]$pidVecchio) -ErrorAction SilentlyContinue) }
@@ -63,6 +76,7 @@ Set-Content -Path $Blocco -Value $PID -Encoding ascii
 
 $inizio = Get-Date
 $esiti = [ordered]@{}
+Scrivi-Passo 'avvio'
 try {
     Set-Location $Radice
     $env:PYTHONIOENCODING = 'utf-8'
@@ -70,7 +84,7 @@ try {
     Scrivi "=== Giro $Giro (PID $PID) ==="
     if (-not (Test-Path $Python)) { throw "Python della .venv non trovato: $Python" }
 
-    if ($Giro -eq 'mattina') {
+    if ($Giro -ne 'sera') {
         # LM Studio: server e modello. Se non parte, si va avanti lo stesso.
         $lms = (Get-Command lms -ErrorAction SilentlyContinue).Source
         if (-not $lms) { $lms = Join-Path $env:USERPROFILE '.lmstudio\bin\lms.exe' }
@@ -86,8 +100,10 @@ try {
             Scrivi "LM Studio (lms) non trovato: la valutazione rapida resterà 'da valutare'."
             $esiti['lm_studio'] = -1
         }
+        Scrivi-Passo 'ricerca'
         $esiti['ricerca'] = Esegui 'Ricerca TED (7 giorni) con salvataggio e valutazione rapida' @('-m', 'gare.cerca', '--giorni', '7', '--salva', '--valuta')
     }
+    Scrivi-Passo 'coda_schede'
     $esiti['coda_schede'] = Esegui 'Coda delle schede' @('-m', 'gare.coda_schede')
 }
 catch {
@@ -99,6 +115,7 @@ finally {
     $errori = @($esiti.GetEnumerator() | Where-Object { $_.Key -ne 'lm_studio' -and "$($_.Value)" -ne '0' })
     $riassunto = [ordered]@{
         giro   = $Giro
+        modo   = $Modo
         inizio = $inizio.ToString('s')
         fine   = $fine.ToString('s')
         esito  = $(if ($errori.Count -eq 0) { 'ok' } else { 'errori' })
@@ -108,6 +125,7 @@ finally {
     ($riassunto | ConvertTo-Json -Depth 3) | Out-File -FilePath $Riepilogo -Encoding utf8
     Scrivi "=== Fine giro ${Giro}: $($riassunto.esito) in $([int]($fine - $inizio).TotalMinutes) minuti ==="
     Remove-Item $Blocco -ErrorAction SilentlyContinue
+    Remove-Item $InCorso -ErrorAction SilentlyContinue
     # log più vecchi di 30 giorni
     Get-ChildItem $Logs -Filter 'giro_*.log' | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-$GiorniLog) } |
         Remove-Item -ErrorAction SilentlyContinue

@@ -14,6 +14,7 @@ from gare import cruscotto_dati as dati
 from gare import automazione, decisioni, demo, home, impostazioni, segreti
 from gare.agenti import AGENTI, per_chiave
 from gare.pannello_agente import pannello_agente
+from gare.pannello_giro import pulsante_avvia_ora
 from gare import scadenziario as scad
 from gare.cerca import euro
 from gare.riquadro_requisiti import riquadro_requisiti
@@ -332,8 +333,8 @@ with scheda_riepilogo:
                    "`Avvia_gestionale.bat` (doppio clic) e restano attivi finché la sua finestra è aperta.")
     if stato_p:
         st.markdown(stato_p)
-    c = st.columns(2) if not MODO_DEMO else []
-    for colonna, nome_giro, ora in zip(c, ("mattina", "sera"), ("06:00", "22:00")):
+    c = st.columns(3) if not MODO_DEMO else []
+    for colonna, nome_giro, ora in zip(c, ("mattina", "sera", "manuale"), ("06:00", "22:00", "Avvia ora")):
         with colonna:
             g_ = giri.get(nome_giro)
             righe = [f"**Giro {nome_giro}** ({ora})"]
@@ -345,6 +346,8 @@ with scheda_riepilogo:
             else:
                 righe.append("nessun giro registrato")
             st.markdown("  \n".join(righe), unsafe_allow_html=True)
+    if not MODO_DEMO:
+        pulsante_avvia_ora()
 
     r = dati.riepiloga(gare, ultima, OGGI)
     st.divider()

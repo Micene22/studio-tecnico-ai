@@ -75,7 +75,7 @@ def test_senza_token_giusto_401(client, token):
         if token is not None:
             client.headers[api.INTESTAZIONE_TOKEN] = token
         for metodo, percorso in [("GET", "/api/stato"), ("GET", "/api/podio"), ("GET", "/api/menu"),
-                                 ("GET", "/api/fascicolo?id=a"), ("GET", "/api/luoghi"), ("POST", "/api/decisione"), ("POST", "/api/chiave"),
+                                 ("GET", "/api/fascicolo?id=a"), ("GET", "/api/luoghi"), ("GET", "/api/giro"), ("POST", "/api/giro/avvia"), ("POST", "/api/decisione"), ("POST", "/api/chiave"),
                                  ("POST", "/api/impostazioni")]:
             r = client.request(metodo, percorso, json={} if metodo == "POST" else None)
             assert r.status_code == 401, (metodo, percorso)
@@ -152,6 +152,13 @@ def test_chiave_e_impostazioni_bloccate_in_demo(client):
     assert client.post("/api/impostazioni", json={"qualita_grafica": "bassa"}).status_code == 403
     menu = client.get("/api/menu").json()
     assert menu["chiave"] == {"demo": True, "impostata": False, "ultime4": None, "origine": None}
+
+
+def test_giro_bloccato_in_demo(client):
+    """Compito 13: in demo l'avvio a mano risponde 403, anche con la conferma, e lo stato dice «non disponibile»."""
+    assert client.get("/api/giro").status_code == 403
+    assert client.post("/api/giro/avvia", json={"conferma": True}).status_code == 403
+    assert client.get("/api/stato").json()["giro"]["disponibile"] is False
 
 
 def test_menu_in_demo(client):

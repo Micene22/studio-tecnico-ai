@@ -1,7 +1,7 @@
 """Stato dell'esecuzione automatica per il cruscotto (compito 7, senza modifiche al sistema).
 
 - Pianificatore interno: logs/pianificatore.json, scritto da gare/pianificatore.py (attivo se il battito è recente).
-- Ultimi giri: logs/ultimo_giro_<mattina|sera>.json, scritti da automazione/giro.ps1.
+- Ultimi giri: logs/ultimo_giro_<mattina|sera|manuale>.json, scritti da automazione/giro.ps1 (manuale: compito 13).
 - Avviso in rosso se l'ultimo giro del mattino manca da più di 26 ore.
 Tutto dentro CodeMVP/logs: nessuna Utilità di pianificazione, servizio o registro di Windows.
 """
@@ -54,12 +54,13 @@ class UltimoGiro:
     esito: str
     passi: dict
     log: str
+    modo: str = "automatico"        # "manuale" per il pulsante Avvia ora
 
 
 def leggi_ultimi_giri(cartella: Path | None = None) -> dict[str, UltimoGiro]:
     cartella = cartella or CARTELLA_LOGS
     giri = {}
-    for giro in ("mattina", "sera"):
+    for giro in ("mattina", "sera", "manuale"):
         f = cartella / f"ultimo_giro_{giro}.json"
         if not f.exists():
             continue
@@ -68,7 +69,8 @@ def leggi_ultimi_giri(cartella: Path | None = None) -> dict[str, UltimoGiro]:
         except (ValueError, OSError):
             continue
         giri[giro] = UltimoGiro(giro, _data(d.get("inizio")), _data(d.get("fine")), d.get("esito", "?"),
-                                d.get("passi") or {}, d.get("log", ""))
+                                d.get("passi") or {}, d.get("log", ""),
+                                d.get("modo") or ("manuale" if giro == "manuale" else "automatico"))
     return giri
 
 
