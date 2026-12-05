@@ -78,6 +78,8 @@ def _app(chiamate: list, sconosciute: list, giro_finito: bool = False):
                 d["podio"] = [d["podio"][0]] + [d["podio"][0] | {"posto": n, "id_procedura": f"prova-{n}",
                                                                   "titolo": f"Gara di PROVA numero {n} con un titolo lungo"}
                                                  for n in (2, 3)]
+            if nome == "gare":                                  # la fixture è una sola: il filtro lo rimanda il server
+                d["filtro"] = r.query_params.get("filtro") or "tutte"
             if nome in ("stato", "fascicolo"):                  # compito 16: manca il profilo vero → avviso fisso
                 d["curriculum_esempio"] = giro_finito
             return JSONResponse(d)
@@ -195,6 +197,28 @@ async def _apri_gioco(url: str, porta_cdp: int, profilo: str, giro_finito: bool 
                 await asyncio.sleep(0.5)
                 esito["avviso_fascicolo"] = await js("!!document.querySelector('#fascicolo .avviso-cv')")
                 esito["log"] = await js("document.querySelectorAll('pre.log').length")
+                # compito 16, blocco 2: Archivio, Calendario a elenco, tendina dei modelli, «Vai a» del Raccoglitore
+                await js("document.querySelector('#fascicolo .chiudi')?.click()")
+                await js("document.querySelector('[data-vai=archivio]').click()")
+                esito["archivio"] = await attendi("document.querySelectorAll('.risultati-archivio .voce').length > 0", 10)
+                await js("document.querySelector('.chip-filtro[data-f=da_leggere]').click()")
+                await asyncio.sleep(0.8)
+                esito["chip"] = await js("document.querySelector('.chip-filtro.scelto')?.dataset.f")
+                await js("gioco.luoghi.apriCalendario()")
+                await asyncio.sleep(1.5)
+                await js("document.querySelector('.vista-calendario [data-v=elenco]').click()")
+                await asyncio.sleep(0.5)
+                esito["elenco"] = await js("document.querySelectorAll('.elenco-scadenze tr[data-id]').length")
+                esito["proroga"] = await js("!!document.querySelector('#pannello .proroga')")
+                await js("document.querySelector('[data-pannello=impostazioni]').click()")
+                esito["tendina"] = await attendi("!!document.querySelector('select[name=modello_locale]')", 10)
+                await js("gioco.apriAgente({agente: 'raccoglitore'})")
+                await asyncio.sleep(1)
+                esito["vai_a"] = await js("document.querySelector('[data-vai-luogo]')?.innerText || ''")
+                # la risposta dell'Archivio arriva quando nel pannello c'è già altro: nessun errore, nessuna larghezza rimasta
+                await js("gioco.apriArchivio(); document.querySelector('[data-pannello=spesa]').click()")
+                await asyncio.sleep(1.5)
+                esito["largo_rimasto"] = await js("document.querySelector('#pannello').classList.contains('largo')")
                 await cdp("Runtime.evaluate", expression="1")          # raccoglie gli ultimi messaggi
         return errori, esito
     finally:
@@ -227,6 +251,10 @@ def test_gioco_in_modalita_reale_senza_errori_in_console(giro_finito):
     assert sconosciute == []
     assert esito["pronta"], "la pagina non ha finito di caricarsi"
     assert esito["avviso_fascicolo"] is giro_finito          # avviso solo se manca il profilo vero
+    assert esito["archivio"] and esito["chip"] == "da_leggere"
+    assert esito["elenco"] > 0 and esito["proroga"] and esito["tendina"]
+    assert "Archivio" in esito["vai_a"] and "Da caricare a mano" in esito["vai_a"]
+    assert esito["largo_rimasto"] is False
     if giro_finito:
         assert esito["carte_podio"] == {"quante": 3, "sovrapposte": False}
         assert esito["avviso_bacheca"]

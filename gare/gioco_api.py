@@ -172,6 +172,8 @@ def barra(d: dict) -> dict:
 
 # compito 16: il pulsante del pannello di un agente porta al luogo del gioco, non alla vista classica
 LUOGO_DELLA_PAGINA = {"Riepilogo": "bacheca", "Risultati": "podio", "Scadenziario": "calendario"}
+# compito 16: dove porta «Vai a» quando non basta la pagina della vista classica (luogo, filtro dell'Archivio)
+LUOGO_DELL_AGENTE = {"raccoglitore": ("archivio", "a_mano")}
 
 
 def dettaglio_agente(s) -> dict:
@@ -200,7 +202,9 @@ def stato(_request=None, _corpo=None) -> dict:
         "reparti": [r.come_dict() for r in reparti],
         "agenti": [{"chiave": a.chiave, "ufficio": a.ufficio, "nome": a.nome, "funzione": a.funzione,
                     "attivo": a.attivo, "personaggio": a.personaggio, "stato": stati[a.chiave].stato,
-                    "motivo": stati[a.chiave].motivo, "luogo": LUOGO_DELLA_PAGINA.get(a.pagina),
+                    "motivo": stati[a.chiave].motivo,
+                    "luogo": LUOGO_DELL_AGENTE.get(a.chiave, (LUOGO_DELLA_PAGINA.get(a.pagina), None))[0],
+                    "filtro": LUOGO_DELL_AGENTE.get(a.chiave, (None, None))[1],
                     "dettaglio": dettaglio_agente(stati[a.chiave])} for a in AGENTI],
     }
 
@@ -304,6 +308,94 @@ def podio(d: dict) -> dict:
 
 def api_podio_dati(_request=None, _corpo=None) -> dict:
     return podio(_leggi_tutto())
+
+
+# ---------------------------------------------------------------- compito 16 (A1-A4): Archivio, tutte le gare
+
+FILTRI_ARCHIVIO = {"tutte": "Tutte", "passano": "Passano", "da_leggere": "Da leggere", "a_mano": "Da caricare a mano",
+                   "fuori_gara": "Fuori gara", "scadute": "Scadute"}
+GIUDIZI = ("pertinente", "non pertinente", "da valutare", "—")
+PER_PAGINA = 50
+
+
+def criteri_archivio(q: dict) -> tuple[str, dati.Criteri, str, int]:
+    """Dai parametri della richiesta: filtro principale, filtri come Risultati, ricerca libera, pagina. Valori validati."""
+    filtro = q.get("filtro") or "tutte"
+    if filtro not in FILTRI_ARCHIVIO:
+        raise RichiestaNonValida("Filtro non valido")
+    giudizi = [x for x in (q.get("giudizi") or "").split(",") if x]
+    if any(x not in GIUDIZI for x in giudizi):
+        raise RichiestaNonValida("Giudizio non valido")
+    regioni = [x.strip()[:60] for x in (q.get("regioni") or "").split(",") if x.strip()][:30]
+    entro = q.get("entro") or ""
+    if entro not in ("", "7", "14", "30"):
+        raise RichiestaNonValida("Scadenza non valida: 7, 14 o 30 giorni")
+    try:
+        pagina = max(0, min(int(q.get("pagina") or 0), 10_000))
+    except ValueError as e:
+        raise RichiestaNonValida("Pagina non valida") from e
+    criteri = dati.Criteri(solo_passano=False, giudizi=giudizi, regioni=regioni,
+                           entro_giorni=int(entro) if entro else None, nascondi_scadute=False,
+                           nascondi_sede_fuori_zona=q.get("sede") == "1")
+    return filtro, criteri, " ".join(str(q.get("q") or "").split())[:100].casefold(), pagina
+
+
+def archivio(d: dict, filtro: str, criteri: dati.Criteri, cerca: str = "", pagina: int = 0) -> dict:
+    """Tutte le gare con le stesse categorie del Podio (classifica, da leggere, scadute, fuori filtro) e i filtri di
+    Risultati (filtra_gare); in più la ricerca libera su titolo, stazione e numero dell'avviso. 50 per pagina.
+    Con «Tutte» l'ordine è a gruppi (classifica, da leggere, fuori gara); con un filtro singolo, per scadenza."""
+    pd = podio(d)
+    categoria = {}
+    for nome, carte in (("classifica", pd["podio"] + pd["fila"]), ("da_leggere", pd["da_leggere"]),
+                        ("scadute", pd["scadute"]), ("fuori_filtro", pd["fuori_filtro"])):
+        for c in carte:
+            categoria[c["id_procedura"]] = (nome, c)
+    giorno = d["oggi"]
+
+    def nel_filtro(g, filtro: str) -> bool:
+        cat, carta = categoria.get(g.id_procedura, ("fuori_filtro", {}))
+        giorni = g.giorni_mancanti(giorno)
+        return {"tutte": True, "passano": bool(g.passa), "da_leggere": cat == "da_leggere",
+                "a_mano": cat == "da_leggere" and bool(carta.get("raccolta")),
+                "fuori_gara": cat in ("scadute", "fuori_filtro"),
+                "scadute": giorni is not None and giorni < 0}[filtro]
+
+    def trovata(g) -> bool:
+        return not cerca or any(cerca in (x or "").casefold() for x in (g.titolo, g.stazione_appaltante, g.id_fonte))
+
+    scelte = [g for g in dati.filtra_gare(d["gare"], criteri, giorno) if nel_filtro(g, filtro) and trovata(g)]
+    if filtro == "tutte":
+        # prima chi passa nell'ordine del Podio, poi Da leggere (con Da caricare a mano), per ultime Fuori gara e
+        # Scadute; dentro un filtro singolo resta l'ordine per scadenza di filtra_gare (decisione PM 05/12/2026)
+        ordine_podio = {c["id_procedura"]: i for i, c in enumerate(pd["podio"] + pd["fila"])}
+        gruppo = {"classifica": 0, "da_leggere": 1, "fuori_filtro": 2, "scadute": 2}
+        scelte.sort(key=lambda g: (gruppo[categoria.get(g.id_procedura, ("fuori_filtro",))[0]],
+                                   ordine_podio.get(g.id_procedura, 0)))
+    pagina = min(pagina, max(0, (len(scelte) - 1) // PER_PAGINA))
+    righe = []
+    for g in scelte[pagina * PER_PAGINA:(pagina + 1) * PER_PAGINA]:
+        cat, carta = categoria.get(g.id_procedura, ("fuori_filtro", {}))
+        righe.append(_carta(g, d, giorno) | {k: carta[k] for k in ("esito", "esito_nome", "cartello", "raccolta", "motivo")
+                                            if k in carta} | {"categoria": cat})
+    conta = {f: sum(1 for g in d["gare"] if nel_filtro(g, f)) for f in FILTRI_ARCHIVIO}
+    return {"filtro": filtro, "filtri": FILTRI_ARCHIVIO, "conta": conta, "totale": len(scelte), "pagina": pagina,
+            "per_pagina": PER_PAGINA, "righe": righe, "giudizi": list(GIUDIZI),
+            "regioni": sorted({x for g in d["gare"] for x in g.regioni_effettive[0]})}
+
+
+_DATI_ARCHIVIO = {"quando": 0.0, "dati": None}
+SECONDI_ARCHIVIO = 15         # i dati costano ~2 s: i clic sui filtri entro 15 s riusano la stessa lettura
+
+
+def dati_archivio() -> dict:
+    if _DATI_ARCHIVIO["dati"] is None or orologio.monotonic() - _DATI_ARCHIVIO["quando"] > SECONDI_ARCHIVIO:
+        _DATI_ARCHIVIO.update(dati=_leggi_tutto(), quando=orologio.monotonic())
+    return _DATI_ARCHIVIO["dati"]
+
+
+def api_gare_dati(request: Request, _corpo=None) -> dict:
+    filtro, criteri, cerca, pagina = criteri_archivio(dict(request.query_params))
+    return archivio(dati_archivio(), filtro, criteri, cerca, pagina)
 
 
 # ---------------------------------------------------------------- fascicolo (come il dettaglio di Risultati)
@@ -421,6 +513,7 @@ def api_decisione_dati(_request, corpo: dict) -> dict:
         except dec.DecisioneNonValida as e:
             raise RichiestaNonValida(str(e)) from e
         dec.registra(conn, d)
+    _DATI_ARCHIVIO["dati"] = None                  # l'Archivio mostra subito il nuovo timbro
     return {"ok": True, "etichetta": d.etichetta, "chi": d.chi, "messaggio": f"Registrato per {g.id_fonte}: {dec.DECISIONI[scelta]}"}
 
 
@@ -616,6 +709,45 @@ def api_chiave_dati(_request, corpo: dict, verifica=None) -> dict:
     raise RichiestaNonValida("Azione non valida")
 
 
+def percorso_lms() -> Path | None:
+    """Come giro.ps1: lms nel PATH, altrimenti .lmstudio/bin/lms.exe nella cartella dell'utente."""
+    import shutil
+    trovato = shutil.which("lms")
+    if trovato:
+        return Path(trovato)
+    p = Path.home() / ".lmstudio" / "bin" / "lms.exe"
+    return p if p.exists() else None
+
+
+def modelli_locali(esegui=None) -> dict:
+    """Compito 16: i modelli di testo installati in LM Studio (`lms ls --json`), per la tendina delle Impostazioni.
+    Se LM Studio non risponde resta il testo libero, con l'avviso. esegui: per i test (restituisce lo stdout)."""
+    import subprocess
+    if esegui is None:
+        lms = percorso_lms()
+        if lms is None:
+            return {"disponibile": False, "modelli": [], "avviso": "LM Studio non trovato: scrivi il nome del modello a mano."}
+
+        def esegui():
+            return subprocess.run([str(lms), "ls", "--json"], capture_output=True, text=True, timeout=15,
+                                  encoding="utf-8", errors="replace").stdout
+    try:
+        elenco = json.loads(esegui() or "")
+        modelli = sorted({m["modelKey"] for m in elenco if isinstance(m, dict) and m.get("type") == "llm"
+                          and imp_mod.MODELLO_LOCALE_VALIDO.match(str(m.get("modelKey") or ""))})
+    except Exception:                              # json rovinato, timeout, lms che non parte
+        return {"disponibile": False, "modelli": [], "avviso": "LM Studio non risponde: scrivi il nome del modello a mano."}
+    if not modelli:
+        return {"disponibile": False, "modelli": [], "avviso": "Nessun modello di testo installato in LM Studio."}
+    return {"disponibile": True, "modelli": modelli, "avviso": None}
+
+
+def api_modelli_locali_dati(_request=None, _corpo=None) -> dict:
+    if demo.attiva():
+        raise RichiestaNonValida("Nella demo i modelli locali non si cambiano", 403)
+    return modelli_locali()
+
+
 def api_impostazioni_dati(_request, corpo: dict) -> dict:
     if demo.attiva():
         raise RichiestaNonValida("Nella demo le impostazioni non si salvano (la qualità grafica resta in questo browser)",
@@ -722,10 +854,17 @@ def bacheca(d: dict, lampadine: list[dict]) -> dict:
     }
 
 
+def proroghe(d: dict) -> list[dict]:
+    """C4: gare in Partecipo con la scadenza cambiata da una rettifica (avviso rosso in Calendario e Bacheca)."""
+    procedure = {g.id_fonte: g.id_procedura for g in d["gare"]}
+    return [{"testo": p.testo, "id_fonte": p.id_fonte, "titolo": p.titolo, "id_procedura": procedure.get(p.id_fonte)}
+            for p in d.get("proroghe") or []]
+
+
 def calendario(d: dict) -> dict:
     """Le scadenze dello Scadenziario (gare in Partecipo e Da approfondire), con il colore del giorno."""
     giorno = d["oggi"]
-    return {"oggi": giorno.isoformat(), "scadenze": [{
+    return {"oggi": giorno.isoformat(), "proroghe": proroghe(d), "scadenze": [{
         "data": x.data.isoformat(), "ora": x.ora, "tipo": x.tipo, "tipo_nome": scad.TIPI[x.tipo], "id_fonte": x.id_fonte,
         "id_procedura": x.id_procedura, "titolo": x.titolo, "decisione": x.decisione,
         "decisione_nome": dec.DECISIONI.get(x.decisione, x.decisione), "origine": x.origine, "giorni": x.giorni(giorno),
@@ -847,7 +986,8 @@ def api_luoghi_dati(_request=None, _corpo=None) -> dict:
         creati = _creati_bandi(conn, d["gare"])
     giri = None if demo.attiva() else automazione.leggi_ultimi_giri()
     avanzamento = None if demo.attiva() else avvio_manuale.leggi_avanzamento()
-    return {"bacheca": bacheca(d, servizi()), "calendario": calendario(d), "cantiere": cantiere(d),
+    return {"bacheca": bacheca(d, servizi()) | {"proroghe": proroghe(d)}, "calendario": calendario(d),
+            "cantiere": cantiere(d), "archivio": {"totale": len(d["gare"])},
             "eventi": eventi(d, creati, giri=giri, avanzamento=avanzamento)}
 
 
@@ -930,6 +1070,8 @@ api_giro = protetta(api_giro_dati)
 api_avvia_giro = protetta(api_avvia_giro_dati)
 api_stato = protetta(stato)
 api_podio = protetta(api_podio_dati)
+api_gare = protetta(api_gare_dati)
+api_modelli_locali = protetta(api_modelli_locali_dati)
 api_fascicolo = protetta(api_fascicolo_dati)
 api_decisione = protetta(api_decisione_dati)
 api_menu = protetta(api_menu_dati)

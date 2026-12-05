@@ -28,13 +28,15 @@ export const PODIO = daSchermo(0, 12.6);     // vista a tutto schermo (compito 1
 // Fase 3: la Bacheca in piazza, il Calendario davanti allo Scadenziario
 export const BACHECA = daSchermo(-6.6, 8.0);
 export const CALENDARIO = daSchermo(10.9, 5.0);
+// compito 16: l'Archivio, lo schedario all'ingresso della torre Gare (tutte le gare, con filtri e ricerca)
+export const ARCHIVIO = daSchermo(-4.0, 4.2);
 // Cantiere: fino a 4 lotti in fila lungo la strada davanti a sinistra, tra la torre Gare e la strada (x/z del mondo,
 // lotti allineati alle strade). Le distanze le controlla tests/test_gioco.py (nessuna sovrapposizione).
 export const SCALA_LOTTO = 0.8;
 export const LATO_LOTTO = 3.9;
 export const CANTIERE = [[-2.7, 13.8], [-6.6, 13.8], [-10.5, 13.8], [-14.4, 13.8]].map(([x, z]) => new THREE.Vector3(x, 0, z));
 export const CARTELLO_ALTRI = new THREE.Vector3(0.6, 0, 15.6);
-const ZONE_LUOGHI = [[PODIO, 5.4], [BACHECA, 2.2], [CALENDARIO, 2.4], ...CANTIERE.map((p) => [p, 2.7]), [CARTELLO_ALTRI, 1]];
+const ZONE_LUOGHI = [[PODIO, 5.4], [BACHECA, 2.2], [CALENDARIO, 2.4], [ARCHIVIO, 1.3], ...CANTIERE.map((p) => [p, 2.7]), [CARTELLO_ALTRI, 1]];
 export { daSchermo };
 const MASSIMO_PERSONAGGI = 5;
 const DISPOSIZIONE = {

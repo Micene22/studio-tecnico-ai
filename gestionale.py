@@ -31,6 +31,8 @@ app = st.App(
         Route("/gioco", api.pagina_gioco),               # con il token di sessione dentro
         Route("/api/stato", api.api_stato),
         Route("/api/podio", api.api_podio),
+        Route("/api/gare", api.api_gare),
+        Route("/api/modelli_locali", api.api_modelli_locali),
         Route("/api/fascicolo", api.api_fascicolo),
         Route("/api/decisione", api.api_decisione, methods=["POST"]),
         Route("/api/menu", api.api_menu),

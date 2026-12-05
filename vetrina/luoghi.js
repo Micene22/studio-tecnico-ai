@@ -2,7 +2,7 @@
 // Scadenziario, il Cantiere: un lotto per ogni gara in Partecipo. Dati da /api/luoghi (Python), qui solo la resa.
 // Gru, ponteggi, recinzioni e cartelli sono fatti in codice (Kenney non ha un kit da cantiere).
 import * as THREE from "three";
-import { BACHECA, CALENDARIO, CANTIERE, CARTELLO_ALTRI, LATO_LOTTO, SCALA_LOTTO } from "./scena.js";
+import { ARCHIVIO, BACHECA, CALENDARIO, CANTIERE, CARTELLO_ALTRI, LATO_LOTTO, SCALA_LOTTO } from "./scena.js";
 import { cartello } from "./podio.js";
 
 const COLORE_LUCE = { verde: 0x3bd27e, giallo: 0xf2b23c, rosso: 0xf0503c, grigio: 0x9aa0a6 };
@@ -46,17 +46,19 @@ function scritta(x, testo, cx, y, larg, corpo, peso = 500) {   // testo centrato
 }
 
 export class Luoghi {
-  constructor(campus, { apriGara, apriBacheca, apriCalendario, apriCantiere }) {
+  constructor(campus, { apriGara, apriBacheca, apriCalendario, apriCantiere, apriArchivio }) {
     this.c = campus;
     this.apriGara = apriGara;
     this.apriBacheca = apriBacheca;
     this.apriCalendario = apriCalendario;
     this.apriCantiere = apriCantiere;
+    this.apriArchivio = apriArchivio;
     this.lampadine = [];
     this.lotti = [];
     this.luminoso = campus.luminoso;
     this._bacheca();
     this._calendario();
+    this._archivio();
     this.cantiere = new THREE.Group();
     campus.campo.add(this.cantiere);
   }
@@ -70,6 +72,48 @@ export class Luoghi {
     g.position.copy(punto);
     g.rotation.y = Math.PI / 4;
     this.c.campo.add(g);
+  }
+
+  // ---------------------------------------------------------------- Archivio (compito 16): lo schedario della torre Gare
+  _archivio() {
+    const g = new THREE.Group();
+    const metallo = materiale(0x8d99a6, { metalness: 0.35, roughness: 0.55 });
+    const cassetto = materiale(0xa9b4bf, { metalness: 0.3, roughness: 0.5 });
+    const maniglia = materiale(0x3f4a55, { metalness: 0.6, roughness: 0.4 });
+    g.add(blocco(1.1, 1.6, 0.75, metallo, 0, 0.8, 0));
+    for (let i = 0; i < 4; i++) {                         // quattro cassetti con maniglia ed etichetta
+      const y = 0.25 + i * 0.37;
+      g.add(blocco(0.98, 0.32, 0.04, cassetto, 0, y, 0.39));
+      g.add(blocco(0.3, 0.05, 0.05, maniglia, 0, y - 0.05, 0.43));
+      g.add(blocco(0.22, 0.08, 0.02, materiale(0xf4efe2), 0, y + 0.08, 0.42));
+    }
+    const aperto = blocco(0.96, 0.3, 0.55, cassetto, 0, 1.36, 0.62);   // il cassetto in alto è aperto: le cartelline
+    g.add(aperto);
+    ["#f2c94c", "#6fa8dc", "#e06666", "#93c47d", "#f2c94c"].forEach((c, i) =>
+      g.add(blocco(0.86, 0.26, 0.02, materiale(c), 0, 1.5, 0.42 + i * 0.1)));
+    this.insegna = cartello(1.5, 0.42, (x, w, h, n) => {
+      x.fillStyle = "#26313b";
+      x.fillRect(0, 0, w, h);
+      x.fillStyle = "#fff";
+      x.textAlign = "center";
+      x.textBaseline = "middle";
+      scritta(x, "🗄️ Archivio", w / 2, h * 0.36, w - 20, h * 0.36, 700);
+      x.fillStyle = "#c9d3dc";
+      scritta(x, n == null ? "tutte le gare" : `${n} gare`, w / 2, h * 0.76, w - 20, h * 0.26, 500);
+    }, 260);
+    this.insegna.position.set(0, 2.05, 0);
+    g.add(this.insegna);
+    for (const x of [-0.6, 0.6]) g.add(blocco(0.05, 0.5, 0.05, maniglia, x, 1.82, -0.05));
+    this._posaVersoChiGuarda(g, ARCHIVIO);
+    this.gArchivio = g;
+    const dati = { titolo: "Archivio", testo: "Tutte le gare, con filtri e ricerca", colore: "#3d6fb0", oggetto: g,
+      azione: () => this.apriArchivio() };
+    this._cliccabile(this.insegna, dati);
+    for (const m of g.children) if (m !== this.insegna) this._cliccabile(m, dati);
+  }
+
+  aggiornaArchivio(n) {
+    this.insegna.userData.ridisegna(n);
   }
 
   // ---------------------------------------------------------------- Bacheca (sughero con cartellini appuntati)
@@ -366,6 +410,7 @@ export class Luoghi {
     this._lampadine(luoghi.bacheca.servizi);
     this.foglio.userData.ridisegna(luoghi.calendario);
     this._ricostruisciCantiere(luoghi.cantiere.lotti);
+    this.aggiornaArchivio(luoghi.archivio?.totale);
   }
 
   fotogramma(dt, t) {

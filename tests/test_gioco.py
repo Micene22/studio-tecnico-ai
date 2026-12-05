@@ -76,7 +76,7 @@ def test_senza_token_giusto_401(client, token):
             client.headers[api.INTESTAZIONE_TOKEN] = token
         for metodo, percorso in [("GET", "/api/stato"), ("GET", "/api/podio"), ("GET", "/api/menu"),
                                  ("GET", "/api/fascicolo?id=a"), ("GET", "/api/luoghi"), ("GET", "/api/giro"), ("GET", "/api/raccoglitore"), ("POST", "/api/giro/avvia"), ("POST", "/api/decisione"), ("POST", "/api/chiave"),
-                                 ("POST", "/api/impostazioni"), ("GET", "/api/log")]:
+                                 ("POST", "/api/impostazioni"), ("GET", "/api/log"), ("GET", "/api/gare"), ("GET", "/api/modelli_locali")]:
             r = client.request(metodo, percorso, json={} if metodo == "POST" else None)
             assert r.status_code == 401, (metodo, percorso)
             assert "reparti" not in r.text
@@ -447,7 +447,7 @@ def test_luoghi_via_api(client, monkeypatch):
     monkeypatch.setattr(api, "servizi", lambda: [])
     monkeypatch.setattr(api, "_creati_bandi", lambda *_: {})
     r = client.get("/api/luoghi")
-    assert r.status_code == 200 and set(r.json()) == {"bacheca", "calendario", "cantiere", "eventi"}
+    assert r.status_code == 200 and set(r.json()) == {"bacheca", "calendario", "cantiere", "eventi", "archivio"}
     assert r.json()["bacheca"]["ricerca"]["nuovi"] == 12                                 # come la barra e la Home
 
 
@@ -467,7 +467,7 @@ def _costanti_luoghi():
         rf"\[{numero}, {numero}\]", re.search(r"export const CANTIERE = \[(.*?)\]\.map", scena).group(1))]
     edifici = {k: da_schermo(u, v) for k, u, v in re.findall(rf"(\w+): \{{ pos: daSchermo\({numero}, {numero}\)", scena)}
     luoghi_fissi = {k: da_schermo(u, v) for k, u, v in re.findall(
-        rf"export const (PODIO|BACHECA|CALENDARIO) = daSchermo\({numero}, {numero}\)", scena)}
+        rf"export const (PODIO|BACHECA|CALENDARIO|ARCHIVIO) = daSchermo\({numero}, {numero}\)", scena)}
     altri = re.search(rf"CARTELLO_ALTRI = new THREE.Vector3\({numero}, 0, {numero}\)", scena).groups()
     scala = float(re.search(rf"SCALA_LOTTO = {numero};", scena).group(1))
     lato = float(re.search(rf"LATO_LOTTO = {numero};", scena).group(1))
@@ -482,19 +482,26 @@ def test_cantiere_quattro_lotti_senza_sovrapposizioni():
     import math
     c = _costanti_luoghi()
     lotti, lato = c["lotti"], c["lato"] * c["scala"]
-    assert len(lotti) == 4 and len(c["edifici"]) == 5 and len(c["fissi"]) == 3
+    assert len(lotti) == 4 and len(c["edifici"]) == 5 and len(c["fissi"]) == 4
     for i, (x, z) in enumerate(lotti):
         # dentro l'anello stradale (bordo interno della strada) e lontano da edifici, Podio, Bacheca, Calendario
         assert abs(x) + lato / 2 <= c["strada"] and abs(z) + lato / 2 <= c["strada"], (x, z)
         for nome, (ex, ez) in c["edifici"].items():
             assert math.dist((x, z), (ex, ez)) >= lato / 2 * math.sqrt(2) + 3.2, nome   # 3.2: ingombro di un edificio
         assert math.dist((x, z), c["fissi"]["PODIO"]) >= lato / 2 * math.sqrt(2) + 5.4
-        for nome in ("BACHECA", "CALENDARIO"):
+        for nome in ("BACHECA", "CALENDARIO", "ARCHIVIO"):
             assert math.dist((x, z), c["fissi"][nome]) >= lato / 2 * math.sqrt(2) + 1.7, nome
         assert math.dist((x, z), c["altri"]) >= lato / 2 * math.sqrt(2) + 0.7
         for (x2, z2) in lotti[i + 1:]:
             # i recinti non si toccano e la gru (anche con il braccio più lungo, scaglione 4) non arriva all'altra gru
             assert max(abs(x - x2), abs(z - z2)) > lato
             assert math.dist((x + c["gru"][0], z + c["gru"][1]), (x2 + c["gru"][0], z2 + c["gru"][1])) > c["braccio"]
+    # compito 16: lo schedario dell'Archivio sta davanti alla torre Gare, fuori dagli edifici e dagli altri luoghi
+    archivio = c["fissi"]["ARCHIVIO"]
+    for nome, e in c["edifici"].items():
+        assert math.dist(archivio, e) >= 3.2 + 0.8, nome
+    assert math.dist(archivio, c["edifici"]["gare"]) < 5                       # vicino alla sua torre
+    for nome in ("PODIO", "BACHECA", "CALENDARIO"):
+        assert math.dist(archivio, c["fissi"][nome]) >= {"PODIO": 5.4}.get(nome, 2.4) + 1.3, nome
     # la gru sta all'angolo esterno, verso la strada (z positivo)
     assert c["gru"][1] > 0 and abs(c["gru"][0]) > lato / 4

@@ -197,6 +197,9 @@ def test_filtri_della_tabella():
     assert ids(giudizi=["pertinente"]) == ["pert", "italia"]
     assert "scaduta" in ids(giudizi=["pertinente"], nascondi_scadute=False)
     assert ids(entro_giorni=7) == ["pert"]
+    # «entro N giorni» non mostra le scadute nemmeno con «Anche scadute» (decisione PM 05/12/2026)
+    assert "scaduta" not in ids(entro_giorni=7, nascondi_scadute=False, solo_passano=False)
+    assert ids(entro_giorni=7, nascondi_scadute=False) == ["pert"]
     assert "italia" in ids(regioni=["Campania"])  # senza regione indicata resta visibile
     assert "nonpert" not in ids(regioni=["Campania"])
     assert ids()[0] == "pert"  # ordinate per scadenza

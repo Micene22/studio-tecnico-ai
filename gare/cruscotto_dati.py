@@ -211,7 +211,8 @@ def filtra_gare(gare: list[Gara], criteri: Criteri, oggi: date) -> list[Gara]:
             continue
         if criteri.nascondi_scadute and giorni is not None and giorni < 0:
             continue
-        if criteri.entro_giorni is not None and (giorni is None or giorni > criteri.entro_giorni):
+        # «entro N giorni» = da oggi a N giorni: le scadute no, anche con «Anche scadute» (decisione PM 05/12/2026)
+        if criteri.entro_giorni is not None and (giorni is None or giorni < 0 or giorni > criteri.entro_giorni):
             continue
         risultato.append(g)
     return sorted(risultato, key=lambda g: (g.scadenza or date.max, g.id_fonte))

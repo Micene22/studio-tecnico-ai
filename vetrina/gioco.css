@@ -342,3 +342,31 @@ pre.log .errore { color: #ff9b8a; font-weight: 600; }
 .limite .barra.rossa b { background: #f0624d; }
 p.ok { color: #9fe0b5; }
 p.errore { color: #ffb3a6; }
+
+/* ---------------------------------------------------------------- compito 16, blocco 2: Archivio e Calendario a elenco */
+.pannello.largo { width: min(640px, calc(100vw - 110px)); }
+.chip-filtri { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.chip-filtro { border: 1px solid var(--filo); background: rgba(255, 255, 255, 0.06); color: inherit; border-radius: 999px;
+  padding: 4px 11px; font: inherit; font-size: 13px; cursor: pointer; }
+.chip-filtro small { opacity: 0.7; margin-left: 3px; }
+.chip-filtro.scelto { background: var(--oro); color: #2b2014; border-color: var(--oro); font-weight: 700; }
+.cerca-archivio { width: 100%; box-sizing: border-box; margin-bottom: 8px; }
+.filtri-archivio { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; font-size: 13px; }
+.filtri-archivio select { max-width: 100%; min-width: 0; }
+.risultati-archivio .voce { width: 100%; }
+.chip.grigio { --c: #8b939b; }
+.pagine { display: flex; justify-content: space-between; margin-top: 10px; }
+.vista-calendario { display: flex; gap: 6px; align-items: center; margin-bottom: 10px; font-size: 13px; }
+.vista-calendario button { border: 1px solid var(--filo); background: rgba(255, 255, 255, 0.06); color: inherit; border-radius: 8px;
+  padding: 3px 12px; font: inherit; cursor: pointer; }
+.vista-calendario button.scelto { background: var(--oro); color: #2b2014; border-color: var(--oro); font-weight: 700; }
+.vista-calendario label { margin-left: auto; }
+.elenco-scadenze tr[data-id] { cursor: pointer; }
+.elenco-scadenze tr[data-id]:hover td { background: rgba(255, 255, 255, 0.06); }
+.elenco-scadenze tr.passata td { opacity: 0.6; }
+.elenco-scadenze td { font-size: 13px; }
+.errore.proroga { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.elenco-scadenze .q { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 6px; }
+.cerca-archivio, .filtri-archivio select { font: inherit; font-size: 13px; color: var(--chiaro); background: var(--vetro-chiaro);
+  border: 1px solid var(--filo); border-radius: 8px; padding: 6px 9px; }
+.risultati-archivio .voce .titolo { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

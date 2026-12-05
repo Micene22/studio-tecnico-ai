@@ -2,7 +2,7 @@
 // fascicolo e timbro. I dati arrivano da /api (stesse funzioni della vista classica), sempre con il token di sessione.
 import * as THREE from "three";
 import { costruisciLegenda, NOMI_STATO } from "./ripiego.js";
-import { Campus, PODIO, BACHECA, CALENDARIO, CANTIERE, esc } from "./scena.js";
+import { Campus, PODIO, BACHECA, CALENDARIO, CANTIERE, ARCHIVIO, esc } from "./scena.js";
 import { Podio, COLORI_ESITO } from "./podio.js";
 import { Luoghi } from "./luoghi.js";
 
@@ -10,6 +10,11 @@ const TOKEN = document.querySelector('meta[name="token"]').content;
 const CHIAVE_QUALITA = "gestionale.qualita_grafica";    // solo nella demo: lì le impostazioni non si salvano
 const OGNI_MS = 20000;
 const CHIAVE_GIRO_VISTO = "gestionale.giro_visto";     // compito 15: riepilogo di fine giro già chiuso
+// compito 16: Archivio (filtri come /api/gare)
+const NOMI_FILTRO = { tutte: "Tutte", passano: "Passano", da_leggere: "Da leggere", a_mano: "Da caricare a mano",
+  fuori_gara: "Fuori gara", scadute: "Scadute" };
+let vistaCalendario = "mese", anchePassate = false;      // compito 16 (C3): Calendario a mese o a elenco
+const statoArchivio = { filtro: "tutte", q: "", giudizi: "", regioni: "", entro: "", sede: false, pagina: 0 };
 const NOMI_GIRI = { mattina: "del mattino", sera: "della sera", manuale: "manuale (Avvia ora)" };
 // Attenzione: le funzioni chiamate all'avvio (mostraStato e seguenti) girano prima delle righe sotto «avvio»:
 // costanti e variabili che usano vanno dichiarate qui sopra (compito 15, errore «before initialization»).
@@ -58,7 +63,8 @@ await campus.pronta;
 $("#caricamento").remove();
 const podio = new Podio(campus, { apriGara: apriFascicolo, apriElenco });
 const luoghi = new Luoghi(campus, { apriGara: apriFascicolo, apriBacheca: () => apriLuogo("bacheca", apriBacheca),
-  apriCalendario: () => apriLuogo("calendario", apriCalendario), apriCantiere: () => apriLuogo("cantiere", apriCantiere) });
+  apriCalendario: () => apriLuogo("calendario", apriCalendario), apriCantiere: () => apriLuogo("cantiere", apriCantiere),
+  apriArchivio: () => apriLuogo("archivio", () => apriArchivio()) });
 const dopoPodio = campus.dopoFotogramma;
 campus.dopoFotogramma = (dt, t) => {
   dopoPodio?.(dt, t);
@@ -72,7 +78,7 @@ mostraStato(stato);
 await aggiornaPodio();
 await aggiornaLuoghi().catch((e) => avviso(e.message, true));
 setInterval(() => aggiornaTutto().catch(() => {}), OGNI_MS);
-window.gioco = { campus, podio, luoghi, api, apriAgente, apriFascicolo, apriBacheca };       // per il collaudo dalla console
+window.gioco = { campus, podio, luoghi, api, apriAgente, apriFascicolo, apriBacheca, apriArchivio };       // per il collaudo dalla console
 
 async function aggiornaTutto() {
   stato = await api("/api/stato");
@@ -201,6 +207,7 @@ const LUOGHI = {          // striscia di navigazione a sinistra: punto da inquad
   bacheca: () => [BACHECA.clone().setY(1.6), 13],
   calendario: () => [CALENDARIO.clone().setY(1.8), 13],
   cantiere: () => [CANTIERE[0].clone().lerp(CANTIERE[CANTIERE.length - 1], 0.5).setY(1.5), 21],
+  archivio: () => [ARCHIVIO.clone().setY(1.2), 10],
 };
 for (const b of document.querySelectorAll("[data-vai]")) {
   b.addEventListener("click", () => vaiA(b.dataset.vai));
@@ -208,6 +215,7 @@ for (const b of document.querySelectorAll("[data-vai]")) {
 
 async function vaiA(luogo) {
   if (luogo === "campus") return vaiAlCampus();
+  if (luogo === "archivio") return apriLuogo("archivio", () => apriArchivio());   // lo schedario da solo non dice nulla
   chiudiTutto();
   if (campus.dentro) await campus.esci();
   await campus.volaA(...LUOGHI[luogo]());
@@ -302,6 +310,7 @@ function pannello(titolo, html) {
   $("h2", p).textContent = titolo;
   $(".corpo", p).innerHTML = html;
   $("#fascicolo").hidden = true;
+  p.classList.remove("largo");            // un solo #pannello per tutti: la larghezza la sceglie chi lo apre
   p.hidden = false;
   p.classList.remove("entra");
   void p.offsetWidth;
@@ -454,13 +463,15 @@ function pannelloImpostazioni(m) {
         <div class="riga-stato">${pallino(profilo?.colore || "grigio")}<b>Profilo hardware</b> · ${esc(profilo?.testo || "—")}</div>
         <label>Profilo hardware<select name="profilo_hardware" ${demo ? "disabled" : ""}>
           ${Object.entries(i.profili_hardware || {}).map(([k, d]) => `<option value="${esc(k)}" ${i.profilo_hardware === k ? "selected" : ""}>${esc(k)} — ${esc(d)}</option>`).join("")}</select></label>
-        <label>Modello locale<input name="modello_locale" value="${esc(i.modello_locale || "")}" placeholder="es. qwen/qwen3-4b-2507"
+        <label class="campo-modello">Modello locale<input name="modello_locale" value="${esc(i.modello_locale || "")}" placeholder="es. qwen/qwen3-4b-2507"
           spellcheck="false" ${demo ? "disabled" : ""}></label>
-        <p class="tenue piccolo">Il nome come in LM Studio. Valgono da ora per i giri; il .env non si tocca.</p>
+        <p class="tenue piccolo avviso-modelli"></p>
+        <p class="tenue piccolo">Valgono da ora per i giri; il .env non si tocca.</p>
       </fieldset>
       ${demo ? `<p class="tenue">Nella demo si salva solo la qualità grafica, in questo browser.</p>` : ""}
       <button class="primario">Salva</button>
     </form>`);
+  if (!demo) tendinaModelli(p, i.modello_locale || "");
   $("form", p).addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const f = ev.target;
@@ -600,7 +611,117 @@ function apriAgente({ agente }) {
 }
 
 // Compito 16: tutto il dettaglio dell'agente nel gioco (prima rimandava alla vista classica)
-const NOMI_LUOGO = { bacheca: "📌 Bacheca", podio: "🏆 Podio", calendario: "📅 Calendario" };
+const NOMI_LUOGO = { bacheca: "📌 Bacheca", podio: "🏆 Podio", calendario: "📅 Calendario", archivio: "🗄️ Archivio" };
+
+// compito 16: modelli installati in LM Studio (`lms ls`); se non risponde resta il testo libero con l'avviso
+async function tendinaModelli(p, attuale) {
+  const campo = $(".campo-modello input", p), nota = $(".avviso-modelli", p);
+  let m;
+  try {
+    m = await api("/api/modelli_locali");
+  } catch (e) {
+    m = { disponibile: false, avviso: e.message };
+  }
+  if (!campo.isConnected) return;
+  if (!m.disponibile) {
+    nota.textContent = m.avviso || "LM Studio non risponde: scrivi il nome del modello a mano.";
+    nota.classList.add("attenzione");
+    return;
+  }
+  const nomi = attuale && !m.modelli.includes(attuale) ? [attuale, ...m.modelli] : m.modelli;
+  const s = document.createElement("select");
+  s.name = "modello_locale";
+  s.innerHTML = (attuale ? "" : `<option value="">— scegli —</option>`) + nomi.map((n) => `<option value="${esc(n)}" ${n === attuale ? "selected" : ""}>
+    ${esc(n)}${m.modelli.includes(n) ? "" : " (non installato)"}</option>`).join("");
+  campo.replaceWith(s);
+  nota.textContent = `${m.modelli.length} ${m.modelli.length === 1 ? "modello installato" : "modelli installati"} in LM Studio.`;
+}
+
+// ---------------------------------------------------------------- Archivio (compito 16, A1-A4): tutte le gare
+
+function apriArchivio(opzioni = {}) {
+  Object.assign(statoArchivio, { pagina: 0 }, opzioni);
+  const s = statoArchivio;
+  const p = pannello("🗄️ Archivio delle gare", `
+    <div class="chip-filtri"></div>
+    <input type="search" class="cerca-archivio" placeholder="Cerca nel titolo, nella stazione o nel numero dell'avviso"
+      value="${esc(s.q)}" maxlength="100" spellcheck="false">
+    <div class="filtri-archivio">
+      <select data-k="giudizi" title="Giudizio del modello"><option value="">Giudizio: tutti</option></select>
+      <select data-k="regioni" title="Regione"><option value="">Regione: tutte</option></select>
+      <select data-k="entro" title="Scadenza"><option value="">Scadenza: qualsiasi</option>
+        ${[7, 14, 30].map((n) => `<option value="${n}" ${s.entro === String(n) ? "selected" : ""}>entro ${n} giorni</option>`).join("")}</select>
+      <label><input type="checkbox" data-k="sede" ${s.sede ? "checked" : ""}> nascondi sede fuori zona</label>
+    </div>
+    <div class="risultati-archivio"><p class="tenue">Carico…</p></div>`);
+  p.classList.add("largo");
+  let attesa = null;
+  $(".cerca-archivio", p).addEventListener("input", (ev) => {
+    clearTimeout(attesa);
+    attesa = setTimeout(() => { s.q = ev.target.value; s.pagina = 0; caricaArchivio(p); }, 300);
+  });
+  for (const el of p.querySelectorAll(".filtri-archivio [data-k]")) {
+    el.addEventListener("change", () => {
+      s[el.dataset.k] = el.type === "checkbox" ? el.checked : el.value;
+      s.pagina = 0;
+      caricaArchivio(p);
+    });
+  }
+  caricaArchivio(p, true);
+}
+
+async function caricaArchivio(p, prima = false) {
+  const s = statoArchivio;
+  const q = new URLSearchParams({ filtro: s.filtro, q: s.q, giudizi: s.giudizi, regioni: s.regioni, entro: s.entro,
+    sede: s.sede ? "1" : "", pagina: String(s.pagina) });
+  // il pannello è uno solo: se nel frattempo si è aperto altro (o un'altra ricerca), questa risposta non vale più
+  const box = $(".risultati-archivio", p);
+  if (!box) return;
+  const mia = (box.dataset.n = String(Number(box.dataset.n || 0) + 1));
+  let a;
+  try {
+    a = await api(`/api/gare?${q}`);
+  } catch (e) {
+    if (box.isConnected) box.innerHTML = `<p class="errore">${esc(e.message)}</p>`;
+    return;
+  }
+  if (!box.isConnected || box.dataset.n !== mia) return;
+  if (prima) {
+    const g = $("[data-k=giudizi]", p), r = $("[data-k=regioni]", p);
+    g.insertAdjacentHTML("beforeend", a.giudizi.map((x) => `<option ${s.giudizi === x ? "selected" : ""}>${esc(x)}</option>`).join(""));
+    r.insertAdjacentHTML("beforeend", a.regioni.map((x) => `<option ${s.regioni === x ? "selected" : ""}>${esc(x)}</option>`).join(""));
+  }
+  $(".chip-filtri", p).innerHTML = Object.entries(a.filtri).map(([k, nome]) => `<button type="button" class="chip-filtro
+    ${k === a.filtro ? "scelto" : ""}" data-f="${esc(k)}">${esc(nome)} <small>${a.conta[k]}</small></button>`).join("");
+  for (const b of p.querySelectorAll(".chip-filtro")) {
+    b.addEventListener("click", () => { s.filtro = b.dataset.f; s.pagina = 0; caricaArchivio(p); });
+  }
+  s.pagina = a.pagina;
+  const pagine = Math.max(1, Math.ceil(a.totale / a.per_pagina));
+  $(".risultati-archivio", p).innerHTML = `<p class="tenue">${a.totale} ${a.totale === 1 ? "gara" : "gare"}${pagine > 1
+    ? ` · pagina ${a.pagina + 1} di ${pagine}` : ""}</p>
+    ${a.righe.map((c) => voceArchivio(c)).join("") || `<p class="tenue">Nessuna gara con questi filtri.</p>`}
+    ${pagine > 1 ? `<div class="pagine"><button type="button" data-p="-1" ${a.pagina ? "" : "disabled"}>‹ Precedenti</button>
+      <button type="button" data-p="1" ${a.pagina + 1 < pagine ? "" : "disabled"}>Successive ›</button></div>` : ""}`;
+  for (const v of p.querySelectorAll(".risultati-archivio .voce")) v.addEventListener("click", () => apriFascicolo(v.dataset.id));
+  for (const b of p.querySelectorAll("[data-p]")) {
+    b.addEventListener("click", () => { s.pagina += Number(b.dataset.p); caricaArchivio(p); });
+  }
+}
+
+function voceArchivio(c) {
+  const grigia = c.categoria === "fuori_filtro" || c.categoria === "scadute";
+  const stato = c.esito ? `<span class="chip" style="--c:${COLORI_ESITO[c.esito]}">${esc(c.esito_nome)}</span>`
+    : c.cartello ? `<span class="chip grigio">${esc(c.cartello)}</span>`
+      : c.categoria === "fuori_filtro" ? `<span class="chip grigio">fuori filtro</span>`
+        : c.categoria === "scadute" ? `<span class="chip grigio">scaduta</span>` : "";
+  return `<button type="button" class="voce ${grigia ? "grigia" : ""}" data-id="${esc(c.id_procedura)}">
+    <span class="titolo">${esc(c.id_fonte)} · ${esc(c.titolo)}</span>${stato}
+    <span class="dettagli">${esc(c.stazione)} · ${esc(c.regione)} · ${esc(c.importo)} ·
+      ${c.scadenza ? `scade il ${dataIt(c.scadenza)}${c.giorni != null ? ` (${c.giorni} gg)` : ""}` : "scadenza da verificare"} ·
+      modello: ${esc(c.giudizio)}${c.decisione_etichetta ? ` · <b>${esc(c.decisione_etichetta)}</b>` : ""}
+      ${c.motivo ? `<br>scartata: ${esc(c.motivo)}` : ""}${c.raccolta ? `<br>documenti: ${esc(c.raccolta.nome)}${c.raccolta.motivo ? ` — ${esc(c.raccolta.motivo)}` : ""}` : ""}</span></button>`;
+}
 
 function dettaglioAgente(a) {
   const d = a.dettaglio || {};
@@ -616,13 +737,16 @@ function dettaglioAgente(a) {
       : `<p>${esc(d.modello)}</p>`}` : ""}
     ${sp ? `<h3>Spesa API</h3><p>${sp.chiamate} chiamate · ${euro(sp.costo_eur)} in tutto · ${euro(sp.mese_eur)} questo mese<br>
       <span class="tenue">costo equivalente a pagamento (0 € reali col piano gratuito)</span></p>` : ""}
-    ${a.luogo ? `<button type="button" class="primario" data-vai-luogo="${esc(a.luogo)}">Vai a ${esc(NOMI_LUOGO[a.luogo] || a.luogo)}</button>` : ""}
+    ${a.luogo ? `<button type="button" class="primario" data-vai-luogo="${esc(a.luogo)}" data-filtro="${esc(a.filtro || "")}">Vai a
+      ${esc(NOMI_LUOGO[a.luogo] || a.luogo)}${a.filtro ? ` · ${esc(NOMI_FILTRO[a.filtro] || a.filtro)}` : ""}</button>` : ""}
   </div>`;
 }
 
 function collegaPannelloAgente(p) {
   p.querySelector("[data-vai-luogo]")?.addEventListener("click", (ev) => {
-    document.querySelector(`[data-vai=${ev.currentTarget.dataset.vaiLuogo}]`)?.click();
+    const { vaiLuogo, filtro } = ev.currentTarget.dataset;
+    if (vaiLuogo === "archivio") return apriLuogo("archivio", () => apriArchivio({ filtro: filtro || "tutte" }));
+    document.querySelector(`[data-vai=${vaiLuogo}]`)?.click();
   });
   p.querySelector("[data-apri=esecuzione]")?.addEventListener("click", (ev) => {
     ev.preventDefault();
@@ -664,7 +788,8 @@ function apriBacheca() {
   const b = datiLuoghi?.bacheca;
   if (!b) return;
   const r = b.ricerca, d = b.decisioni, sp = b.spesa;
-  const p = pannello("📌 Bacheca", `${stato?.curriculum_esempio ? AVVISO_CV : ""}
+  const p = pannello("📌 Bacheca", `${stato?.curriculum_esempio ? AVVISO_CV : ""}${(b.proroghe || []).map((x) =>
+    `<p class="errore proroga">📅 <b>${esc(x.testo)}</b> · ${esc(x.id_fonte)} – ${esc(x.titolo)}</p>`).join("")}
     <div class="cartellini">
       <button type="button" class="cartellino giallo" data-k="ricerca"><b>Ultima ricerca</b>
         <span>${r ? `${r.nuovi ?? "—"} nuovi · ${r.trovati ?? "—"} trovati` : "nessuna ricerca"}</span></button>
@@ -731,7 +856,25 @@ function apriCalendario(giorno = null) {
       ${l ? "" : "disabled"}>${n}${l ? `<small>${l.length}</small>` : ""}</button>`;
   }
   const scelte = giorno ? per[giorno] || [] : c.scadenze.filter((s) => s.giorni >= 0);
-  const p = pannello("📅 Calendario delle scadenze", `
+  const avvisiProroghe = (c.proroghe || []).map((x) => `<p class="errore proroga">📅 <b>${esc(x.testo)}</b> · ${esc(x.id_fonte)} – ${esc(x.titolo)}
+    ${x.id_procedura ? `<button type="button" class="primario piccolo" data-id="${esc(x.id_procedura)}">Apri</button>` : ""}</p>`).join("");
+  const scelta = `<div class="vista-calendario"><button type="button" data-v="mese" class="${vistaCalendario === "mese" ? "scelto" : ""}">Mese</button>
+    <button type="button" data-v="elenco" class="${vistaCalendario === "elenco" ? "scelto" : ""}">Elenco</button>
+    ${vistaCalendario === "elenco" ? `<label><input type="checkbox" class="passate" ${anchePassate ? "checked" : ""}> anche passate</label>` : ""}</div>`;
+  if (vistaCalendario === "elenco") {
+    const righe = c.scadenze.filter((s) => anchePassate || s.giorni >= 0);
+    const p = pannello("📅 Calendario delle scadenze", `${avvisiProroghe}${scelta}
+      <table class="tabella elenco-scadenze"><tr><th>Data</th><th>Ora</th><th>Giorni</th><th>Tipo</th><th>Gara</th><th>Decisione</th><th>Fonte</th></tr>
+      ${righe.map((s) => `<tr class="${esc(s.urgenza)}" data-id="${esc(s.id_procedura)}" title="${esc(s.titolo)}">
+        <td><i class="q ${esc(s.urgenza)}"></i>${dataIt(s.data)}</td><td>${esc(s.ora || "—")}</td><td>${s.giorni}</td><td>${esc(s.tipo_nome)}</td>
+        <td>${esc(s.id_fonte)}</td><td>${esc(s.decisione_nome)}</td><td>${esc(s.origine)}</td></tr>`).join("")}</table>
+      ${righe.length ? `<p class="tenue piccolo">Clic su una riga per il fascicolo.</p>` : `<p class="tenue">Nessuna scadenza${anchePassate ? "" : " futura"}.</p>`}`);
+    p.classList.add("largo");
+    collegaCalendario(p, giorno);
+    for (const r of p.querySelectorAll("tr[data-id]")) r.addEventListener("click", () => apriFascicolo(r.dataset.id));
+    return;
+  }
+  const p = pannello("📅 Calendario delle scadenze", `${avvisiProroghe}${scelta}
     <div class="mese-nav"><button type="button" data-m="-1">‹</button><b>${MESI_IT[mese - 1]} ${anno}</b><button type="button" data-m="1">›</button></div>
     <div class="griglia-mese">${celle}</div>
     <p class="tenue legenda-mese"><i class="q rossa"></i>sotto i 3 giorni <i class="q ambra"></i>sotto i 7 <i class="q normale"></i>più avanti
@@ -741,13 +884,20 @@ function apriCalendario(giorno = null) {
       <span class="dettagli">${esc(s.id_fonte)} · ${esc(s.titolo)} · ${esc(s.decisione_nome)}${s.giorni >= 0 ? ` · tra ${s.giorni} gg` : ""}</span>
       <button type="button" class="primario piccolo" data-id="${esc(s.id_procedura)}">Apri fascicolo</button></div>`).join("")
       || "<p class='tenue'>Nessuna scadenza.</p>"}`);
+  collegaCalendario(p, giorno);
   for (const b of p.querySelectorAll(".giorno:not([disabled])")) b.addEventListener("click", () => apriCalendario(b.dataset.g));
   for (const b of p.querySelectorAll("[data-m]")) b.addEventListener("click", () => {
     const d = new Date(anno, mese - 1 + Number(b.dataset.m), 1);
     meseCalendario = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
     apriCalendario();
   });
-  for (const b of p.querySelectorAll("[data-id]")) b.addEventListener("click", () => apriFascicolo(b.dataset.id));
+  for (const b of p.querySelectorAll(".voce-scadenza [data-id]")) b.addEventListener("click", () => apriFascicolo(b.dataset.id));
+}
+
+function collegaCalendario(p, giorno) {
+  for (const b of p.querySelectorAll("[data-v]")) b.addEventListener("click", () => { vistaCalendario = b.dataset.v; apriCalendario(giorno); });
+  p.querySelector(".passate")?.addEventListener("change", (ev) => { anchePassate = ev.target.checked; apriCalendario(giorno); });
+  for (const b of p.querySelectorAll(".proroga [data-id]")) b.addEventListener("click", () => apriFascicolo(b.dataset.id));
 }
 
 function apriCantiere() {
