@@ -1,0 +1,4 @@
+{"file": ["giro_20000101_manuale.log", "giro_20000101_mattina.log"], "nome": "giro_20000101_manuale.log",
+ "righe": ["PROVA === Giro manuale (log di prova) ===", "PROVA --- Ricerca TED: codice di uscita 0",
+           "PROVA ERRORE: riga di errore di prova", "PROVA === Fine giro manuale: ok ==="],
+ "errori": [2]}

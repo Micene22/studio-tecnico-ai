@@ -5,7 +5,7 @@ Le query stanno qui; le trasformazioni e i filtri sono funzioni pure, testate se
 """
 import os
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -81,8 +81,9 @@ def stato_chiave(chiave, verificata: bool | None) -> Semaforo:
 def stato_profilo() -> Semaforo:
     from gare.router_llm import PROFILI
 
-    load_dotenv(CARTELLA_PROGETTO / ".env")
-    profilo = os.getenv("PROFILO_HARDWARE", "standard")
+    from gare import impostazioni
+
+    profilo = impostazioni.carica().profilo_hardware
     if profilo not in PROFILI:
         return Semaforo("Profilo hardware", "rosso", f"'{profilo}' non valido (validi: {', '.join(PROFILI)})")
     return Semaforo("Profilo hardware", "verde", f"{profilo}: valutazione rapida in locale, schede via API"
@@ -875,10 +876,15 @@ def leggi_dati_agenti(conn, ora: datetime | None = None) -> DatiAgenti:
 
 # ---------------------------------------------------------------- compito 15: i numeri di un giro finito
 
+MARGINE_OROLOGI = timedelta(minutes=2)       # i giri distano ore: il margine non prende righe di altri giri
+
+
 def numeri_giro(conn, inizio: datetime, fine: datetime) -> dict:
     """Quello che il giro ha fatto tra inizio e fine (ora locale): bandi nuovi della ricerca, raccolte per esito,
     schede fatte o rimaste da fare, spesa delle chiamate API. Le tabelle mancanti contano zero."""
-    da, a = inizio.astimezone(), fine.astimezone()
+    # inizio e fine li scrive giro.ps1 con l'orologio del PC, «creato» e «aggiornato» vengono da quello del database:
+    # un margine copre lo scarto (5/12: scheda registrata 1 s dopo la fine del giro e rimasta fuori dal conteggio)
+    da, a = inizio.astimezone() - MARGINE_OROLOGI, fine.astimezone() + MARGINE_OROLOGI
     esiste = lambda t: conn.execute("SELECT to_regclass(%s)", (t,)).fetchone()[0] is not None
     n = {"bandi_nuovi": 0, "trovati": 0, "raccolte": {}, "schede_fatte": 0, "schede_da_fare": 0, "spesa_eur": 0.0}
     r = conn.execute("SELECT COALESCE(SUM(nuovi), 0), COALESCE(SUM(trovati), 0) FROM esecuzioni"

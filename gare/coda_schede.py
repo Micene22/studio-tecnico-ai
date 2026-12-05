@@ -258,7 +258,7 @@ def main():
                 try:
                     esito = prepara_scheda(
                         archivio, ClientGemini(config, attese=()), elemento["id_fonte"], documenti,
-                        profilo_hardware=os.getenv("PROFILO_HARDWARE", "standard"), tetti=tetti,
+                        profilo_hardware=impostazioni.carica().profilo_hardware, tetti=tetti,
                         prezzo=prezzo_modello(modello), max_token_uscita=config.max_token_uscita
                         + config.budget_ragionamento, una_chiamata=True, qualita=qualita)
                 except (SchedaNonPossibile, ConfigurazioneCosti) as e:

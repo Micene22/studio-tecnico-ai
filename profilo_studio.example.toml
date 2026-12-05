@@ -1,8 +1,12 @@
-# Profilo dello studio: cosa cerca e cosa può fare.
-# Copia in profilo_studio.toml (escluso da git) e adatta.
+# PROFILO DI ESEMPIO, FITTIZIO: l'unico file di esempio del gestionale (compito 16).
+# Finché non c'è profilo_studio.toml (si inserisce dal gioco: 🏢 Studio), vale questo file sia per la ricerca
+# (cosa cerca lo studio) sia per i requisiti (curriculum). Il gioco lo segnala: «Curriculum di esempio».
+# Nomi, committenti e importi sono INVENTATI. Il curriculum è lo stesso dello studio della demo.
+# Il profilo e il curriculum non vanno mai alle API esterne (la sintesi con un profilo vero è disattivata).
 
 nome = "Studio Tecnico Esempio"
 
+# --- Cosa cerca -------------------------------------------------------------
 # Prefissi CPV di interesse (71 = servizi di architettura e ingegneria)
 cpv = ["712", "713", "7124", "7125", "7152", "7153"]
 
@@ -15,3 +19,100 @@ importo_max = 2000000
 
 # Scarta le gare che scadono entro questi giorni (non c'è tempo di prepararle)
 giorni_minimi_scadenza = 10
+
+# --- Fatturato per anno (servizi di ingegneria e architettura, euro) --------
+[fatturato]
+2021 = 410000
+2022 = 465000
+2023 = 520000
+2024 = 590000
+2025 = 640000
+
+# --- Organico ---------------------------------------------------------------
+[organico]
+ingegneri = 4          # di cui 1 strutturista, 1 impiantista, 1 idraulico, 1 civile
+architetti = 2
+geologi = 0            # in genere con consulente esterno
+geometri = 2
+giovani_professionisti = 1   # abilitato da meno di 5 anni
+abilitazioni = [
+  "CSP/CSE D.Lgs. 81/2008 (3 tecnici)",
+  "Prevenzione incendi elenco Ministero dell'Interno (1 tecnico)",
+  "Certificazione BIM Coordinator UNI 11337 (1 tecnico)",
+  "Collaudatore statico (ingegnere iscritto da oltre 10 anni)",
+]
+albi = ["Ordine Ingegneri", "Ordine Architetti", "Collegio Geometri"]
+
+# --- Servizi svolti (ultimi 10 anni) ----------------------------------------
+# id_opera: DM 17/06/2016; importo_lavori: euro; prestazioni: progettazione (PFTE/esecutivo), DL, CSP, CSE, collaudo, verifica
+[[servizi]]
+id_opera = "E.08"     # sanità, istruzione: edifici scolastici
+descrizione = "Adeguamento sismico ed efficientamento della scuola primaria (comune fittizio)"
+committente = "Comune di Esempio Nord"
+anno = 2024
+importo_lavori = 1850000
+prestazioni = ["PFTE", "esecutivo", "CSP"]
+quota = 1.0
+
+[[servizi]]
+id_opera = "S.03"     # strutture in c.a. con verifiche sismiche
+descrizione = "Miglioramento sismico di una caserma (ente fittizio)"
+committente = "Provveditorato fittizio OO.PP."
+anno = 2023
+importo_lavori = 2300000
+prestazioni = ["esecutivo", "DL"]
+quota = 0.6           # mandataria in RTP al 60%
+
+[[servizi]]
+id_opera = "IA.02"    # impianti di riscaldamento, climatizzazione
+descrizione = "Riqualificazione energetica impianti di un plesso universitario"
+committente = "Università degli Studi fittizia"
+anno = 2022
+importo_lavori = 980000
+prestazioni = ["esecutivo", "DL"]
+quota = 1.0
+
+[[servizi]]
+id_opera = "IA.03"    # impianti elettrici e speciali
+descrizione = "Impianti elettrici e fotovoltaico di un edificio pubblico"
+committente = "Comune di Esempio Sud"
+anno = 2021
+importo_lavori = 640000
+prestazioni = ["esecutivo", "CSE"]
+quota = 1.0
+
+[[servizi]]
+id_opera = "E.20"     # interventi su edifici esistenti
+descrizione = "Ristrutturazione e cambio d'uso di un immobile comunale"
+committente = "Comune di Esempio Centro"
+anno = 2025
+importo_lavori = 1250000
+prestazioni = ["PFTE", "esecutivo", "DL", "CSE"]
+quota = 1.0
+
+[[servizi]]
+id_opera = "E.22"     # edifici vincolati, restauro
+descrizione = "Restauro conservativo di un palazzo storico (vincolo)"
+committente = "Segretariato regionale fittizio"
+anno = 2020
+importo_lavori = 1600000
+prestazioni = ["esecutivo"]
+quota = 0.4           # mandante in RTP al 40%
+
+[[servizi]]
+id_opera = "D.04"     # acquedotti e fognature
+descrizione = "Rete fognaria e depuratore di una frazione"
+committente = "Consorzio fittizio di bonifica"
+anno = 2019
+importo_lavori = 2100000
+prestazioni = ["PFTE", "DL"]
+quota = 1.0
+
+[[servizi]]
+id_opera = "V.02"     # strade
+descrizione = "Collaudo di una variante stradale provinciale"
+committente = "Provincia fittizia"
+anno = 2023
+importo_lavori = 3400000
+prestazioni = ["collaudo"]
+quota = 1.0

@@ -68,11 +68,14 @@ class Configurazione:
 
     @classmethod
     def da_env(cls) -> "Configurazione":
+        from gare import impostazioni
+
         load_dotenv(Path(__file__).parent.parent / ".env")
+        imp = impostazioni.carica()
         return cls(
             url=os.getenv("LLM_LOCALE_URL", "http://localhost:1234/v1").rstrip("/"),
-            modello=os.getenv("MODELLO_LOCALE", ""),
-            profilo_hardware=os.getenv("PROFILO_HARDWARE", "standard"),
+            modello=imp.modello_locale,                        # compito 16: impostazioni (poi .env)
+            profilo_hardware=imp.profilo_hardware,
         )
 
 
@@ -141,7 +144,7 @@ class Valutatore:
             return self._esito(stato="da_valutare",
                                errore=f"profilo '{self.config.profilo_hardware}': triage via API non ancora collegato")
         if not self.config.modello:
-            return self._esito(stato="da_valutare", errore="MODELLO_LOCALE vuoto in .env")
+            return self._esito(stato="da_valutare", errore="modello locale non impostato (⚙️ Impostazioni)")
         inizio = time.perf_counter()
         errore = None
         for tentativo in (1, 2):

@@ -265,6 +265,31 @@ def test_numeri_del_giro_dalla_finestra_del_giro():
                                          "Schede fatte: 1 · rimaste da fare: 1", "Spesa del giro: 0,12 €"]
 
 
+def test_numeri_del_giro_con_lo_scarto_degli_orologi():
+    """Giro manuale del 5/12 (16:40:32-16:45:13 sul PC): la seconda scheda il database la registra 1 s dopo la fine
+    del giro. Con il margine si contano tutte e due; la gara solo messa in coda non è una raccolta (test_raccoglitore)."""
+    from datetime import datetime, timedelta
+
+    from gare import cruscotto_dati as dati
+
+    inizio, fine = datetime(2000, 1, 1, 16, 40, 32).astimezone(), datetime(2000, 1, 1, 16, 45, 13).astimezone()
+    schede = [fine - timedelta(minutes=2), fine + timedelta(seconds=1, milliseconds=180)]   # orari di PROVA
+
+    class C:
+        def execute(self, sql, p=None):
+            if "to_regclass" in sql:
+                r = ("x",)
+            elif "FROM schede_gara" in sql:
+                r = (sum(p[0] <= s <= p[1] for s in schede), 0)
+            else:
+                r = (0, 0)
+            return type("R", (), {"fetchone": lambda s: r, "fetchall": lambda s: []})()
+
+    n = dati.numeri_giro(C(), inizio, fine)
+    assert n["schede_fatte"] == 2
+    assert dati.MARGINE_OROLOGI <= timedelta(minutes=5)                             # mai righe di un altro giro
+
+
 def test_riquadro_fine_giro_nella_vista_classica():
     from streamlit.testing.v1 import AppTest
 

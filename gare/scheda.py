@@ -448,7 +448,7 @@ def main():
             archivio = ArchivioSchede(conn)
             esito = prepara_scheda(
                 archivio, nuovo_client(), a.id_fonte, documenti,
-                profilo_hardware=os.getenv("PROFILO_HARDWARE", "standard"), tetti=tetti, prezzo=prezzo, max_token_uscita=config.max_token_uscita + config.budget_ragionamento,
+                profilo_hardware=impostazioni.carica().profilo_hardware, tetti=tetti, prezzo=prezzo, max_token_uscita=config.max_token_uscita + config.budget_ragionamento,
                 forza=a.forza, una_chiamata=a.una_chiamata)
             titolo = archivio.titolo_bando(esito.bando_id)
     except (DocumentoNonLeggibile, SchedaNonPossibile, ConfigurazioneCosti, DatabaseNonDisponibile, ValueError) as e:

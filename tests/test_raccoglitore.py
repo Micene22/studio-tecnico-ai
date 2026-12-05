@@ -634,6 +634,8 @@ def test_gara_raccolta_senza_coda_va_in_coda_al_giro_dopo(tmp_path):
     assert sum("INSERT INTO documenti" in s for s in testi) == 1               # solo il disciplinare, non «altro»
     assert any("INSERT INTO coda_schede" in s for s in testi)
     assert any("UPDATE raccolte SET coda_id" in s and p[1] == 7 for s, p in conn.sql)
+    # 5/12: la sola messa in coda non è una raccolta del giro (il riquadro di fine giro conta da «aggiornato»)
+    assert not any("UPDATE raccolte" in s and "aggiornato" in s for s in testi)
     sql = archivio._SQL_SENZA_CODA
     assert "schede_gara" in sql and "'scarto'" in sql and "scadenza >=" in sql and "FROM documenti" in sql
 

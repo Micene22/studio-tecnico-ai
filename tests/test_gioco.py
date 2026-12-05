@@ -76,7 +76,7 @@ def test_senza_token_giusto_401(client, token):
             client.headers[api.INTESTAZIONE_TOKEN] = token
         for metodo, percorso in [("GET", "/api/stato"), ("GET", "/api/podio"), ("GET", "/api/menu"),
                                  ("GET", "/api/fascicolo?id=a"), ("GET", "/api/luoghi"), ("GET", "/api/giro"), ("GET", "/api/raccoglitore"), ("POST", "/api/giro/avvia"), ("POST", "/api/decisione"), ("POST", "/api/chiave"),
-                                 ("POST", "/api/impostazioni")]:
+                                 ("POST", "/api/impostazioni"), ("GET", "/api/log")]:
             r = client.request(metodo, percorso, json={} if metodo == "POST" else None)
             assert r.status_code == 401, (metodo, percorso)
             assert "reparti" not in r.text

@@ -60,6 +60,16 @@ function Leggi-Env([string]$chiave) {
     return $null
 }
 
+function Leggi-Impostazione([string]$chiave) {
+    # .cruscotto\impostazioni.json, scritto dal gestionale (⚙️ Impostazioni): vale prima del .env
+    $file = Join-Path $Radice '.cruscotto\impostazioni.json'
+    if (-not (Test-Path $file)) { return $null }
+    try { $imp = Get-Content $file -Raw -Encoding utf8 | ConvertFrom-Json } catch { return $null }
+    $valore = $imp.$chiave
+    if ($valore) { return "$valore".Trim() }
+    return $null
+}
+
 function Modello-Caricato([string]$elenco, [string]$modello) {
     # compito 15: `lms ps --json` dice i modelli già in memoria. Se c'è già (anche come "<modello>:2"), si riusa:
     # un secondo `lms load` ne caricherebbe un'altra copia (altri GB di memoria video).
@@ -101,7 +111,8 @@ try {
         # LM Studio: server e modello. Se non parte, si va avanti lo stesso.
         $lms = (Get-Command lms -ErrorAction SilentlyContinue).Source
         if (-not $lms) { $lms = Join-Path $env:USERPROFILE '.lmstudio\bin\lms.exe' }
-        $modello = Leggi-Env 'MODELLO_LOCALE'
+        $modello = Leggi-Impostazione 'modello_locale'          # compito 16: prima il gioco (⚙️), poi il .env
+        if (-not $modello) { $modello = Leggi-Env 'MODELLO_LOCALE' }
         if (Test-Path $lms) {
             Scrivi "--- LM Studio: avvio del server e caricamento di $modello"
             & $lms server start 2>&1 | ForEach-Object { "$_" } | Out-File -FilePath $Log -Append -Encoding utf8

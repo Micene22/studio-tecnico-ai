@@ -20,19 +20,48 @@ from gare.requisiti import DA_VERIFICARE, NON_SODDISFATTO, SODDISFATTO, EsitoLot
 from gare.scheda_gara import SchedaGara
 
 CARTELLA_PROGETTO = Path(__file__).parent.parent
+PROFILO_ESEMPIO = CARTELLA_PROGETTO / "profilo_studio.example.toml"      # unico file di esempio (compito 16)
 from gare.scheda import VERSIONI_CON_LOTTI  # noqa: E402
 SEGNI = {SODDISFATTO: "🟢", NON_SODDISFATTO: "🔴", DA_VERIFICARE: "🟡"}
 
 
 def profilo_predefinito() -> Path:
-    """Il profilo vero dello studio se ha il curriculum, altrimenti quello fittizio per la demo."""
+    """Il curriculum per i requisiti: demo → studio della demo; profilo_studio.toml valido (con il curriculum) → quello;
+    altrimenti l'unico file di esempio, profilo_studio.example.toml (lo stesso che vale per la ricerca)."""
     from gare import demo
-    if demo.attiva() or not (CARTELLA_COLLAUDO / "profilo_demo_studio.toml").exists():
+    if demo.attiva():
         return demo.PROFILO_DEMO
     vero = CARTELLA_PROGETTO / "profilo_studio.toml"
-    if vero.exists() and "[[servizi]]" in vero.read_text(encoding="utf-8"):
-        return vero
-    return CARTELLA_COLLAUDO / "profilo_demo_studio.toml"
+    return vero if errore_profilo(vero) is None else PROFILO_ESEMPIO
+
+
+def errore_profilo(percorso: Path) -> str | None:
+    """None se il file è un profilo completo (ricerca e curriculum con almeno un servizio), altrimenti il perché."""
+    from gare.curriculum import Curriculum
+    from gare.modelli import ProfiloStudio
+    if not percorso.exists():
+        return "il profilo dello studio non è ancora stato inserito"
+    try:
+        ProfiloStudio.da_file(percorso)
+        cv = Curriculum.da_file(percorso)
+    except Exception as e:                       # toml rovinato o campi non validi
+        return f"profilo non valido: {str(e)[:200]}"
+    if not cv.servizi:
+        return "il profilo non ha ancora il curriculum (servizi svolti)"
+    return None
+
+
+def curriculum_di_esempio() -> bool:
+    """Compito 16: gli esiti dei requisiti vengono dal curriculum fittizio (avviso fisso in Bacheca e nel fascicolo)."""
+    from gare import demo
+    return not demo.attiva() and profilo_predefinito() == PROFILO_ESEMPIO
+
+
+def profilo_fittizio(percorso: Path) -> bool:
+    """Curriculum inventato (demo o esempio): solo questi possono andare alle API (sintesi)."""
+    from gare import demo
+    fittizi = {demo.PROFILO_DEMO.resolve(), PROFILO_ESEMPIO.resolve(), (CARTELLA_COLLAUDO / "profilo_demo_studio.toml").resolve()}
+    return Path(percorso).resolve() in fittizi
 
 
 def impronta_file(percorso: Path) -> str:
@@ -133,7 +162,10 @@ def fai_sintesi(conn, archivio, args, titolo, esiti, scheda_id, percorso, bando_
     from gare.router_llm import Compito, Dove, scegli
     from gare.sintesi import VERSIONE_PROMPT, EsitoSintesi, scrivi_sintesi
 
-    if scegli(Compito.SINTESI, os.getenv("PROFILO_HARDWARE", "standard")) != Dove.API:
+    if not profilo_fittizio(percorso):     # compito 16: il curriculum vero non va mai alle API esterne
+        return EsitoSintesi("errore", errore="sintesi disattivata con il profilo vero dello studio: manderebbe a Gemini "
+                                             "dati del curriculum (fatturato, servizi). Decisione in attesa.")
+    if scegli(Compito.SINTESI, impostazioni.carica().profilo_hardware) != Dove.API:
         return EsitoSintesi("errore", errore="la sintesi in locale non è supportata con questo profilo hardware")
     try:
         config = ConfigGemini.da_env()

@@ -47,6 +47,18 @@ function testoTabellone(x, w, h, titolo, numero, sotto, tinta, spento) {
   x.fillText(sotto, w / 2, h * 0.82);
 }
 
+const LARGHEZZA_CARTA = 178, DISTANZA_CARTE = 12;    // px, come .carta-podio in gioco.css
+
+// Cartellini sullo schermo senza sovrapposizioni (5/12, podio con 3 gare vere): da lontano i gradini sono più vicini
+// delle carte, quindi argento e bronzo si spostano di lato rispetto all'oro, almeno di una carta più lo spazio.
+export function distanzia(pos, passo) {
+  const oro = pos[1];
+  if (!oro) return pos;
+  if (pos[2]) pos[2].x = Math.min(pos[2].x, oro.x - passo);
+  if (pos[3]) pos[3].x = Math.max(pos[3].x, oro.x + passo);
+  return pos;
+}
+
 export class Podio {
   constructor(campus, { apriGara, apriElenco }) {
     this.c = campus;
@@ -206,15 +218,24 @@ export class Podio {
     if (nascosto) return;
     const w = this.c.tela.clientWidth, h = this.c.tela.clientHeight;
     const vicino = this.c.camera.position.distanceTo(this.gruppo.position);
-    const scala = Math.max(0.55, Math.min(1.1, 26 / vicino));
+    // tre carte affiancate devono stare nella finestra: se serve si rimpiccioliscono (sempre leggibili, minimo 0.55)
+    const scala = Math.max(0.55, Math.min(1.1, 26 / vicino, (w - 24) / (3 * (LARGHEZZA_CARTA + DISTANZA_CARTE))));
+    const pos = {};
     for (const s of GRADINI) {
       const gr = this.gradini[s.posto];
       if (!gr.el) continue;
       const p = new THREE.Vector3(s.x, 0.2 + s.alto + 1.35, 0).applyMatrix4(this.gruppo.matrixWorld).project(this.c.camera);
-      const dietro = p.z > 1;
-      gr.el.style.display = dietro ? "none" : "";
-      gr.el.style.left = `${((p.x + 1) / 2) * w}px`;
-      gr.el.style.top = `${((1 - p.y) / 2) * h}px`;
+      pos[s.posto] = { x: ((p.x + 1) / 2) * w, y: ((1 - p.y) / 2) * h, dietro: p.z > 1 };
+    }
+    distanzia(pos, (LARGHEZZA_CARTA + DISTANZA_CARTE) * scala);
+    for (const s of GRADINI) {
+      const gr = this.gradini[s.posto];
+      if (!gr.el) continue;
+      const q = pos[s.posto];
+      gr.el.style.display = q.dietro ? "none" : "";
+      gr.el.style.left = `${q.x}px`;
+      gr.el.style.top = `${q.y}px`;
+      gr.el.style.zIndex = String(4 - s.posto);          // il 1° sempre sopra
       gr.el.style.transform = `translate(-50%, -100%) scale(${scala})`;
     }
   }

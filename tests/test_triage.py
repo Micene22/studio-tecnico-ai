@@ -123,7 +123,7 @@ def test_profilo_senza_modello_locale_resta_da_valutare():
 
 def test_modello_non_configurato():
     esito = LLMFinto(risposta_llm(NON_PERTINENTE)).valutatore(modello="").valuta(SORVEGLIANZA)
-    assert esito.stato == "da_valutare" and "MODELLO_LOCALE" in esito.errore
+    assert esito.stato == "da_valutare" and "modello locale non impostato" in esito.errore
 
 
 # ---------------------------------------------------------------- niente doppie valutazioni

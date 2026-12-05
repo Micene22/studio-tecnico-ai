@@ -6,6 +6,7 @@ Niente segreti qui: la chiave API sta in .cruscotto/segreti.json e la gestisce s
 """
 import json
 import os
+import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -27,6 +28,8 @@ class Impostazioni:
     cambio_usd_eur: float = CAMBIO_PREDEFINITO
     modello_gemini: str | None = None   # scelto dal cruscotto; se manca vale GEMINI_MODEL del .env
     qualita_grafica: str = "alta"       # vista 3D: "alta" | "bassa"
+    profilo_hardware: str = "standard"  # compito 16: dal gioco (prima solo PROFILO_HARDWARE del .env)
+    modello_locale: str = ""            # compito 16: modello di LM Studio (prima solo MODELLO_LOCALE del .env)
     origini: dict[str, str] = field(default_factory=dict)  # campo -> 'impostazioni' | '.env' | 'predefinito'
 
     @property
@@ -62,6 +65,8 @@ def carica(file: Path | None = None) -> Impostazioni:
         "tetto_mese_eur": _numero(os.getenv("SPESA_API_MENSILE_MAX_EUR")),
         "cambio_usd_eur": _numero(os.getenv("CAMBIO_USD_EUR")),
         "modello_gemini": os.getenv("GEMINI_MODEL", "").strip() or None,
+        "profilo_hardware": os.getenv("PROFILO_HARDWARE", "").strip() or None,
+        "modello_locale": os.getenv("MODELLO_LOCALE", "").strip() or None,
         "piano": ("pagamento" if os.getenv("GEMINI_PIANO_PAGAMENTO", "").strip().lower() in {"true", "1", "si", "sì"}
                   else None),
     }
@@ -87,12 +92,36 @@ def carica(file: Path | None = None) -> Impostazioni:
             origini[nome] = "predefinito"
     if dal_file.get("qualita_grafica") in QUALITA_GRAFICA:
         imp.qualita_grafica = dal_file["qualita_grafica"]
+    for nome in ("profilo_hardware", "modello_locale"):     # file -> .env -> predefinito
+        valore = str(dal_file.get(nome) or "").strip()
+        if nome == "profilo_hardware" and valore and valore not in profili_hardware():
+            valore = ""                                      # valore rovinato nel file: vale il .env
+        if valore:
+            setattr(imp, nome, valore)
+            origini[nome] = "impostazioni"
+        elif dal_env.get(nome):
+            setattr(imp, nome, dal_env[nome])
+            origini[nome] = ".env"
+        else:
+            origini[nome] = "predefinito"
     imp.origini = origini
     return imp
 
 
+def profili_hardware() -> tuple[str, ...]:
+    from gare.router_llm import PROFILI
+    return tuple(PROFILI)
+
+
+MODELLO_LOCALE_VALIDO = re.compile(r"^[\w][\w.\-/:@]{0,120}$")
+
+
 def salva(imp: Impostazioni, file: Path | None = None) -> None:
     file = file or FILE_IMPOSTAZIONI
+    if imp.profilo_hardware not in profili_hardware():
+        raise ValueError(f"profilo hardware non valido: {imp.profilo_hardware} (validi: {', '.join(profili_hardware())})")
+    if imp.modello_locale and not MODELLO_LOCALE_VALIDO.match(imp.modello_locale):
+        raise ValueError("nome del modello locale non valido (es. qwen/qwen3-4b-2507)")
     if imp.piano not in PIANI:
         raise ValueError(f"piano non valido: {imp.piano}")
     if imp.qualita_grafica not in QUALITA_GRAFICA:
@@ -106,5 +135,8 @@ def salva(imp: Impostazioni, file: Path | None = None) -> None:
     dati = {k: v for k, v in asdict(imp).items() if k != "origini"}
     if not dati.get("modello_gemini"):
         dati.pop("modello_gemini", None)  # nessuna scelta: vale GEMINI_MODEL del .env
+    for nome in ("profilo_hardware", "modello_locale"):     # salvati solo se scelti qui (non si copia il .env)
+        if imp.origini.get(nome) in (".env", "predefinito"):
+            dati.pop(nome, None)
     file.parent.mkdir(exist_ok=True)
     file.write_text(json.dumps(dati, indent=2, ensure_ascii=False), encoding="utf-8")

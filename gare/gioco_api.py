@@ -10,8 +10,10 @@ Protezioni (obbligatorie, ognuna col suo test in tests/test_gioco.py):
 - chiave API solo in scrittura: l'API dice al massimo "impostata sì/no" e le ultime 4 cifre.
 """
 import json
+import re
 import secrets
 import time as orologio
+from pathlib import Path
 from dataclasses import replace
 from datetime import date, datetime, time
 from functools import wraps
@@ -168,6 +170,18 @@ def barra(d: dict) -> dict:
     }
 
 
+# compito 16: il pulsante del pannello di un agente porta al luogo del gioco, non alla vista classica
+LUOGO_DELLA_PAGINA = {"Riepilogo": "bacheca", "Risultati": "podio", "Scadenziario": "calendario"}
+
+
+def dettaglio_agente(s) -> dict:
+    """Il pannello completo dell'agente (come quello della vista classica): ultimo lavoro, errori, modello, spesa."""
+    return {"ultimo_lavoro": s.ultimo_lavoro, "quando": s.quando.isoformat() if s.quando else None, "esito": s.esito,
+            "errori": list(s.errori), "modello": s.modello, "ridotta": s.ridotta,
+            "spesa": None if s.spesa is None else {k: float(v) if isinstance(v, (int, float)) and k != "chiamate" else v
+                                                     for k, v in s.spesa.items()}}
+
+
 def stato(_request=None, _corpo=None) -> dict:
     d = _leggi_tutto()
     vivi = _vivi()
@@ -180,16 +194,24 @@ def stato(_request=None, _corpo=None) -> dict:
     return {
         "oggi": d["oggi"].isoformat(), "demo": demo.attiva(), "studio": profilo.nome,
         "qualita_grafica": imp_mod.carica().qualita_grafica,
+        "curriculum_esempio": curriculum_esempio(),
         "barra": barra(d),
         "giro": stato_giro(),
         "reparti": [r.come_dict() for r in reparti],
         "agenti": [{"chiave": a.chiave, "ufficio": a.ufficio, "nome": a.nome, "funzione": a.funzione,
                     "attivo": a.attivo, "personaggio": a.personaggio, "stato": stati[a.chiave].stato,
-                    "motivo": stati[a.chiave].motivo} for a in AGENTI],
+                    "motivo": stati[a.chiave].motivo, "luogo": LUOGO_DELLA_PAGINA.get(a.pagina),
+                    "dettaglio": dettaglio_agente(stati[a.chiave])} for a in AGENTI],
     }
 
 
 # ---------------------------------------------------------------- podio
+
+def curriculum_esempio() -> bool:
+    """Compito 16: esiti calcolati sul curriculum fittizio (manca un profilo_studio.toml valido) → avviso fisso."""
+    from gare.valuta_requisiti import curriculum_di_esempio
+    return curriculum_di_esempio()
+
 
 def esiti_gara(dati_scheda: dict | None, giorno: date):
     """Esiti per lotto della scheda (stesso confronto del riquadro «Requisiti dello studio»), None se non calcolabili."""
@@ -382,7 +404,8 @@ def api_fascicolo_dati(request: Request, _corpo=None) -> dict:
         versioni = dati.leggi_versioni(conn, id_procedura)
         raccolta = next((r for r in dati.leggi_dati_agenti(conn).raccolte if r["bando_id"] == g.id), None)
     profilo, _ = dati.carica_profilo()
-    return fascicolo(g, schede.get(id_procedura), storico, versioni, oggi(), profilo, raccolta)
+    return fascicolo(g, schede.get(id_procedura), storico, versioni, oggi(), profilo, raccolta) | {
+        "curriculum_esempio": curriculum_esempio()}
 
 
 def api_decisione_dati(_request, corpo: dict) -> dict:
@@ -490,24 +513,52 @@ def stato_chiave() -> dict:
             "origine": c.origine if c else None}
 
 
+DESCRIZIONE_PROFILI = {
+    "solo_api": "tutto con le API (nessun modello locale)",
+    "base": "PC senza GPU: valutazione rapida in locale, schede via API",
+    "standard": "GPU da 12-16 GB: valutazione rapida in locale, schede via API",
+    "dati_in_casa": "tutto in locale (niente API)",
+}
+
+
+def limiti_piano_gratuito(conn, imp, ora: datetime | None = None) -> dict | None:
+    """Compito 16: i limiti del piano gratuito del modello scelto (come nel Riepilogo della vista classica)."""
+    from gare.costi import FUSO
+
+    if imp.piano != "gratuito" or not imp.modello_gemini:
+        return None
+    lim = dati.limiti_gratuiti(imp.modello_gemini)
+    uso = dati.leggi_uso_modello(conn, imp.modello_gemini)
+    return {"modello": imp.modello_gemini, "non_disponibile": lim.non_disponibile, "verificato": lim.verificato,
+            "google_429": dati.limite_google_recente(uso, ora or datetime.now(FUSO)),
+            "contatori": [{"nome": k.nome, "usato": k.usato, "limite": k.limite, "quota": k.quota, "stato": k.stato}
+                          for k in dati.contatori_limiti(uso, lim)]}
+
+
 def api_menu_dati(_request=None, _corpo=None) -> dict:
     imp = imp_mod.carica()
     with db.connetti() as conn:
         spesa = dati.leggi_spesa(conn, imp)
         totale_demo = dati.leggi_totale_chiamate(conn) if demo.attiva() else None
+        limiti = None if demo.attiva() else limiti_piano_gratuito(conn, imp)
     servizi = [dati.stato_database(db.connetti), dati.stato_profilo()]
     p = automazione.leggi_stato_pianificatore()
     giri = {} if demo.attiva() else automazione.leggi_ultimi_giri()
     return {
         "demo": demo.attiva(), "info_demo": demo.BANNER if demo.attiva() else None,
         "chiave": stato_chiave(),
+        "modello": None if demo.attiva() else {
+            "attuale": imp.modello_gemini, "descrizione": dati.descrivi_prezzo(imp.modello_gemini) if imp.modello_gemini else "",
+            "da": imp.origini.get("modello_gemini")},
         "spesa": None if spesa is None else {
             "piano": spesa.piano, "periodi": {k: round(v, 4) for k, v in spesa.spese_eur.items()},
             "tetti": spesa.tetti, "stati": {k: spesa.stato(k) for k in spesa.spese_eur},
-            "uso_oggi": spesa.uso_giorno, "totale_demo": totale_demo},
+            "uso_oggi": spesa.uso_giorno, "totale_demo": totale_demo, "limiti": limiti},
         "impostazioni": {"piano": imp.piano, "tetto_giorno_eur": imp.tetto_giorno_eur,
                          "tetto_settimana_eur": imp.tetto_settimana_eur, "tetto_mese_eur": imp.tetto_mese_eur,
-                         "cambio_usd_eur": imp.cambio_usd_eur, "qualita_grafica": imp.qualita_grafica},
+                         "cambio_usd_eur": imp.cambio_usd_eur, "qualita_grafica": imp.qualita_grafica,
+                         "profilo_hardware": imp.profilo_hardware, "modello_locale": imp.modello_locale,
+                         "profili_hardware": DESCRIZIONE_PROFILI},
         "servizi": [{"nome": s.nome, "colore": s.colore, "testo": s.frase} for s in servizi],
         "esecuzione": {"spenta": demo.attiva(), "attivo": p.attivo, "in_corso": p.in_corso, "prossimo": p.prossimo,
                        "prossimo_alle": p.prossimo_alle.isoformat() if p.prossimo_alle else None,
@@ -518,14 +569,51 @@ def api_menu_dati(_request=None, _corpo=None) -> dict:
     }
 
 
-def api_chiave_dati(_request, corpo: dict) -> dict:
+_MODELLI_DELLA_CHIAVE: dict[str, list[str]] = {}       # maschera della chiave -> modelli adatti (ultima verifica)
+
+
+def _modelli_descritti(modelli: list[str], piano: str) -> list[dict]:
+    return [{"nome": m, "descrizione": dati.descrivi_prezzo(m),
+             "non_disponibile": piano == "gratuito" and dati.limiti_gratuiti(m).non_disponibile} for m in modelli]
+
+
+def api_chiave_dati(_request, corpo: dict, verifica=None) -> dict:
+    """Compito 16: salva (predefinita), verifica, elimina (con conferma), modello (scelto fra quelli verificati)."""
     if demo.attiva():
         raise RichiestaNonValida("Nella demo le chiavi API sono disattivate", 403)
-    try:
-        segreti.salva_chiave(str(corpo.get("chiave") or ""))
-    except segreti.ChiaveNonValida as e:
-        raise RichiestaNonValida(str(e)) from e
-    return stato_chiave()
+    azione = corpo.get("azione") or "salva"
+    if azione == "salva":
+        try:
+            segreti.salva_chiave(str(corpo.get("chiave") or ""))
+        except segreti.ChiaveNonValida as e:
+            raise RichiestaNonValida(str(e)) from e
+        return stato_chiave()
+    chiave = segreti.leggi_chiave()
+    if chiave is None:
+        raise RichiestaNonValida("Nessuna chiave salvata")
+    maschera = segreti.maschera(chiave.valore)
+    imp = imp_mod.carica()
+    if azione == "verifica":                    # una chiamata a Google (elenco dei modelli): gratuita
+        ok, messaggio, modelli = (verifica or segreti.verifica_gemini)(chiave.valore)
+        adatti = dati.modelli_per_scheda(modelli) if ok else []
+        _MODELLI_DELLA_CHIAVE[maschera] = adatti
+        return stato_chiave() | {"verifica": {"ok": ok, "messaggio": messaggio,
+                                              "modelli": _modelli_descritti(adatti, imp.piano)}}
+    if azione == "elimina":
+        if corpo.get("conferma") is not True:
+            raise RichiestaNonValida("Serve la conferma per eliminare la chiave")
+        if chiave.origine != "file":
+            raise RichiestaNonValida("La chiave viene da una variabile d'ambiente: qui si elimina solo quella del file")
+        segreti.elimina_chiave("gemini")
+        _MODELLI_DELLA_CHIAVE.pop(maschera, None)
+        return stato_chiave()
+    if azione == "modello":
+        scelto = str(corpo.get("modello") or "")
+        if scelto not in _MODELLI_DELLA_CHIAVE.get(maschera, []):
+            raise RichiestaNonValida("Modello non nell'elenco della chiave: premi prima «Verifica»")
+        imp_mod.salva(replace(imp, modello_gemini=scelto))
+        return stato_chiave() | {"modello": scelto}
+    raise RichiestaNonValida("Azione non valida")
 
 
 def api_impostazioni_dati(_request, corpo: dict) -> dict:
@@ -546,9 +634,14 @@ def api_impostazioni_dati(_request, corpo: dict) -> dict:
     for nome in ("piano", "qualita_grafica"):
         if nome in corpo:
             campi[nome] = str(corpo[nome])
+    origini = dict(attuali.origini)
+    for nome in ("profilo_hardware", "modello_locale"):        # compito 16: dal gioco, non più dal .env
+        if nome in corpo and str(corpo[nome] or "").strip() != getattr(attuali, nome):
+            campi[nome] = str(corpo[nome] or "").strip()
+            origini[nome] = "impostazioni"
     modello = attuali.modello_gemini if attuali.origini.get("modello_gemini") == "impostazioni" else None
     try:
-        imp_mod.salva(replace(attuali, modello_gemini=modello, **campi))
+        imp_mod.salva(replace(attuali, modello_gemini=modello, origini=origini, **campi))
     except ValueError as e:
         raise RichiestaNonValida(str(e)) from e
     return api_menu_dati()["impostazioni"]
@@ -779,6 +872,59 @@ def api_raccoglitore_dati(_request=None, _corpo=None) -> dict:
                                                    "ok": str(u.passi["raccoglitore"]) == "0"}}
 
 
+# ---------------------------------------------------------------- compito 16: log dei giri (Esecuzione)
+
+NOME_LOG = re.compile(r"^giro_\d{8}_(mattina|sera|manuale)\.log$")
+RIGHE_LOG = 400
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+_ERRORE_LOG = re.compile(r"ERRORE|Traceback|Exception|errore di rete|codice di uscita [1-9-]", re.IGNORECASE)
+
+
+def elenco_log(cartella: Path | None = None) -> list[str]:
+    cartella = cartella or automazione.CARTELLA_LOGS
+    if not cartella.exists():
+        return []
+    log = [p for p in cartella.iterdir() if p.is_file() and NOME_LOG.match(p.name)]
+    return [p.name for p in sorted(log, key=lambda p: p.stat().st_mtime, reverse=True)]       # dal più recente
+
+
+def righe_log(testo: str, quante: int = RIGHE_LOG) -> list[str]:
+    """Le ultime righe, pulite: niente codici di colore e una sola riga per le barre di avanzamento di LM Studio."""
+    righe = []
+    for r in testo.splitlines():
+        r = _ANSI.sub("", r).replace("\r", "").rstrip()
+        if not r.strip() or not any(c.isalnum() for c in r):
+            continue
+        if righe and r.lstrip().startswith("Loading ") and righe[-1].lstrip().startswith("Loading "):
+            righe[-1] = r                       # avanzamento: si tiene l'ultima
+            continue
+        righe.append(r)
+    return righe[-quante:]
+
+
+def api_log_dati(request, _corpo=None, cartella: Path | None = None) -> dict:
+    """Solo i file logs/giro_<data>_<giro>.log, scelti da un elenco: il nome si confronta, mai un percorso libero."""
+    if demo.attiva():
+        raise RichiestaNonValida("Nella demo non ci sono giri né log", 403)
+    cartella = cartella or automazione.CARTELLA_LOGS
+    file = elenco_log(cartella)
+    richiesto = request.query_params.get("file") if request is not None else None
+    if not file:
+        return {"file": [], "nome": None, "righe": [], "errori": []}
+    if richiesto and richiesto not in file:
+        raise RichiestaNonValida("Log non trovato", 404)
+    nome = richiesto or file[0]
+    percorso = cartella / nome
+    with open(percorso, "rb") as f:                 # solo la coda: i log del giorno possono essere lunghi
+        f.seek(0, 2)
+        f.seek(max(0, f.tell() - 1_000_000))
+        testo = f.read().decode("utf-8-sig", errors="replace")
+    righe = righe_log(testo)
+    return {"file": file[:60], "nome": nome, "righe": righe,
+            "errori": [i for i, r in enumerate(righe) if _ERRORE_LOG.search(r)]}
+
+
+api_log = protetta(api_log_dati)
 api_raccoglitore = protetta(api_raccoglitore_dati)
 api_giro = protetta(api_giro_dati)
 api_avvia_giro = protetta(api_avvia_giro_dati)

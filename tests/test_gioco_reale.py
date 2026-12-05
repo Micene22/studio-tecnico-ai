@@ -51,6 +51,8 @@ def _app(chiamate: list, sconosciute: list, giro_finito: bool = False):
     from starlette.routing import Mount, Route
     from starlette.staticfiles import StaticFiles
 
+    ultimo = giro_finito_di_prova()             # uno solo: orari nuovi a ogni richiesta sembrerebbero un altro giro
+
     def leggi(nome):
         return json.loads((DATI / f"{nome}.json").read_text(encoding="utf-8"))
 
@@ -71,7 +73,13 @@ def _app(chiamate: list, sconosciute: list, giro_finito: bool = False):
         if (DATI / f"{nome}.json").exists():
             d = leggi(nome)
             if giro_finito and nome in ("stato", "giro"):
-                (d["giro"] if nome == "stato" else d)["ultimo"] = giro_finito_di_prova()
+                (d["giro"] if nome == "stato" else d)["ultimo"] = ultimo
+            if giro_finito and nome == "podio":                 # 5/12: tre gare sul podio, carte da non sovrapporre
+                d["podio"] = [d["podio"][0]] + [d["podio"][0] | {"posto": n, "id_procedura": f"prova-{n}",
+                                                                  "titolo": f"Gara di PROVA numero {n} con un titolo lungo"}
+                                                 for n in (2, 3)]
+            if nome in ("stato", "fascicolo"):                  # compito 16: manca il profilo vero → avviso fisso
+                d["curriculum_esempio"] = giro_finito
             return JSONResponse(d)
         sconosciute.append(nome)
         return JSONResponse({"errore": f"api non prevista nel test: {nome}"}, status_code=404)
@@ -152,6 +160,22 @@ async def _apri_gioco(url: str, porta_cdp: int, profilo: str, giro_finito: bool 
                 await js("document.querySelector('#fine-giro .ho-visto').click()")
                 esito["chiuso"] = await js("!document.querySelector('#fine-giro')")
                 await js("gioco.api('/api/stato')")
+                for p in ("esecuzione", "impostazioni"):          # 5/12: dopo «Ho visto» il riquadro non torna
+                    await js(f"document.querySelector('[data-pannello={p}]').click()")
+                    await asyncio.sleep(0.8)
+                esito["ricomparso"] = await js("!!document.querySelector('#fine-giro')")
+                esito["sborda"] = await js("""(() => { const p = document.querySelector('#pannello .corpo');
+                  return !!p && p.scrollWidth > p.clientWidth + 1; })()""")
+            if pronta and giro_finito:
+                esito["carte_podio"] = await js("""(() => {
+                  const r = [...document.querySelectorAll('.carta-podio')].map((e) => e.getBoundingClientRect());
+                  const sovrapposte = r.some((a, i) => r.some((b, j) => i < j && a.left < b.right && b.left < a.right
+                                                                          && a.top < b.bottom && b.top < a.bottom));
+                  return {quante: r.length, sovrapposte};
+                })()""")
+                await js("gioco.apriBacheca()")
+                await asyncio.sleep(1.5)
+                esito["avviso_bacheca"] = await js("!!document.querySelector('#pannello .avviso-cv')")
             if pronta:
                 esito["avvia_visibile"] = await js("!document.querySelector('#avvia-ora').hidden")
                 await js("document.querySelector('#avvia-ora').click()")
@@ -167,6 +191,10 @@ async def _apri_gioco(url: str, porta_cdp: int, profilo: str, giro_finito: bool 
                 await js("gioco.apriFascicolo('98adc4b0-1cec-42d0-9204-acb29a66e2fc')")
                 await asyncio.sleep(1.5)
                 esito["fascicolo"] = await js("!!document.querySelector('#fascicolo:not([hidden])')")
+                await js("document.querySelector('#fascicolo [data-k=requisiti]').click()")
+                await asyncio.sleep(0.5)
+                esito["avviso_fascicolo"] = await js("!!document.querySelector('#fascicolo .avviso-cv')")
+                esito["log"] = await js("document.querySelectorAll('pre.log').length")
                 await cdp("Runtime.evaluate", expression="1")          # raccoglie gli ultimi messaggi
         return errori, esito
     finally:
@@ -198,9 +226,14 @@ def test_gioco_in_modalita_reale_senza_errori_in_console(giro_finito):
     assert errori == [], "errori nel browser:\n" + "\n".join(errori)
     assert sconosciute == []
     assert esito["pronta"], "la pagina non ha finito di caricarsi"
+    assert esito["avviso_fascicolo"] is giro_finito          # avviso solo se manca il profilo vero
+    if giro_finito:
+        assert esito["carte_podio"] == {"quante": 3, "sovrapposte": False}
+        assert esito["avviso_bacheca"]
     assert esito["avvia_visibile"] and esito["conferma"], "«Avvia ora» non risponde in modalità reale"
     assert ("POST", "giro/avvia") in chiamate
     assert {"stato", "podio", "luoghi", "giro", "menu", "raccoglitore", "fascicolo"} <= {n for _, n in chiamate}
     if giro_finito:                     # compito 15, punto 2: riepilogo evidente che resta finché non si chiude
         assert "Giro manuale (Avvia ora) finito" in esito["fine_giro"] and "Bandi nuovi" in esito["fine_giro"]
-        assert esito["chiuso"]
+        assert esito["chiuso"] and not esito["ricomparso"]
+        assert not esito["sborda"], "il pannello Impostazioni esce dai bordi"

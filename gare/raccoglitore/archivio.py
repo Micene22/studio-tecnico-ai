@@ -138,7 +138,8 @@ def accoda_raccolte_senza_coda(conn, oggi: date | None = None, leggi_pdf=None, r
         try:
             with archivio.transazione():
                 coda_id = _accoda_documenti(archivio, bando_id, file, leggi_pdf)
-                conn.execute("UPDATE raccolte SET coda_id = %s, aggiornato = now() WHERE bando_id = %s", (coda_id, bando_id))
+                # solo la coda: «aggiornato» resta l'ora della raccolta (il riquadro di fine giro conta le raccolte da lì)
+                conn.execute("UPDATE raccolte SET coda_id = %s WHERE bando_id = %s", (coda_id, bando_id))
         except DocumentoNonLeggibile as e:
             fatti.append((id_fonte, f"non in coda: documenti non leggibili ({e})"))
             continue

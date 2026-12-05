@@ -128,7 +128,9 @@ ul.attenzione { padding-left: 18px; }
 .stato-oltrel { color: #ffcf7a; }
 .elenco-semplice { padding-left: 18px; margin: 6px 0; line-height: 1.5; }
 .modulo { display: grid; gap: 10px; }
-.modulo fieldset { border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 10px; padding: 8px 12px 10px; display: grid; gap: 8px; }
+.modulo fieldset { border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 10px; padding: 8px 12px 10px; display: grid; gap: 8px;
+  min-width: 0; }   /* fieldset: senza min-width si allarga sulla tendina dei profili hardware (testi lunghi) */
+.modulo select, .modulo input { max-width: 100%; min-width: 0; }
 .modulo legend { color: var(--oro); font-size: 12.5px; padding: 0 4px; }
 .modulo label { display: grid; gap: 3px; font-size: 12.5px; color: var(--spento); }
 .modulo label.scelta { display: block; color: var(--chiaro); font-size: 13.5px; }
@@ -319,3 +321,24 @@ body:has(.pannello:not([hidden])) #eventi { display: none; }
 .raccolta.errore { border-color: #c8553d; }
 .raccolta .dettagli { display: block; font-size: 0.85em; opacity: 0.8; }
 .voce-raccolta { margin: 6px 0 10px; }
+
+/* compito 16: log dei giri e dettaglio degli agenti */
+.log-giri .riga-log { display: flex; gap: 12px; align-items: center; margin-bottom: 6px; }
+.log-giri select { font: inherit; color: var(--chiaro); background: var(--vetro-chiaro); border: 1px solid var(--filo); border-radius: 8px; padding: 4px 8px; }
+pre.log { max-height: 340px; overflow: auto; margin: 0; padding: 10px; border-radius: 10px; background: rgba(0, 0, 0, 0.35);
+  font: 12px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
+pre.log .errore { color: #ff9b8a; font-weight: 600; }
+.dettaglio-agente h3 { margin: 12px 0 4px; }
+.dettaglio-agente .errori li { color: #ffd2c9; }
+.dettaglio-agente button.primario { margin-top: 10px; }
+.azioni-chiave { display: flex; gap: 8px; margin: 8px 0; }
+.azioni-chiave button, .conferma button { font: inherit; padding: 6px 14px; border-radius: 9px; cursor: pointer;
+  color: var(--chiaro); background: var(--vetro-chiaro); border: 1px solid var(--filo); }
+.conferma { padding: 10px; border: 1px solid #f0624d; border-radius: 10px; margin: 6px 0; }
+.limite { margin: 6px 0; }
+.limite .barra { display: block; height: 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.12); margin-top: 3px; overflow: hidden; }
+.limite .barra b { display: block; height: 100%; background: #4fc07a; }
+.limite .barra.ambra b { background: #e3a33b; }
+.limite .barra.rossa b { background: #f0624d; }
+p.ok { color: #9fe0b5; }
+p.errore { color: #ffb3a6; }

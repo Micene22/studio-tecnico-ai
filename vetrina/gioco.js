@@ -66,11 +66,13 @@ campus.dopoFotogramma = (dt, t) => {
 };
 inquadra();
 let datiPodio = null, datiLuoghi = null, meseCalendario = null, eventiVisti = null;
+// compito 16: esiti dei requisiti calcolati sul curriculum fittizio (manca un profilo_studio.toml valido)
+const AVVISO_CV = `<p class="attenzione avviso-cv">Curriculum di esempio: gli esiti non sono quelli del tuo studio. Inseriscilo in Profilo dello studio.</p>`;
 mostraStato(stato);
 await aggiornaPodio();
 await aggiornaLuoghi().catch((e) => avviso(e.message, true));
 setInterval(() => aggiornaTutto().catch(() => {}), OGNI_MS);
-window.gioco = { campus, podio, luoghi, api, apriAgente, apriFascicolo };       // per il collaudo dalla console
+window.gioco = { campus, podio, luoghi, api, apriAgente, apriFascicolo, apriBacheca };       // per il collaudo dalla console
 
 async function aggiornaTutto() {
   stato = await api("/api/stato");
@@ -332,7 +334,15 @@ function pannelloChiavi(m) {
       <label>Nuova chiave<input name="chiave" type="password" autocomplete="new-password" spellcheck="false"
         placeholder="${c.demo ? "Non disponibile nella demo" : "Incolla qui la chiave"}" ${c.demo ? "disabled" : ""}></label>
       <button class="primario" ${c.demo ? "disabled" : ""}>Salva la chiave</button>
-    </form>`);
+    </form>
+    ${c.impostata ? `<div class="azioni-chiave">
+      <button type="button" class="verifica">Verifica</button>
+      <button type="button" class="elimina" ${c.origine !== "file" ? "disabled title='La chiave viene da una variabile d’ambiente'" : ""}>Elimina</button>
+    </div><div class="esito-chiave"></div>` : ""}
+    ${m.modello ? `<h3>Modello per le schede</h3><p>${m.modello.attuale ? `<b>${esc(m.modello.attuale)}</b>
+      <span class="tenue">· ${esc(m.modello.descrizione)}${m.modello.da === ".env" ? " · dal .env" : ""}</span>` : "nessuno scelto"}</p>
+      ${c.impostata ? `<p class="tenue">Per cambiarlo premi «Verifica»: compare l'elenco dei modelli della chiave.</p>` : ""}` : ""}`);
+  collegaAzioniChiave(p, c);
   $("form", p).addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const campo = ev.target.chiave;
@@ -345,6 +355,42 @@ function pannelloChiavi(m) {
     } catch (e) {
       avviso(e.message, true);
     }
+  });
+}
+
+// Compito 16: verifica, eliminazione (con conferma) e scelta del modello, come nel pannello della vista classica
+function collegaAzioniChiave(p, c) {
+  const esito = p.querySelector(".esito-chiave");
+  p.querySelector(".verifica")?.addEventListener("click", async (ev) => {
+    ev.target.disabled = true;
+    esito.innerHTML = `<p class="tenue">Chiedo a Google l'elenco dei modelli…</p>`;
+    let r;
+    try { r = await api("/api/chiave", { azione: "verifica" }); } catch (e) { esito.innerHTML = `<p class="errore">${esc(e.message)}</p>`; ev.target.disabled = false; return; }
+    ev.target.disabled = false;
+    const v = r.verifica;
+    esito.innerHTML = `<p class="${v.ok ? "ok" : "errore"}">${esc(v.messaggio)}</p>${v.modelli.length ? `<form class="modulo scelta-modello">
+      <label>Modello per le schede<select name="modello">${v.modelli.map((x) => `<option value="${esc(x.nome)}">${esc(x.nome)}${x.non_disponibile ? " — non disponibile col piano gratuito" : ""}</option>`).join("")}</select></label>
+      <p class="tenue descrizione-modello">${esc(v.modelli[0].descrizione)}</p>
+      <button class="primario">Usa questo modello</button></form>` : ""}`;
+    const f = esito.querySelector("form");
+    if (!f) return;
+    f.modello.addEventListener("change", () => {
+      f.querySelector(".descrizione-modello").textContent = v.modelli.find((x) => x.nome === f.modello.value)?.descrizione || "";
+    });
+    f.addEventListener("submit", async (e2) => {
+      e2.preventDefault();
+      try { await api("/api/chiave", { azione: "modello", modello: f.modello.value }); avviso(`Modello impostato: ${f.modello.value}`); apriPannello("chiavi"); }
+      catch (e) { avviso(e.message, true); }
+    });
+  });
+  p.querySelector(".elimina")?.addEventListener("click", () => {
+    esito.innerHTML = `<div class="conferma"><p>Eliminare la chiave dal file del progetto? Le schede non potranno usare Gemini finché non ne salvi un'altra.</p>
+      <button type="button" class="primario si">Sì, elimina</button> <button type="button" class="no">Annulla</button></div>`;
+    esito.querySelector(".no").addEventListener("click", () => { esito.innerHTML = ""; });
+    esito.querySelector(".si").addEventListener("click", async () => {
+      try { await api("/api/chiave", { azione: "elimina", conferma: true }); avviso("Chiave eliminata"); apriPannello("chiavi"); }
+      catch (e) { avviso(e.message, true); }
+    });
   });
 }
 
@@ -363,7 +409,23 @@ function pannelloSpesa(m) {
     <p class="tenue">Oggi: ${u.chiamate ?? 0} chiamate · ${(u.token_ingresso ?? 0).toLocaleString("it-IT")} token in ingresso ·
       ${(u.token_uscita ?? 0).toLocaleString("it-IT")} in uscita.</p>
     ${t ? `<p class="tenue">Demo, totale registrato: ${t.chiamate} chiamate, ${euro(t.costo_eur)}${t.gare != null ? ` su ${t.gare} gare` : ""}.</p>` : ""}
+    ${limitiGratuiti(s.limiti)}
     <p class="tenue">I tetti si cambiano in ⚙️ Impostazioni.</p>`);
+}
+
+// Compito 16: limiti del piano gratuito del modello scelto (richieste e token), con il 429 recente
+function limitiGratuiti(l) {
+  if (!l) return "";
+  const barra = (k) => k.limite
+    ? `<div class="limite"><span>${esc(k.nome)}: <b>${k.usato.toLocaleString("it-IT")}</b> / ${k.limite.toLocaleString("it-IT")}</span>
+        <i class="barra ${k.stato === "raggiunto" ? "rossa" : k.stato === "oltre l'80%" ? "ambra" : ""}"><b style="width:${Math.min(100, Math.round(100 * k.quota))}%"></b></i></div>`
+    : `<div class="limite"><span>${esc(k.nome)}: <b>${k.usato.toLocaleString("it-IT")}</b> <span class="tenue">(limite non verificato)</span></span></div>`;
+  return `<h3>Limiti del piano gratuito · ${esc(l.modello)}</h3>
+    ${l.non_disponibile ? `<p class="errore">Modello non disponibile col piano gratuito (limiti 0): sceglierne un altro in 🔑 Chiavi.</p>` : ""}
+    ${l.google_429 ? `<p class="errore">Limite di Google raggiunto (risposta 429 nell'ultima ora): aspetta e riprova.</p>` : ""}
+    ${l.contatori.map(barra).join("")}
+    <p class="tenue piccolo">Limiti da prezzi_modelli.toml (${l.verificato ? `verificati il ${esc(l.verificato)}` : "non verificati"}).
+      Contatori dalle chiamate registrate da questo programma.</p>`;
 }
 
 function pannelloImpostazioni(m) {
@@ -388,8 +450,14 @@ function pannelloImpostazioni(m) {
         ${numero("cambio_usd_eur", "Cambio USD → EUR", i.cambio_usd_eur)}
       </fieldset>
       ${ultimoGiro(m.esecuzione.giro)}
-      <div class="riga-stato">${pallino(profilo?.colore || "grigio")}<b>Profilo hardware</b> · ${esc(profilo?.testo || "—")}
-        <span class="tenue">(si cambia nel .env)</span></div>
+      <fieldset><legend>Modelli locali (LM Studio)</legend>
+        <div class="riga-stato">${pallino(profilo?.colore || "grigio")}<b>Profilo hardware</b> · ${esc(profilo?.testo || "—")}</div>
+        <label>Profilo hardware<select name="profilo_hardware" ${demo ? "disabled" : ""}>
+          ${Object.entries(i.profili_hardware || {}).map(([k, d]) => `<option value="${esc(k)}" ${i.profilo_hardware === k ? "selected" : ""}>${esc(k)} — ${esc(d)}</option>`).join("")}</select></label>
+        <label>Modello locale<input name="modello_locale" value="${esc(i.modello_locale || "")}" placeholder="es. qwen/qwen3-4b-2507"
+          spellcheck="false" ${demo ? "disabled" : ""}></label>
+        <p class="tenue piccolo">Il nome come in LM Studio. Valgono da ora per i giri; il .env non si tocca.</p>
+      </fieldset>
       ${demo ? `<p class="tenue">Nella demo si salva solo la qualità grafica, in questo browser.</p>` : ""}
       <button class="primario">Salva</button>
     </form>`);
@@ -401,7 +469,8 @@ function pannelloImpostazioni(m) {
       if (demo) {
         localStorage.setItem(CHIAVE_QUALITA, nuova);
       } else {
-        const corpo = { piano: f.piano.value, qualita_grafica: nuova };
+        const corpo = { piano: f.piano.value, qualita_grafica: nuova, profilo_hardware: f.profilo_hardware.value,
+          modello_locale: f.modello_locale.value.trim() };
         for (const n of ["tetto_giorno_eur", "tetto_settimana_eur", "tetto_mese_eur", "cambio_usd_eur"]) {
           corpo[n] = f[n].value === "" ? null : Number(f[n].value);
         }
@@ -442,13 +511,45 @@ function pannelloEsecuzione(m) {
     ${giri.length ? `<table class="tabella"><tr><th>Giro</th><th>Iniziato</th><th>Esito</th></tr>${giri.map(([k, g]) =>
       `<tr><td>${esc(k)}${g.modo === "manuale" ? " (a mano)" : ""}</td><td>${g.inizio ? new Date(g.inizio).toLocaleString("it-IT") : "—"}</td><td>${esc(g.esito)}${g.esito !== "ok" ? ` <span class="tenue">${esc(Object.entries(g.passi).filter(([n, v]) => n !== "lm_studio" && String(v) !== "0").map(([n]) => n).join(", "))}</span>` : ""}</td></tr>`).join("")}</table>` : ""}
     <h3>Servizi</h3>
-    ${m.servizi.map((s) => `<div class="riga-stato">${pallino(s.colore)}<b>${esc(s.nome)}</b> · ${esc(s.testo)}</div>`).join("")}`);
+    ${m.servizi.map((s) => `<div class="riga-stato">${pallino(s.colore)}<b>${esc(s.nome)}</b> · ${esc(s.testo)}</div>`).join("")}
+    ${e.spenta ? "" : `<h3>Log dei giri</h3><div class="log-giri"><p class="tenue">Carico…</p></div>`}`);
+  if (!e.spenta) mostraLog();
+}
+
+// Compito 16: log dei giri nel gioco (prima solo nei file di logs/)
+async function mostraLog(file = null, soloErrori = false) {
+  const box = $("#pannello .log-giri");
+  if (!box) return;
+  let d;
+  try {
+    d = await api(`/api/log${file ? `?file=${encodeURIComponent(file)}` : ""}`);
+  } catch (err) {
+    box.innerHTML = `<p class="tenue">Log non disponibile: ${esc(err.message)}</p>`;
+    return;
+  }
+  if (!d.file.length) {
+    box.innerHTML = `<p class="tenue">Nessun log: i giri non sono ancora partiti.</p>`;
+    return;
+  }
+  const errori = new Set(d.errori);
+  const righe = d.righe.map((r, i) => ({ r, i })).filter((x) => !soloErrori || errori.has(x.i));
+  box.innerHTML = `<div class="riga-log">
+      <select class="scelta-log">${d.file.map((f) => `<option ${f === d.nome ? "selected" : ""}>${esc(f)}</option>`).join("")}</select>
+      <label class="scelta"><input type="checkbox" class="solo-errori" ${soloErrori ? "checked" : ""}> solo errori (${d.errori.length})</label>
+    </div>
+    <pre class="log">${righe.map((x) => `<span class="${errori.has(x.i) ? "errore" : ""}">${esc(x.r)}</span>`).join("\n")
+      || (soloErrori ? "Nessun errore in questo log." : "")}</pre>
+    <p class="tenue piccolo">Ultime ${d.righe.length} righe di ${esc(d.nome)}.</p>`;
+  $(".scelta-log", box).addEventListener("change", (ev) => mostraLog(ev.target.value, $(".solo-errori", box).checked));
+  $(".solo-errori", box).addEventListener("change", (ev) => mostraLog(d.nome, ev.target.checked));
+  const pre = $("pre.log", box);
+  pre.scrollTop = pre.scrollHeight;              // in fondo: le righe più recenti
 }
 
 function pannelloDemo(m) {
   pannello("ℹ️ Info demo", `<p>${esc(m.info_demo || "")}</p>
     <ul class="elenco-semplice"><li>Data fissa: <b>${dataIt(stato.oggi)}</b>.</li><li>Nessuna rete e nessuna chiamata al modello:
-    dati di esempio nello schema «demo».</li><li>Le decisioni col timbro si registrano nella demo, come nella vista classica.</li></ul>`);
+    dati di esempio nello schema «demo».</li><li>Le decisioni col timbro si registrano nella demo.</li></ul>`);
 }
 
 // ---------------------------------------------------------------- Raccoglitore (compito 14)
@@ -461,7 +562,9 @@ function bloccoRaccolta(r) {
 
 async function apriRaccoglitore(a) {
   const p = pannello(`${a.nome}`, `<p class="tenue">${esc(a.funzione)}</p>
-    <div class="riga-stato"><b>${esc(NOMI_STATO[a.stato] || a.stato)}</b> · ${esc(a.motivo)}</div><div class="corpo-raccoglitore">…</div>`);
+    <div class="riga-stato"><b>${esc(NOMI_STATO[a.stato] || a.stato)}</b> · ${esc(a.motivo)}</div>${dettaglioAgente(a)}
+    <div class="corpo-raccoglitore">…</div>`);
+  collegaPannelloAgente(p);
   const corpo = p.querySelector(".corpo-raccoglitore");
   let r;
   try { r = await api("/api/raccoglitore"); } catch (e) { corpo.textContent = `Non riesco a leggere i dati: ${e.message}`; return; }
@@ -489,10 +592,42 @@ function apriAgente({ agente }) {
     apriRaccoglitore(a);
     return inquadraAgente(a.chiave);
   }
-  pannello(`${a.nome}`, `<p class="tenue">${esc(a.funzione)}</p>
+  const p = pannello(`${a.nome}`, `<p class="tenue">${esc(a.funzione)}</p>
     <div class="riga-stato"><b>${esc(NOMI_STATO[a.stato] || a.stato)}</b> · ${esc(a.motivo)}</div>
-    <p class="tenue">Il dettaglio completo dell'agente è nella <a href="/">vista classica</a>.</p>`);
+    ${a.attivo ? dettaglioAgente(a) : `<p class="tenue">Funzione in arrivo: non ancora attiva.</p>`}`);
+  collegaPannelloAgente(p);
   inquadraAgente(a.chiave);
+}
+
+// Compito 16: tutto il dettaglio dell'agente nel gioco (prima rimandava alla vista classica)
+const NOMI_LUOGO = { bacheca: "📌 Bacheca", podio: "🏆 Podio", calendario: "📅 Calendario" };
+
+function dettaglioAgente(a) {
+  const d = a.dettaglio || {};
+  const sp = d.spesa;
+  return `<div class="dettaglio-agente">
+    <h3>Ultimo lavoro</h3>
+    <p>${esc(d.ultimo_lavoro || "—")}<br><span class="tenue">${d.quando ? esc(oraIt(d.quando)) : "—"}${d.esito ? ` · esito: ${esc(d.esito)}` : ""}</span></p>
+    <h3>Ultimi errori</h3>
+    ${d.errori?.length ? `<ul class="elenco-semplice errori">${d.errori.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>
+      <p class="tenue">Il log completo dei giri è in <a href="#" data-apri="esecuzione">⏱️ Esecuzione</a>.</p>`
+      : `<p class="tenue">Nessun errore registrato.</p>`}
+    ${d.modello ? `<h3>Modello</h3>${d.ridotta ? `<p class="attenzione">${esc(d.modello)} · qualità ridotta (modello di ripiego): da rifare</p>`
+      : `<p>${esc(d.modello)}</p>`}` : ""}
+    ${sp ? `<h3>Spesa API</h3><p>${sp.chiamate} chiamate · ${euro(sp.costo_eur)} in tutto · ${euro(sp.mese_eur)} questo mese<br>
+      <span class="tenue">costo equivalente a pagamento (0 € reali col piano gratuito)</span></p>` : ""}
+    ${a.luogo ? `<button type="button" class="primario" data-vai-luogo="${esc(a.luogo)}">Vai a ${esc(NOMI_LUOGO[a.luogo] || a.luogo)}</button>` : ""}
+  </div>`;
+}
+
+function collegaPannelloAgente(p) {
+  p.querySelector("[data-vai-luogo]")?.addEventListener("click", (ev) => {
+    document.querySelector(`[data-vai=${ev.currentTarget.dataset.vaiLuogo}]`)?.click();
+  });
+  p.querySelector("[data-apri=esecuzione]")?.addEventListener("click", (ev) => {
+    ev.preventDefault();
+    apriPannello("esecuzione");
+  });
 }
 
 // ---------------------------------------------------------------- elenchi dei tabelloni
@@ -529,7 +664,7 @@ function apriBacheca() {
   const b = datiLuoghi?.bacheca;
   if (!b) return;
   const r = b.ricerca, d = b.decisioni, sp = b.spesa;
-  const p = pannello("📌 Bacheca", `
+  const p = pannello("📌 Bacheca", `${stato?.curriculum_esempio ? AVVISO_CV : ""}
     <div class="cartellini">
       <button type="button" class="cartellino giallo" data-k="ricerca"><b>Ultima ricerca</b>
         <span>${r ? `${r.nuovi ?? "—"} nuovi · ${r.trovati ?? "—"} trovati` : "nessuna ricerca"}</span></button>
@@ -542,8 +677,7 @@ function apriBacheca() {
       <button type="button" class="cartellino lilla" data-k="spesa"><b>Spesa</b>
         <span>${sp ? `mese ${euro(sp.periodi.mese)}` : "—"}</span></button>
     </div>
-    <div class="dettaglio-cartellino"></div>
-    <p class="tenue">Stessi numeri del Riepilogo della <a href="/">vista classica</a>.</p>`);
+    <div class="dettaglio-cartellino"></div>`);
   const dettagli = {
     ricerca: () => (r ? `<h3>Ultima ricerca</h3><table class="tabella">
       <tr><td>Iniziata</td><td>${r.iniziata ? oraIt(r.iniziata) : "—"}</td></tr>
@@ -701,7 +835,7 @@ function disegnaFascicolo() {
     const r = f.requisiti;
     corpo.innerHTML = !r ? `<p class="cartello-grande">Scheda da fare</p><p class="tenue">Senza scheda non c'è l'esito dei requisiti.</p>`
       : r.errore ? `<p class="attenzione">${esc(r.errore)}</p>`
-        : r.lotti.map((l) => `<div class="lotto"><h3>${l.lotto ? `Lotto ${esc(l.lotto)}` : "Gara"}
+        : (f.curriculum_esempio ? AVVISO_CV : "") + r.lotti.map((l) => `<div class="lotto"><h3>${l.lotto ? `Lotto ${esc(l.lotto)}` : "Gara"}
           <span class="chip" style="--c:${COLORI_ESITO[l.esito]}">${esc(l.testo)}</span></h3>
           ${l.condizioni.length ? `<ul class="attenzione">${l.condizioni.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
           <ul class="requisiti">${l.requisiti.map((q) => `<li class="req-${esc(q.stato)}"><b>${esc(q.requisito)}</b> — ${esc(q.dettaglio)}
