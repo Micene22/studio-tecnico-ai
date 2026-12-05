@@ -10,8 +10,10 @@ Regole (decisione di progetto: nessuna spesa):
 - prima i modelli principali (Flash: 3.6, poi 3.8), una richiesta per scheda e per modello a ogni giro;
 - se tutti danno 503 ("high demand"), attese lunghe tra i giri (5, 10, 20 minuti) per al massimo un'ora;
 - su 429 (quota) quel modello si ferma per il resto della giornata;
-- mai oltre 15 richieste su 20 al giorno per modello, contando anche i 503 (Google li conta);
-  il giorno della quota comincia a mezzanotte del Pacifico (le 09:00 in Italia);
+- piano gratuito: nei giri mai oltre il 75% delle richieste al giorno del modello (le azioni manuali fino al 100%) (15 su 20 per i Flash), dai limiti veri di
+  prezzi_modelli.toml (15 se non verificati), contando anche i 503 (Google li conta); il giorno della quota comincia a
+  mezzanotte del Pacifico (le 09:00 in Italia). Raggiunto il limite la coda si ferma e riprende al giro dopo;
+- piano a pagamento: niente limite prudente sulle richieste, frenano i tetti in euro (scheda.py) e i 429 di Google;
 - a ogni giro e per ogni modello UNA scheda "sonda" (la più vicina alla scadenza, poi la più piccola): se va,
   le altre una alla volta fino al primo 503; se la sonda dà 503 si passa all'altro Flash, poi si attende
   (un giro a vuoto costa 2 richieste invece di una per scheda e modello);
@@ -31,7 +33,8 @@ PRINCIPALI = ["gemini-3.6-flash", "gemini-3.8-flash"]
 RIPIEGO = ["gemini-3.5-flash-lite"]
 ATTESE_MINUTI = [5, 10, 20]
 DURATA_MASSIMA_MINUTI = 60
-TETTO_RPD = 15
+TETTO_RPD = 15                  # piano gratuito, limiti del modello non verificati
+QUOTA_RPD = 0.75                # piano gratuito: margine sui limiti veri (Google conta anche le richieste fallite)
 PACIFICO = ZoneInfo("America/Los_Angeles")
 
 
@@ -48,10 +51,20 @@ class Piano:
     attese_minuti: list[int] = field(default_factory=lambda: list(ATTESE_MINUTI))
     durata_massima_minuti: int = DURATA_MASSIMA_MINUTI
     tetto_rpd: int = TETTO_RPD
+    piano: str = "gratuito"                 # 'gratuito' | 'pagamento' (impostazioni)
+    limiti_rpd: dict[str, int | None] = field(default_factory=dict)   # richieste al giorno vere, per modello
+
+    def tetto(self, modello: str, quota: float = QUOTA_RPD) -> int | None:
+        """Richieste al giorno oltre le quali il modello non si usa più oggi. None = nessun limite (a pagamento).
+        quota: 75% per i giri automatici; le azioni manuali arrivano al 100% (decisione di Paolo, 05/12/2026)."""
+        if self.piano != "gratuito":
+            return None
+        vero = self.limiti_rpd.get(modello)
+        return self.tetto_rpd if vero is None else int(vero * quota)
 
     @classmethod
-    def da_env(cls) -> "Piano":
-        p = cls()
+    def da_env(cls, piano: str = "gratuito") -> "Piano":
+        p = cls(piano=piano)
         if v := os.getenv("CODA_MODELLI_PRINCIPALI"):
             p.principali = [m.strip() for m in v.split(",") if m.strip()]
         if (v := os.getenv("CODA_MODELLI_RIPIEGO")) is not None:
@@ -72,6 +85,7 @@ class Resoconto:
     piene: list[str] = field(default_factory=list)
     ridotte: list[str] = field(default_factory=list)
     restano: list[str] = field(default_factory=list)
+    limiti: list[str] = field(default_factory=list)     # modelli fermati dai limiti del piano (o da un 429)
 
     def log(self, testo: str) -> None:
         self.righe.append(testo)
@@ -93,9 +107,12 @@ def elabora(elementi: list[dict], prova, richieste_oggi, piano: Piano, aggiorna=
     def disponibile(modello: str) -> bool:
         if modello in esauriti:
             return False
-        if richieste_oggi(modello) >= piano.tetto_rpd:
-            r.log(f"  {modello}: già {piano.tetto_rpd} richieste oggi (tetto prudente su 20), non lo uso")
+        tetto = piano.tetto(modello)
+        if tetto is not None and (usate := richieste_oggi(modello)) >= tetto:
+            r.log(f"  {modello}: limite del piano gratuito raggiunto ({usate} richieste oggi, massimo {tetto}): "
+                  "non lo uso, la coda riprende al prossimo giro")
             esauriti.add(modello)
+            r.limiti.append(modello)
             return False
         return True
 
@@ -122,6 +139,8 @@ def elabora(elementi: list[dict], prova, richieste_oggi, piano: Piano, aggiorna=
             r.log(f"  {elemento['id_fonte']}: {modello} → {t.esito} {t.messaggio[:120]}")
             if t.esito == "429":
                 esauriti.add(modello)  # quota dell'account: inutile insistere oggi
+                r.limiti.append(modello)
+                r.log(f"  {modello}: limite di Google raggiunto (429): la coda riprende al prossimo giro")
         return t
 
     def giro_con_sonda(modelli: list[str], qualita: str, candidati: list[dict]) -> set[int]:
@@ -212,7 +231,9 @@ def main():
     from gare.scheda import SchedaNonPossibile, in_markdown, prepara_scheda
 
     load_dotenv(CARTELLA_PROGETTO / ".env")
-    piano = Piano.da_env()
+    from gare.costi import limiti_gratuiti
+    piano = Piano.da_env(impostazioni.carica().piano)
+    piano.limiti_rpd = {m: limiti_gratuiti(m).richieste_al_giorno for m in piano.principali + piano.ripiego}
     if args.senza_attese:
         piano.attese_minuti = []
     try:
@@ -241,7 +262,9 @@ def main():
                 for e in archivio.in_coda():
                     print(f"- {e['id_fonte']}: {e['motivo'] or 'da fare'} · tentativi {e['tentativi']}")
                 for m in piano.principali + piano.ripiego:
-                    print(f"  {m}: {archivio.richieste_dal(m, inizio_quota)} richieste oggi (dalle {inizio_quota:%H:%M})")
+                    tetto = piano.tetto(m)
+                    print(f"  {m}: {archivio.richieste_dal(m, inizio_quota)} richieste oggi (dalle {inizio_quota:%H:%M})"
+                          + (f", massimo {tetto}" if tetto is not None else ""))
                 return
 
             elementi = archivio.in_coda()
@@ -279,6 +302,8 @@ def main():
 
             r = elabora(elementi, prova, lambda m: archivio.richieste_dal(m, inizio_quota), piano, aggiorna)
             print(f"\nFatto: {len(r.piene)} in qualità piena, {len(r.ridotte)} ridotte, {len(r.restano)} ancora in coda.")
+            if r.limiti and r.restano:
+                print(f"Coda ferma per i limiti del piano ({', '.join(dict.fromkeys(r.limiti))}): riprende al prossimo giro.")
     except (DatabaseNonDisponibile, DocumentoNonLeggibile, ErroreAPI) as e:
         sys.exit(f"ERRORE: {e}")
 

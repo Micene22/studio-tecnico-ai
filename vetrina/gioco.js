@@ -413,8 +413,11 @@ function pannelloSpesa(m) {
   const u = s.uso_oggi || {};
   const t = s.totale_demo;
   pannello("💶 Spesa e tetti", `
-    <p>Piano <b>${esc(s.piano)}</b>. Costo equivalente delle chiamate al modello (stessi numeri del Riepilogo).</p>
-    <table class="tabella"><tr><th>Periodo</th><th>Speso</th><th>Tetto</th><th>Stato</th></tr>${righe}</table>
+    <p>Piano <b>${esc(s.piano)}</b>. ${s.piano === "gratuito"
+      ? "Spesa equivalente: quanto costerebbero le chiamate a pagamento. I tetti qui sono solo informativi e non fermano nulla; frenano solo i limiti del piano qui sotto (la coda si ferma e riprende al giro dopo)."
+      : "Costo delle chiamate al modello (stessi numeri del Riepilogo). Un tetto superato ferma le chiamate."}</p>
+    ${s.avviso_piano ? `<p class="attenzione avviso-piano">${esc(s.avviso_piano)}</p>` : ""}
+    <table class="tabella"><tr><th>Periodo</th><th>${s.piano === "gratuito" ? "Spesa equivalente" : "Speso"}</th><th>Tetto</th><th>Stato</th></tr>${righe}</table>
     <p class="tenue">Oggi: ${u.chiamate ?? 0} chiamate · ${(u.token_ingresso ?? 0).toLocaleString("it-IT")} token in ingresso ·
       ${(u.token_uscita ?? 0).toLocaleString("it-IT")} in uscita.</p>
     ${t ? `<p class="tenue">Demo, totale registrato: ${t.chiamate} chiamate, ${euro(t.costo_eur)}${t.gare != null ? ` su ${t.gare} gare` : ""}.</p>` : ""}
@@ -605,9 +608,54 @@ function apriAgente({ agente }) {
   }
   const p = pannello(`${a.nome}`, `<p class="tenue">${esc(a.funzione)}</p>
     <div class="riga-stato"><b>${esc(NOMI_STATO[a.stato] || a.stato)}</b> · ${esc(a.motivo)}</div>
+    ${a.chiave === "ricercatore" ? bloccoCercaOra() : ""}
     ${a.attivo ? dettaglioAgente(a) : `<p class="tenue">Funzione in arrivo: non ancora attiva.</p>`}`);
   collegaPannelloAgente(p);
+  if (a.chiave === "ricercatore") collegaCercaOra(p);
   inquadraAgente(a.chiave);
+}
+
+// compito 16, E5: «Cerca ora» con i giorni (la stessa ricerca della vista classica: TED e LM Studio, niente API a pagamento)
+function bloccoCercaOra() {
+  return `<div class="cerca-ora"><h3>Cerca gare ora</h3>
+    ${stato.demo ? `<p class="tenue">Nella demo la ricerca è spenta.</p>` : `<div class="riga-pulsanti">
+      <label>Giorni da controllare <input name="giorni" type="number" min="1" max="90" value="7"></label>
+      <button type="button" class="primario avvia-ricerca">Cerca ora</button></div>
+      <p class="tenue piccolo">TED, filtro del profilo e valutazione rapida con il modello locale: niente API a pagamento.</p>`}
+    <pre class="avanzamento-ricerca" hidden></pre></div>`;
+}
+
+function collegaCercaOra(p) {
+  const b = $(".avvia-ricerca", p), out = $(".avanzamento-ricerca", p);
+  if (!b) return;
+  const segui = async () => {
+    let s;
+    try { s = await api("/api/ricerca"); } catch { return; }
+    if (!out.isConnected) return;
+    if (s.in_corso || s.righe.length) {
+      out.hidden = false;
+      out.textContent = (s.in_corso ? "Ricerca in corso…\n" : s.riuscita ? "Ricerca conclusa: risultati aggiornati.\n"
+        : "Ricerca non riuscita.\n") + s.righe.join("\n");
+    }
+    b.disabled = s.in_corso;
+    if (s.in_corso) setTimeout(segui, 2000);
+    else if (s.riuscita && b.dataset.avviata) { delete b.dataset.avviata; aggiornaTutto().catch(() => {}); }
+  };
+  b.addEventListener("click", async () => {
+    const giorni = Number($("[name=giorni]", p).value);
+    if (!Number.isInteger(giorni) || giorni < 1 || giorni > 90) return avviso("Giorni: un numero da 1 a 90", true);
+    b.disabled = true;
+    try {
+      const r = await api("/api/ricerca", { giorni, conferma: true });
+      avviso(r.messaggio);
+      b.dataset.avviata = "1";
+      segui();
+    } catch (e) {
+      b.disabled = false;
+      avviso(e.message, true);
+    }
+  });
+  segui();
 }
 
 // Compito 16: tutto il dettaglio dell'agente nel gioco (prima rimandava alla vista classica)
@@ -972,7 +1020,8 @@ function disegnaFascicolo() {
       ${f.lotti.map((l) => `<tr><td>${l.numero}</td><td>${esc(l.importo)}</td><td>${l.in_fascia ? "sì" : "no"}</td></tr>`).join("")}</table>
       <p>${f.url_avviso ? `<a href="${esc(f.url_avviso)}" target="_blank" rel="noopener noreferrer">Avviso su TED ↗</a>` : ""}
       ${f.url_documenti.map((u, i) => ` · <a href="${esc(u)}" target="_blank" rel="noopener noreferrer">Documenti ${i + 1} ↗</a>`).join("")}</p>
-      ${bloccoRaccolta(f.raccolta)}`;
+      ${bloccoRaccolta(f.raccolta)}
+      ${f.azioni?.riprova_raccolta ? `<div class="azione" data-azione="riprova_raccolta"><button type="button">🔁 Riprova la raccolta</button></div>` : ""}`;
   } else if (schedaAperta === "scheda") {
     const s = f.scheda;
     corpo.innerHTML = !s ? `<p class="cartello-grande">Scheda da fare</p><p class="tenue">Il disciplinare non è ancora stato letto.</p>`
@@ -980,7 +1029,8 @@ function disegnaFascicolo() {
         ${s.evidenza.length ? `<ul class="attenzione">${s.evidenza.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>` : ""}
         <ul class="elenco-semplice">${s.righe.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
         ${s.altri.length ? `<h3>Da verificare</h3><ul class="elenco-semplice">${s.altri.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>` : ""}
-        <p class="tenue piccolo">${esc(s.info)}</p>`;
+        <p class="tenue piccolo">${esc(s.info)}</p>
+        ${f.azioni?.rifai_scheda ? `<div class="azione" data-azione="rifai_scheda"><button type="button">🔁 Rifai la scheda</button></div>` : ""}`;
   } else if (schedaAperta === "requisiti") {
     const r = f.requisiti;
     corpo.innerHTML = !r ? `<p class="cartello-grande">Scheda da fare</p><p class="tenue">Senza scheda non c'è l'esito dei requisiti.</p>`
@@ -992,15 +1042,69 @@ function disegnaFascicolo() {
             ${q.mandante ? `<br><span class="tenue">Serve a un mandante: ${esc(q.mandante)}</span>` : ""}${q.note?.length
               ? `<br><span class="tenue">${esc([].concat(q.note).join(" · "))}</span>` : ""}</li>`).join("")}</ul></div>`).join("");
   } else if (schedaAperta === "sintesi") {
-    corpo.innerHTML = !f.sintesi ? `<p class="tenue">Nessuna sintesi per questa gara.</p>`
-      : f.sintesi.testo ? `<p class="sintesi">${esc(f.sintesi.testo)}</p>` : `<p class="attenzione">${esc(f.sintesi.scartata)}</p>`;
+    const si = f.sintesi;
+    corpo.innerHTML = !si ? `<p class="cartello-grande">Scheda da fare</p><p class="tenue">Senza gli esiti dei requisiti non c'è la sintesi.</p>`
+      : `${f.curriculum_esempio ? AVVISO_CV : ""}${si.avviso ? `<p class="attenzione">${esc(si.avviso)}</p>` : ""}
+        <p class="sintesi">${esc(si.testo)}</p>
+        <p class="tenue piccolo">${esc(si.nota || "Esiti e conclusione calcolati dal programma.")}</p>
+        ${f.azioni?.sintesi ? `<div class="azione" data-azione="sintesi"><button type="button">✨ ${si.con_gemini ? "Rifai le frasi con Gemini" : "Chiedi le frasi a Gemini"}</button></div>` : ""}`;
   } else {
     corpo.innerHTML = `<h3>Versioni dell'avviso</h3><ul class="elenco-semplice">${f.versioni.map((v) =>
       `<li>${esc(v.testo)} <span class="tenue">· ${esc(v.etichetta)}</span></li>`).join("") || "<li>—</li>"}</ul>
       <h3>Decisioni</h3><ul class="elenco-semplice">${f.storico.map((d) =>
         `<li><b>${esc(d.etichetta)}</b> · ${esc(d.chi)}${d.quando ? ` · ${new Date(d.quando).toLocaleString("it-IT")}` : ""}
-        ${d.nota ? `<br><span class="tenue">${esc(d.nota)}</span>` : ""}</li>`).join("") || "<li>Nessuna decisione.</li>"}</ul>`;
+        ${d.nota ? `<br><span class="tenue">${esc(d.nota)}</span>` : ""}</li>`).join("") || "<li>Nessuna decisione.</li>"}</ul>
+      ${f.sintesi_precedenti?.length ? `<h3>Sintesi precedenti (testo libero, prima della sintesi ibrida)</h3>
+        <ul class="elenco-semplice">${f.sintesi_precedenti.map((x) => `<li><span class="tenue">${x.quando
+          ? new Date(x.quando).toLocaleString("it-IT") : "—"} · ${esc(x.modello)} · ${esc(x.stato)}</span><br>${esc(x.testo)}</li>`).join("")}</ul>` : ""}`;
   }
+  const azione = $(".azione", corpo);
+  if (azione) $("button", azione).addEventListener("click", () => preparaAzione(azione, f));
+}
+
+// ---------------------------------------------------------------- compito 16, blocco 3: azioni con conferma
+const AZIONI = {
+  sintesi: { url: "/api/sintesi", fatto: "Fatto." },
+  rifai_scheda: { url: "/api/coda/rifai",
+    testo: "Rimette in coda la scheda con gli stessi documenti. <b>Solo accoda</b>: la scheda si rifà al prossimo giro o con ▶️ Avvia ora (una richiesta alle API)." },
+  riprova_raccolta: { url: "/api/raccoglitore/riprova",
+    testo: "Ritenta il Raccoglitore su questa gara, con le stesse regole: solo pagine pubbliche, robots.txt rispettato, niente login. Gira in background." },
+};
+
+async function preparaAzione(box, f) {
+  const tipo = box.dataset.azione, a = AZIONI[tipo];
+  let testo = a.testo;
+  box.innerHTML = `<p class="tenue">…</p>`;
+  if (tipo === "sintesi") {
+    let c;
+    try { c = await api(`${a.url}?id=${encodeURIComponent(f.id_procedura)}`); } catch (e) { c = { possibile: false, motivo: e.message }; }
+    if (!box.isConnected) return;
+    if (!c.possibile) { box.innerHTML = `<p class="attenzione">${esc(c.motivo)}</p>`; return; }
+    testo = `Una richiesta a <b>${esc(c.modello)}</b> con ${esc(c.cosa_parte)}. Costo equivalente fino a ${euro(c.preventivo_eur)}
+      ${c.piano === "gratuito" ? "(piano gratuito: nessun addebito)" : ""}${c.limite ? ` · richieste oggi ${c.limite.usate} su ${c.limite.massimo}` : ""}.
+      ${c.tetti !== "ok" ? `<br><span class="attenzione">${esc(c.messaggio_tetti)}</span>` : ""}
+      <br>Gemini scrive solo le frasi con i segnaposti; se non rispetta le regole la sua parte si scarta.`;
+  }
+  box.innerHTML = `<div class="conferma-azione"><p>${testo}</p><div class="riga-pulsanti">
+    <button type="button" class="primario si">Conferma</button><button type="button" class="no">Annulla</button></div></div>`;
+  $(".no", box).addEventListener("click", () => disegnaFascicolo());
+  $(".si", box).addEventListener("click", async (ev) => {
+    ev.target.disabled = true;
+    try {
+      const r = await api(a.url, { id_procedura: f.id_procedura, conferma: true });
+      avviso(r.messaggio, r.stato === "errore");
+      if (tipo === "sintesi") {
+        await apriFascicolo(f.id_procedura);
+        schedaAperta = "sintesi";
+        disegnaFascicolo();
+      } else {
+        box.innerHTML = `<p class="tenue">${esc(r.messaggio)}</p>`;
+      }
+    } catch (e) {
+      ev.target.disabled = false;
+      avviso(e.message, true);
+    }
+  });
 }
 
 function disegnaTimbri() {

@@ -4,7 +4,7 @@ Uso:
   python -m gare.valuta_requisiti <id_fonte> [--profilo file.toml] [--sintesi] [--modello gemini-3.6-flash]
 
 Serve una scheda del disciplinare scheda_v2 nel database (python -m gare.scheda ...). Gli esiti li calcola il codice;
---sintesi fa UNA chiamata alle API (compito SINTESI del router) e la registra in chiamate_api.
+--sintesi fa UNA chiamata alle API con la sola scheda pubblica (sintesi ibrida, compito 16 B4) e la registra.
 Scrive anche collaudo/requisiti_<id>.md.
 """
 import argparse
@@ -156,43 +156,35 @@ def main():
 
 
 def fai_sintesi(conn, archivio, args, titolo, esiti, scheda_id, percorso, bando_id):
-    from gare import impostazioni
-    from gare.costi import Tetti, costo_usd, prezzo_modello
-    from gare.llm_api import ClientGemini, ConfigGemini, ErroreAPI
-    from gare.router_llm import Compito, Dove, scegli
-    from gare.sintesi import VERSIONE_PROMPT, EsitoSintesi, scrivi_sintesi
+    """B4 (compito 16): sintesi IBRIDA. Gemini riceve solo la scheda pubblica (mai il curriculum, quindi vale anche
+    con il profilo vero); esiti, valori e conclusione li scrive il codice."""
+    from types import SimpleNamespace
 
-    if not profilo_fittizio(percorso):     # compito 16: il curriculum vero non va mai alle API esterne
-        return EsitoSintesi("errore", errore="sintesi disattivata con il profilo vero dello studio: manderebbe a Gemini "
-                                             "dati del curriculum (fatturato, servizi). Decisione in attesa.")
-    if scegli(Compito.SINTESI, impostazioni.carica().profilo_hardware) != Dove.API:
-        return EsitoSintesi("errore", errore="la sintesi in locale non è supportata con questo profilo hardware")
-    try:
-        config = ConfigGemini.da_env()
-    except ErroreAPI as e:
-        return EsitoSintesi("errore", errore=str(e))
+    from gare import sintesi_ibrida as si
+    from gare.cruscotto_dati import leggi_schede_ultime
+    from gare.llm_api import ClientGemini, ConfigGemini, ErroreAPI
+
+    dati = next((d for d in leggi_schede_ultime(conn).values() if d["scheda_id"] == scheda_id), None)
+    if dati is None:
+        return SimpleNamespace(stato="errore", errore="scheda non trovata", testo="", numeri_non_trovati=[])
+    client = None
     if args.modello:
+        try:
+            config = ConfigGemini.da_env()
+        except ErroreAPI as e:
+            return SimpleNamespace(stato="errore", errore=str(e), testo="", numeri_non_trovati=[])
         config.modello = args.modello
-    tetti = Tetti.da_impostazioni(impostazioni.carica())
-    client = ClientGemini(config, attese=())  # una sola chiamata: la quota giornaliera è piccola
-    inizio = time.perf_counter()
-    esito = scrivi_sintesi(client, titolo, esiti)
-    secondi = round(time.perf_counter() - inizio, 2)
+        client = ClientGemini(config, attese=())
     try:
-        usd = costo_usd(prezzo_modello(esito.modello or config.modello), esito.token_ingresso,
-                        esito.token_uscita + esito.token_ragionamento)
-    except Exception:
-        usd = 0.0
-    chiamata_id = archivio.registra_chiamata("sintesi", esito.modello or config.modello, VERSIONE_PROMPT, bando_id,
-                                             esito.token_ingresso, esito.token_uscita, esito.token_ragionamento, usd,
-                                             tetti, secondi, "errore" if esito.stato == "errore" else "ok",
-                                             esito.errore or None)
-    conn.execute(
-        "INSERT INTO sintesi_requisiti (scheda_id, profilo, impronta_profilo, stato, testo, numeri_non_trovati, errore,"
-        " modello, versione_prompt, chiamata_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        (scheda_id, percorso.name, impronta_file(percorso), esito.stato, esito.testo, esito.numeri_non_trovati,
-         esito.errore or None, esito.modello or config.modello, VERSIONE_PROMPT, chiamata_id))
-    return esito
+        e = si.fai(conn, dati, titolo, client)
+    except si.SintesiNonPossibile as x:
+        return SimpleNamespace(stato="errore", errore=str(x), testo="", numeri_non_trovati=[])
+    testo = si.componi(esiti, e.frasi if e.stato == "ok" else None, e.punti if e.stato == "ok" else None)
+    if e.stato == "errore":
+        return SimpleNamespace(stato="errore", errore=e.errore, testo="", numeri_non_trovati=[])
+    # 'scartata': la parte di Gemini non c'è, il testo resta quello del codice (esiti e conclusione)
+    nota = "" if e.stato == "ok" else "\n\n(Frasi di Gemini scartate: " + "; ".join(e.problemi) + ")"
+    return SimpleNamespace(stato="ok", testo=testo + nota, errore="", numeri_non_trovati=[])
 
 
 if __name__ == "__main__":

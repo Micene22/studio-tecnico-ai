@@ -43,6 +43,10 @@ app = st.App(
         Route("/api/giro/avvia", api.api_avvia_giro, methods=["POST"]),
         Route("/api/chiave", api.api_chiave, methods=["POST"]),
         Route("/api/impostazioni", api.api_impostazioni, methods=["POST"]),
+        Route("/api/sintesi", api.api_sintesi, methods=["GET", "POST"]),
+        Route("/api/coda/rifai", api.api_rifai_scheda, methods=["POST"]),
+        Route("/api/ricerca", api.api_ricerca, methods=["GET", "POST"]),
+        Route("/api/raccoglitore/riprova", api.api_riprova_raccolta, methods=["POST"]),
         Mount("/gioco", FileVetrina(directory=CARTELLA / "vetrina", html=False), name="gioco"),
     ],
 )

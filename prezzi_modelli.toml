@@ -59,6 +59,9 @@ nota = "Deprecato secondo il listino (da confermare); dal 1/12/2026 instradato s
 # solo nella pagina "Rate limit" di AI Studio col proprio account (https://aistudio.google.com/rate-limit).
 # Fonte dei valori qui sotto: pagina "Rate limit" di AI Studio dell'account del progetto, livello gratuito,
 # letta dal PM il 30/11/2026. Limite 0 = modello NON disponibile col piano gratuito.
+# Ricontrollo della documentazione ufficiale il 05/12/2026: https://ai.google.dev/gemini-api/docs/rate-limits rimanda
+# (301) a https://aistudio.google.com/docs/rate-limits, che ancora non ha i valori dei Flash per il piano gratuito
+# ("can be viewed in Google AI Studio", per progetto) e conferma: RPD azzerate a mezzanotte del Pacifico.
 
 [limiti_gratuiti."gemini-3.8-flash"]
 richieste_al_minuto = 5

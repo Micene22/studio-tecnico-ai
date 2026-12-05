@@ -21,7 +21,7 @@ from gare.cerca import euro
 from gare.riquadro_requisiti import riquadro_requisiti
 from gare.modulo_decisione import modulo_decisione
 from gare.db import DatabaseNonDisponibile, connetti
-from gare.ricerca_fondo import Ricerca
+from gare.ricerca_fondo import RICERCA, Ricerca
 from gare.costi import FUSO
 from gare.triage import Configurazione
 
@@ -92,7 +92,7 @@ def modelli_della_chiave(_maschera: str) -> list[str]:
 
 @st.cache_resource
 def ricerca() -> Ricerca:
-    return Ricerca()  # una per tutto il server: una sola ricerca alla volta
+    return RICERCA  # una per tutto il server, condivisa col gioco: una sola ricerca alla volta
 
 
 def euro2(v: float) -> str:

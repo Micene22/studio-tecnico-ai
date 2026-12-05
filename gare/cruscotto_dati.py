@@ -442,12 +442,16 @@ def leggi_schede_ultime(conn) -> dict[str, dict]:
                      "non_verificate": r[6], "creato": r[7], "scheda_id": r[8], "data_pubblicazione": r[9],
                      "sintesi": None, "qualita": r[10]} for r in righe}
     if schede and conn.execute("SELECT to_regclass('sintesi_requisiti')").fetchone()[0] is not None:
-        for scheda_id, stato, testo, impronta, profilo in conn.execute(
-                "SELECT DISTINCT ON (scheda_id) scheda_id, stato, testo, impronta_profilo, profilo"
-                " FROM sintesi_requisiti ORDER BY scheda_id, creato DESC").fetchall():
+        # la più recente non in errore (un errore di rete non cancella le frasi buone); frasi e problemi via to_jsonb:
+        # così si legge anche un database senza la migrazione 011 (sintesi ibrida)
+        for scheda_id, stato, testo, impronta, profilo, versione, frasi, problemi in conn.execute(
+                "SELECT DISTINCT ON (scheda_id) scheda_id, stato, testo, impronta_profilo, profilo, versione_prompt,"
+                " to_jsonb(r) -> 'frasi', to_jsonb(r) -> 'problemi'"
+                " FROM sintesi_requisiti r ORDER BY scheda_id, (stato = 'errore'), creato DESC").fetchall():
             for d in schede.values():
                 if d["scheda_id"] == scheda_id:
-                    d["sintesi"] = {"stato": stato, "testo": testo, "impronta": impronta, "profilo": profilo}
+                    d["sintesi"] = {"stato": stato, "testo": testo, "impronta": impronta, "profilo": profilo,
+                                    "versione_prompt": versione, "frasi": frasi, "problemi": problemi or []}
     return schede
 
 

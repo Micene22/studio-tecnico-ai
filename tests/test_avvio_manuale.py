@@ -132,12 +132,12 @@ def test_giro_in_corso_409(vero, monkeypatch):
 
 
 def test_conferma_con_coda_e_tetti_residui():
-    spesa = SimpleNamespace(tetti={"giorno": 1.0, "settimana": None, "mese": 5.0},
+    spesa = SimpleNamespace(piano="pagamento", tetti={"giorno": 1.0, "settimana": None, "mese": 5.0},
                             spese_eur={"giorno": 0.4, "settimana": 0.9, "mese": 5.2})
     c = api.conferma_giro(3, spesa)
     assert c["coda"] == 3 and c["residui"] == {"giorno": 0.6, "settimana": None, "mese": 0.0}
     assert c["tetti_superati"] == ["mese"] and "si fermerà" in c["avviso"]
-    assert api.conferma_giro(0, SimpleNamespace(tetti={"mese": 5.0}, spese_eur={"mese": 1.0}))["avviso"] is None
+    assert api.conferma_giro(0, SimpleNamespace(piano="pagamento", tetti={"mese": 5.0}, spese_eur={"mese": 1.0}))["avviso"] is None
 
 
 # ---------------------------------------------------------------- avanzamento ed eventi
@@ -199,7 +199,7 @@ def giro_finto(monkeypatch, vero):
                                                      "passo": {"nome": "coda delle schede"} if stato["in_corso"] else None,
                                                      "ultimo": None})
     monkeypatch.setattr(api, "api_giro_dati", lambda: {"conferma": api.conferma_giro(
-        4, SimpleNamespace(tetti={"giorno": 1.0, "mese": None}, spese_eur={"giorno": 0.25, "mese": 2.0}))})
+        4, SimpleNamespace(piano="gratuito", tetti={"giorno": 1.0, "mese": None}, spese_eur={"giorno": 0.25, "mese": 2.0}))})
     monkeypatch.setattr(am, "avvia", lambda: lanci.append(1) or 1234)
     return lanci, stato
 

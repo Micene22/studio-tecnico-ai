@@ -76,7 +76,9 @@ def test_senza_token_giusto_401(client, token):
             client.headers[api.INTESTAZIONE_TOKEN] = token
         for metodo, percorso in [("GET", "/api/stato"), ("GET", "/api/podio"), ("GET", "/api/menu"),
                                  ("GET", "/api/fascicolo?id=a"), ("GET", "/api/luoghi"), ("GET", "/api/giro"), ("GET", "/api/raccoglitore"), ("POST", "/api/giro/avvia"), ("POST", "/api/decisione"), ("POST", "/api/chiave"),
-                                 ("POST", "/api/impostazioni"), ("GET", "/api/log"), ("GET", "/api/gare"), ("GET", "/api/modelli_locali")]:
+                                 ("POST", "/api/impostazioni"), ("GET", "/api/log"), ("GET", "/api/gare"), ("GET", "/api/modelli_locali"),
+                                 ("GET", "/api/sintesi"), ("POST", "/api/sintesi"), ("POST", "/api/coda/rifai"),
+                                 ("GET", "/api/ricerca"), ("POST", "/api/ricerca"), ("POST", "/api/raccoglitore/riprova")]:
             r = client.request(metodo, percorso, json={} if metodo == "POST" else None)
             assert r.status_code == 401, (metodo, percorso)
             assert "reparti" not in r.text
@@ -308,10 +310,12 @@ def test_fascicolo_senza_scheda(client, monkeypatch):
 
     monkeypatch.setattr(decisioni, "storico", lambda *_: [])
     monkeypatch.setattr(dati, "leggi_versioni", lambda *_: [])
+    monkeypatch.setattr(api, "sintesi_precedenti", lambda *_: [])
     f = client.get("/api/fascicolo", params={"id": "a"}).json()
     assert f["id_procedura"] == "a" and f["scheda"] is None and f["requisiti"] is None
     assert f["decisioni_possibili"] == decisioni.DECISIONI and "fuori_zona" in f["motivi_scarto"]
     assert f["lotti"][0]["importo"] == "200.000,00 €"
+    assert f["sintesi_precedenti"] == [] and f["sintesi"] is None
 
 
 def test_fascicolo_gara_inesistente_404(client):

@@ -183,7 +183,7 @@ ul.attenzione { padding-left: 18px; }
 .requisiti li.req-da_verificare::before { content: "?"; color: #e8a530; font-weight: 800; }
 .cartello-grande { display: inline-block; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; color: #2a1d05;
   background: repeating-linear-gradient(-45deg, #f2c35b 0 12px, #e0a93a 12px 24px); padding: 8px 14px; border-radius: 8px; }
-.sintesi { font-size: 14.5px; line-height: 1.55; }
+.sintesi { font-size: 14.5px; line-height: 1.55; white-space: pre-line; }
 
 .timbri { padding: 12px 18px 16px; border-top: 1px solid rgba(255, 255, 255, 0.1); background: rgba(0, 0, 0, 0.18); }
 .scelte { display: flex; gap: 8px; }
@@ -370,3 +370,12 @@ p.errore { color: #ffb3a6; }
 .cerca-archivio, .filtri-archivio select { font: inherit; font-size: 13px; color: var(--chiaro); background: var(--vetro-chiaro);
   border: 1px solid var(--filo); border-radius: 8px; padding: 6px 9px; }
 .risultati-archivio .voce .titolo { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* compito 16, blocco 3: azioni con conferma nel fascicolo e «Cerca ora» del Ricercatore */
+.azione { margin-top: 12px; }
+.conferma-azione { border: 1px solid rgba(255, 207, 122, 0.45); border-radius: 10px; padding: 10px 12px; background: rgba(255, 207, 122, 0.07); }
+.conferma-azione p { margin: 0 0 8px; }
+.cerca-ora { margin: 10px 0; }
+.cerca-ora label { display: flex; gap: 8px; align-items: center; }
+.cerca-ora input[name=giorni] { width: 70px; }
+.avanzamento-ricerca { max-height: 180px; overflow: auto; font-size: 12px; white-space: pre-wrap; background: rgba(0, 0, 0, 0.25); padding: 8px; border-radius: 8px; }

@@ -471,12 +471,39 @@ def fascicolo(g: dati.Gara, dati_scheda: dict | None, storico: list, versioni: l
         "lotto": x.lotto, "esito": x.esito, "testo": x.testo, "condizioni": x.condizioni,
         "requisiti": [{"stato": r.stato, "requisito": r.requisito, "dettaglio": r.dettaglio,
                        "mandante": r.serve_a_un_mandante, "note": r.note} for r in x.esiti]} for x in lotti]}
-    sintesi = dati_scheda.get("sintesi")
-    if sintesi and sintesi["stato"] == "ok":
-        f["sintesi"] = {"testo": sintesi["testo"]}
-    elif sintesi and sintesi["stato"] == "scartata":
-        f["sintesi"] = {"scartata": "Sintesi scartata: conteneva numeri non presenti negli esiti. Valgono gli esiti."}
+    f["sintesi"] = sintesi_fascicolo(dati_scheda.get("sintesi"), lotti)
     return f
+
+
+def sintesi_fascicolo(sintesi: dict | None, lotti: list) -> dict:
+    """B4: il testo si compone in codice con gli esiti di oggi. Le frasi di Gemini (dalla sola scheda pubblica) ci
+    sono solo se hanno passato il controllo; altrimenti restano gli esiti e la conclusione del programma."""
+    from gare import sintesi_ibrida as si
+
+    ibrida = sintesi is not None and sintesi.get("versione_prompt") == si.VERSIONE_PROMPT
+    frasi = (sintesi.get("frasi") or {}) if ibrida and sintesi["stato"] == "ok" else {}
+    s = {"testo": si.componi(lotti, frasi.get("frasi"), frasi.get("punti")), "con_gemini": bool(frasi),
+         "nota": None, "avviso": None}
+    if frasi:
+        s["nota"] = ("Frasi di Gemini scritte dalla sola scheda pubblica della gara (il curriculum non parte); "
+                     "esiti, valori e conclusione calcolati dal programma.")
+    elif ibrida and sintesi["stato"] == "scartata":
+        s["avviso"] = ("Le frasi di Gemini non rispettavano le regole (" + "; ".join(sintesi.get("problemi") or [])[:300]
+                       + "): scartate. Valgono gli esiti calcolati.")
+    elif ibrida and sintesi["stato"] == "errore":
+        s["avviso"] = "L'ultima richiesta a Gemini non è riuscita: qui solo gli esiti calcolati."
+    return s                    # le sintesi di prima del B4 (testo libero, sintesi_v1) stanno in Versioni (sintesi_precedenti)
+
+
+def sintesi_precedenti(conn, id_procedura: str) -> list[dict]:
+    """Le sintesi di prima del B4 (testo libero, sintesi_v1): restano nel database e si vedono in Versioni."""
+    if conn.execute("SELECT to_regclass('sintesi_requisiti')").fetchone()[0] is None:
+        return []
+    righe = conn.execute(
+        "SELECT r.creato, r.stato, r.testo, r.modello FROM sintesi_requisiti r JOIN schede_gara s ON s.id = r.scheda_id"
+        " JOIN bandi b ON b.id = s.bando_id WHERE b.id_procedura = %s AND r.versione_prompt = 'sintesi_v1'"
+        " ORDER BY r.creato DESC LIMIT 10", (id_procedura,)).fetchall()
+    return [{"quando": c.isoformat() if c else None, "stato": st, "testo": t, "modello": m} for c, st, t, m in righe]
 
 
 def _gara(gare: list, id_procedura: str) -> dati.Gara:
@@ -495,9 +522,14 @@ def api_fascicolo_dati(request: Request, _corpo=None) -> dict:
         storico = dec.storico(conn, "TED", id_procedura)
         versioni = dati.leggi_versioni(conn, id_procedura)
         raccolta = next((r for r in dati.leggi_dati_agenti(conn).raccolte if r["bando_id"] == g.id), None)
+        precedenti = sintesi_precedenti(conn, id_procedura)
     profilo, _ = dati.carica_profilo()
-    return fascicolo(g, schede.get(id_procedura), storico, versioni, oggi(), profilo, raccolta) | {
-        "curriculum_esempio": curriculum_esempio()}
+    f = fascicolo(g, schede.get(id_procedura), storico, versioni, oggi(), profilo, raccolta)
+    acceso = not demo.attiva()
+    return f | {"curriculum_esempio": curriculum_esempio(), "sintesi_precedenti": precedenti, "azioni": {   # blocco 3
+        "sintesi": acceso and bool((f["requisiti"] or {}).get("lotti")),
+        "rifai_scheda": acceso and f["scheda"] is not None,
+        "riprova_raccolta": acceso and raccolta is not None and raccolta["stato"] != "scaricati"}}
 
 
 def api_decisione_dati(_request, corpo: dict) -> dict:
@@ -569,9 +601,28 @@ def conferma_giro(coda: int, spesa) -> dict:
             residui[periodo] = None if not tetto else round(max(0.0, tetto - speso), 2)
             if tetto and speso >= tetto:
                 superati.append(periodo)
-    return {"coda": coda, "residui": residui, "tetti_superati": superati,
-            "avviso": ("Tetto di spesa raggiunto: il giro farà la ricerca e si fermerà prima delle schede, come quello "
-                       "automatico.") if superati else None}
+    gratuito = spesa is not None and spesa.piano == "gratuito"
+    if not superati:
+        avviso = None
+    elif gratuito:      # decisione di Paolo (05/12/2026): col piano gratuito i tetti in euro sono solo informativi
+        avviso = ("Tetto superato nella spesa equivalente: col piano gratuito è solo un'informazione, il giro fa anche "
+                  "le schede. Frenano solo i limiti del piano (richieste al minuto e al giorno).")
+    else:
+        avviso = ("Tetto di spesa raggiunto: il giro farà la ricerca e si fermerà prima delle schede, come quello "
+                  "automatico.")
+    return {"coda": coda, "residui": residui, "tetti_superati": superati, "gratuito": gratuito, "avviso": avviso}
+
+
+AVVISO_FATTURAZIONE = ("Piano gratuito: nessun addebito. Attenzione: se sul progetto Google è attiva la fatturazione, "
+                       "le chiamate si pagano davvero e i tetti vanno riattivati scegliendo 'a pagamento'.")
+
+
+def stati_spesa(spesa) -> dict:
+    """Stato di ogni periodo; col piano gratuito un tetto superato è solo informativo (non blocca)."""
+    stati = {k: spesa.stato(k) for k in spesa.spese_eur}
+    if spesa.piano == "gratuito":
+        stati = {k: "superato (solo informativo)" if v == "superato" else v for k, v in stati.items()}
+    return stati
 
 
 def api_giro_dati(_request=None, _corpo=None) -> dict:
@@ -645,7 +696,8 @@ def api_menu_dati(_request=None, _corpo=None) -> dict:
             "da": imp.origini.get("modello_gemini")},
         "spesa": None if spesa is None else {
             "piano": spesa.piano, "periodi": {k: round(v, 4) for k, v in spesa.spese_eur.items()},
-            "tetti": spesa.tetti, "stati": {k: spesa.stato(k) for k in spesa.spese_eur},
+            "tetti": spesa.tetti, "stati": stati_spesa(spesa),
+            "avviso_piano": AVVISO_FATTURAZIONE if spesa.piano == "gratuito" else None,
             "uso_oggi": spesa.uso_giorno, "totale_demo": totale_demo, "limiti": limiti},
         "impostazioni": {"piano": imp.piano, "tetto_giorno_eur": imp.tetto_giorno_eur,
                          "tetto_settimana_eur": imp.tetto_settimana_eur, "tetto_mese_eur": imp.tetto_mese_eur,
@@ -850,7 +902,7 @@ def bacheca(d: dict, lampadine: list[dict]) -> dict:
                                   "etichetta": x.etichetta, "chi": x.chi, "quando": x.creato.isoformat()} for x in ultime]},
         "servizi": lampadine,
         "spesa": None if sp is None else {"piano": sp.piano, "periodi": {k: round(v, 4) for k, v in sp.spese_eur.items()},
-                                          "tetti": sp.tetti, "stati": {k: sp.stato(k) for k in sp.spese_eur}},
+                                          "tetti": sp.tetti, "stati": stati_spesa(sp)},
     }
 
 
@@ -1064,6 +1116,120 @@ def api_log_dati(request, _corpo=None, cartella: Path | None = None) -> dict:
             "errori": [i for i, r in enumerate(righe) if _ERRORE_LOG.search(r)]}
 
 
+# ---------------------------------------------------------------- compito 16, blocco 3: azioni che accodano o costano
+
+def _conferma(corpo: dict, cosa: str) -> None:
+    if demo.attiva():
+        raise RichiestaNonValida(f"Nella demo {cosa} è spento", 403)
+    if corpo.get("conferma") is not True:
+        raise RichiestaNonValida(f"Serve la conferma per {cosa}")
+
+
+def _gara_e_scheda(conn, id_procedura: str) -> tuple:
+    g = _gara(dati.leggi_gare(conn), id_procedura)
+    return g, dati.leggi_schede_ultime(conn).get(g.id_procedura)
+
+
+def api_sintesi_dati(request: Request, corpo: dict) -> dict:
+    """B4. GET: cosa costa e se si può (prima della conferma). POST {id_procedura, conferma}: UNA chiamata a Gemini
+    con la sola scheda pubblica; il testo si compone in codice con gli esiti (il curriculum non parte mai)."""
+    from gare import sintesi_ibrida as si
+    from gare.costi import ConfigurazioneCosti
+    from gare.db_schede import ArchivioSchede
+    from gare.llm_api import ConfigGemini, ErroreAPI
+
+    if demo.attiva():
+        raise RichiestaNonValida("Nella demo le API sono spente", 403)
+    post = request is not None and request.method == "POST"
+    id_procedura = str((corpo.get("id_procedura") if post else request.query_params.get("id")) or "")
+    if post:
+        _conferma(corpo, "la sintesi")
+    with db.connetti() as conn:
+        db.applica_migrazioni(conn)
+        g, dati_scheda = _gara_e_scheda(conn, id_procedura)
+        if dati_scheda is None or esiti_gara(dati_scheda, oggi()) is None:
+            raise RichiestaNonValida("Serve prima la scheda del disciplinare con i requisiti per lotto", 409)
+        try:
+            if not post:
+                modello = ConfigGemini.da_env().modello
+                nomi = si.nomi_requisiti(dati_scheda["scheda"], (dati_scheda.get("data_pubblicazione") or oggi()).year)
+                c = si.controlli(ArchivioSchede(conn), imp_mod.carica(), modello,
+                                 len(si.materiale(g.titolo, dati_scheda["scheda"], nomi)))
+                return c | {"possibile": True, "requisiti": len(nomi),
+                            "cosa_parte": "solo i requisiti pubblici della gara (dalla scheda): il curriculum resta qui"}
+            esito = si.fai(conn, dati_scheda, g.titolo)
+        except (si.SintesiNonPossibile, ErroreAPI, ConfigurazioneCosti) as e:     # chiave mancante, prezzo assente...
+            if not post:
+                return {"possibile": False, "motivo": str(e)}
+            raise RichiestaNonValida(str(e), 409) from e
+    messaggi = {"ok": f"Sintesi pronta per {g.id_fonte}",
+                "scartata": "Gemini non ha rispettato le regole: la sua parte è scartata, restano gli esiti calcolati",
+                "errore": f"Richiesta a Gemini non riuscita: {esito.errore[:200]}"}
+    return {"stato": esito.stato, "messaggio": messaggi[esito.stato], "problemi": esito.problemi[:10]}
+
+
+def api_rifai_scheda_dati(_request, corpo: dict) -> dict:
+    """B5: rimette in coda l'ultima scheda con gli stessi documenti. Solo accoda: la fa il giro (o «Avvia ora»)."""
+    from gare.coda_schede import rimetti_in_coda
+    from gare.db_schede import ArchivioSchede
+
+    _conferma(corpo, "rifare la scheda")
+    with db.connetti() as conn:
+        g = _gara(dati.leggi_gare(conn), str(corpo.get("id_procedura") or ""))
+        testo = rimetti_in_coda(ArchivioSchede(conn), g.id_fonte)
+    if not testo.endswith(("messo in coda", "era già in coda")):
+        raise RichiestaNonValida(testo, 409)
+    return {"ok": True, "messaggio": f"{testo}: la scheda si rifà al prossimo giro (o con ▶️ Avvia ora)"}
+
+
+def _nessun_giro(cosa: str) -> None:
+    if avvio_manuale.giro_in_corso():
+        raise RichiestaNonValida(f"C'è un giro in corso: {cosa} dopo, quando finisce", 409)
+
+
+def stato_processo(p) -> dict:
+    s = p.stato()
+    return {"in_corso": False, "riuscita": None, "righe": []} if s is None else {
+        "in_corso": s.in_corso, "riuscita": None if s.in_corso else s.riuscita, "righe": s.ultime_righe}
+
+
+def api_ricerca_dati(request: Request, corpo: dict) -> dict:
+    """E5. GET: avanzamento. POST {giorni 1-90, conferma}: la stessa ricerca della vista classica (TED, filtro,
+    valutazione rapida in locale), niente API a pagamento. Una sola ricerca alla volta, mai durante un giro."""
+    from gare.ricerca_fondo import RICERCA
+
+    if demo.attiva():
+        raise RichiestaNonValida("Nella demo la ricerca è spenta", 403)
+    if request is None or request.method != "POST":
+        return stato_processo(RICERCA)
+    _conferma(corpo, "la ricerca")
+    giorni = corpo.get("giorni")
+    if not isinstance(giorni, int) or isinstance(giorni, bool) or not 1 <= giorni <= 90:
+        raise RichiestaNonValida("Giorni da controllare: un numero da 1 a 90")
+    _nessun_giro("la ricerca")
+    if not RICERCA.avvia(giorni):
+        raise RichiestaNonValida("C'è già una ricerca in corso", 409)
+    return {"ok": True, "messaggio": f"Ricerca avviata sugli ultimi {giorni} giorni"}
+
+
+def api_riprova_raccolta_dati(_request, corpo: dict) -> dict:
+    """E7: ritenta il Raccoglitore su UNA gara a mano (stesse regole: robots.txt, solo pagine pubbliche, tetti)."""
+    import sys
+
+    from gare.ricerca_fondo import RACCOLTA
+
+    _conferma(corpo, "la raccolta")
+    with db.connetti() as conn:
+        g = _gara(dati.leggi_gare(conn), str(corpo.get("id_procedura") or ""))
+        r = next((x for x in dati.leggi_dati_agenti(conn).raccolte if x["bando_id"] == g.id), None)
+    if r is not None and r["stato"] == "scaricati":
+        raise RichiestaNonValida("I documenti di questa gara sono già scaricati", 409)
+    _nessun_giro("la raccolta")
+    if not RACCOLTA.avvia(comando=[sys.executable, "-m", "gare.raccoglitore", "--solo", g.id_fonte]):
+        raise RichiestaNonValida("C'è già una raccolta in corso", 409)
+    return {"ok": True, "messaggio": f"Raccolta avviata per {g.id_fonte}: l'esito compare nel fascicolo"}
+
+
 api_log = protetta(api_log_dati)
 api_raccoglitore = protetta(api_raccoglitore_dati)
 api_giro = protetta(api_giro_dati)
@@ -1078,3 +1244,7 @@ api_menu = protetta(api_menu_dati)
 api_chiave = protetta(api_chiave_dati)
 api_impostazioni = protetta(api_impostazioni_dati)
 api_luoghi = protetta(api_luoghi_dati)
+api_sintesi = protetta(api_sintesi_dati)
+api_rifai_scheda = protetta(api_rifai_scheda_dati)
+api_ricerca = protetta(api_ricerca_dati)
+api_riprova_raccolta = protetta(api_riprova_raccolta_dati)

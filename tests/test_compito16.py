@@ -295,16 +295,6 @@ def test_in_demo_niente_avviso(monkeypatch):
     assert vr.profilo_fittizio(demo.PROFILO_DEMO)
 
 
-def test_sintesi_mai_con_il_profilo_vero(tmp_path, monkeypatch):
-    """Il curriculum vero non va a Gemini: nessun client, nessuna chiamata, nessuna riga nel database."""
-    from gare import llm_api
-    vero = tmp_path / "profilo_studio.toml"
-    vero.write_text((BASE / "profilo_studio.example.toml").read_text(encoding="utf-8"), encoding="utf-8")
-    monkeypatch.setattr(llm_api.ConfigGemini, "da_env", classmethod(lambda cls: pytest.fail("non doveva chiamare")))
-    e = vr.fai_sintesi(None, None, SimpleNamespace(modello=None), "titolo", [], 1, vero, 1)
-    assert e.stato == "errore" and "profilo vero" in e.errore
-
-
 def test_avviso_nello_stato_e_nel_gioco(monkeypatch):
     monkeypatch.setattr(vr, "curriculum_di_esempio", lambda: True)
     assert api.curriculum_esempio() is True

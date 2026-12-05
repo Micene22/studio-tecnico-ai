@@ -70,6 +70,8 @@ def _app(chiamate: list, sconosciute: list, giro_finito: bool = False):
             return JSONResponse({"avviato": True, "pid": 0, "messaggio": "PROVA: nessun giro vero"})
         if nome == "decisione" or nome == "chiave" or nome == "impostazioni":
             return JSONResponse({"ok": True, "messaggio": "PROVA: non salvato"})
+        if r.method == "POST" and nome in ("sintesi", "coda/rifai", "ricerca", "raccoglitore/riprova"):   # blocco 3
+            return JSONResponse({"ok": True, "stato": "ok", "messaggio": f"PROVA: {nome} non eseguito", "problemi": []})
         if (DATI / f"{nome}.json").exists():
             d = leggi(nome)
             if giro_finito and nome in ("stato", "giro"):
@@ -219,6 +221,32 @@ async def _apri_gioco(url: str, porta_cdp: int, profilo: str, giro_finito: bool 
                 await js("gioco.apriArchivio(); document.querySelector('[data-pannello=spesa]').click()")
                 await asyncio.sleep(1.5)
                 esito["largo_rimasto"] = await js("document.querySelector('#pannello').classList.contains('largo')")
+                # compito 16, blocco 3: azioni con conferma nel fascicolo e «Cerca ora» del Ricercatore
+                await js("gioco.apriFascicolo('98adc4b0-1cec-42d0-9204-acb29a66e2fc')")
+                await asyncio.sleep(1.5)
+                await js("document.querySelector('#fascicolo [data-k=sintesi]').click()")
+                await asyncio.sleep(0.3)
+                esito["sintesi"] = await js("document.querySelector('#fascicolo .sintesi')?.innerText || ''")
+                await js("document.querySelector('#fascicolo [data-azione=sintesi] button').click()")
+                esito["conferma_sintesi"] = await attendi(
+                    "(document.querySelector('#fascicolo .conferma-azione')?.innerText || '').includes('curriculum resta qui')", 10)
+                await js("document.querySelector('#fascicolo .conferma-azione .si').click()")
+                await asyncio.sleep(2)
+                esito["dopo_sintesi"] = await js("document.querySelector('#fascicolo [data-k=sintesi]')?.classList.contains('attiva')")
+                for scheda, azione in (("scheda", "rifai_scheda"), ("gara", "riprova_raccolta")):
+                    await js(f"document.querySelector('#fascicolo [data-k={scheda}]').click()")
+                    await asyncio.sleep(0.3)
+                    await js(f"document.querySelector('#fascicolo [data-azione={azione}] button').click()")
+                    await asyncio.sleep(0.3)
+                    await js("document.querySelector('#fascicolo .conferma-azione .si').click()")
+                    await asyncio.sleep(0.8)
+                    esito[azione] = await js(f"document.querySelector('#fascicolo [data-azione={azione}]')?.innerText || ''")
+                await js("document.querySelector('#fascicolo .chiudi')?.click()")
+                await js("gioco.apriAgente({agente: 'ricercatore'})")
+                await asyncio.sleep(0.5)
+                await js("document.querySelector('.avvia-ricerca').click()")
+                esito["cerca_ora"] = await attendi(
+                    "(document.querySelector('.avanzamento-ricerca')?.innerText || '').includes('Ricerca di prova conclusa')", 10)
                 await cdp("Runtime.evaluate", expression="1")          # raccoglie gli ultimi messaggi
         return errori, esito
     finally:
@@ -255,6 +283,10 @@ def test_gioco_in_modalita_reale_senza_errori_in_console(giro_finito):
     assert esito["elenco"] > 0 and esito["proroga"] and esito["tendina"]
     assert "Archivio" in esito["vai_a"] and "Da caricare a mano" in esito["vai_a"]
     assert esito["largo_rimasto"] is False
+    assert "(PROVA)" in esito["sintesi"] and esito["conferma_sintesi"] and esito["dopo_sintesi"]
+    assert "PROVA: coda/rifai" in esito["rifai_scheda"] and "PROVA: raccoglitore/riprova" in esito["riprova_raccolta"]
+    assert esito["cerca_ora"]
+    assert ("POST", "ricerca") in chiamate and ("GET", "sintesi") in chiamate
     if giro_finito:
         assert esito["carte_podio"] == {"quante": 3, "sovrapposte": False}
         assert esito["avviso_bacheca"]
