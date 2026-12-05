@@ -3,7 +3,7 @@
 # al sistema (PowerShell con -ExecutionPolicy Bypass vale solo per questo processo).
 #
 #   giro.ps1 -Giro mattina   06:00: avvia LM Studio e carica il modello, ricerca TED (7 giorni) con salvataggio e
-#                            valutazione rapida, poi un giro della coda delle schede
+#                            valutazione rapida, Raccoglitore dei documenti, poi un giro della coda delle schede
 #   giro.ps1 -Giro sera      22:00: solo la coda delle schede (sera e notte i modelli Flash rispondono meglio)
 #   giro.ps1 -Giro manuale   pulsante "Avvia ora" (compito 13): come il mattino, quando lo decide l'utente.
 #                            Con -BloccoPreso il lucchetto l'ha già preso il gestionale (gare/avvio_manuale.py).
@@ -102,6 +102,9 @@ try {
         }
         Scrivi-Passo 'ricerca'
         $esiti['ricerca'] = Esegui 'Ricerca TED (7 giorni) con salvataggio e valutazione rapida' @('-m', 'gare.cerca', '--giorni', '7', '--salva', '--valuta')
+        # Raccoglitore (compito 14): documenti di gara dalle pagine pubbliche, solo per le gare che hanno passato il triage
+        Scrivi-Passo 'raccoglitore'
+        $esiti['raccoglitore'] = Esegui 'Raccoglitore dei documenti di gara' @('-m', 'gare.raccoglitore')
     }
     Scrivi-Passo 'coda_schede'
     $esiti['coda_schede'] = Esegui 'Coda delle schede' @('-m', 'gare.coda_schede')

@@ -35,7 +35,7 @@ const dataIt = (iso) => (iso ? new Date(`${iso.slice(0, 10)}T12:00:00`).toLocale
 const euro = (v) => (v == null ? "—" : `${v.toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`);
 const oraIt = (iso) => new Date(iso).toLocaleString("it-IT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 const ICONE_EVENTO = { bando: "📥", scartata: "⛔", scheda: "📄", decisione: "🔖", ricerca: "🔎", giro: "✅",
-  in_corso: "⏳", errore: "⚠️" };
+  in_corso: "⏳", errore: "⚠️", documenti: "📎", a_mano: "✋" };
 
 // ---------------------------------------------------------------- avvio
 let stato = await api("/api/stato").catch((e) => {
@@ -66,7 +66,7 @@ mostraStato(stato);
 await aggiornaPodio();
 await aggiornaLuoghi().catch((e) => avviso(e.message, true));
 setInterval(() => aggiornaTutto().catch(() => {}), OGNI_MS);
-window.gioco = { campus, podio, luoghi, api };       // per il collaudo dalla console
+window.gioco = { campus, podio, luoghi, api, apriAgente, apriFascicolo };       // per il collaudo dalla console
 
 async function aggiornaTutto() {
   stato = await api("/api/stato");
@@ -90,6 +90,7 @@ async function aggiornaPodio() {
 function mostraStato(s) {
   campus.aggiorna(s.reparti, s.agenti, campus.scelto);
   $("#studio").textContent = s.studio || "Gestionale gare";
+  $("#studio").title = s.studio || "Gestionale gare";        // nome intero al passaggio del mouse (nella barra si accorcia)
   $("#chip-demo").hidden = !s.demo;
   $("#icona-demo").hidden = !s.demo;
   const b = s.barra;
@@ -246,7 +247,27 @@ function chiudiTutto() {
   $("#pannello").hidden = true;
   $("#fascicolo").hidden = true;
 }
-for (const c of document.querySelectorAll(".pannello .chiudi")) c.addEventListener("click", () => { c.closest(".pannello").hidden = true; });
+for (const c of document.querySelectorAll(".pannello .chiudi")) c.addEventListener("click", () => {
+  c.closest(".pannello").hidden = true;
+  if (c.closest("#pannello") && campus.dentro) guardaInUfficio(campus.uffici[campus.dentro].centro);   // ufficio di nuovo al centro
+});
+
+// dentro un ufficio: sposta la vista (stessa angolazione e zoom) verso un punto, in modo morbido
+async function guardaInUfficio(punto, ms = 450) {
+  if (campus.transizione) return;
+  const da = campus.controlli.target.clone();
+  await campus._anima(ms, (k) => campus._guarda(da.clone().lerp(punto, k)));
+}
+
+// pannello di un agente aperto: l'agente va nella parte di schermo libera, a sinistra del pannello (come per i luoghi)
+function inquadraAgente(chiave) {
+  const u = campus.dentro && campus.uffici[campus.dentro];
+  const p = u?.postazioni[chiave];
+  if (!p) return;
+  const punto = p.g.getWorldPosition(new THREE.Vector3()).setY(u.centro.y);
+  const distanza = campus.camera.position.distanceTo(campus.controlli.target) / (campus.camera.zoom || 1);
+  return guardaInUfficio(spostaPerPannello(punto, distanza));
+}
 window.addEventListener("keydown", (ev) => { if (ev.key === "Escape") chiudiTutto(); });
 
 function pannello(titolo, html) {
@@ -405,14 +426,48 @@ function pannelloDemo(m) {
     dati di esempio nello schema «demo».</li><li>Le decisioni col timbro si registrano nella demo, come nella vista classica.</li></ul>`);
 }
 
+// ---------------------------------------------------------------- Raccoglitore (compito 14)
+function bloccoRaccolta(r) {
+  if (!r) return "";
+  const portale = r.link ? ` · <a href="${esc(r.link)}" target="_blank" rel="noopener noreferrer">apri il portale ↗</a>` : "";
+  return `<div class="raccolta ${r.stato}"><b>Raccoglitore: ${esc(r.nome)}</b> · ${esc(r.motivo)}${portale}
+    ${r.file.length ? `<span class="dettagli">${r.disciplinare ? `Disciplinare: ${esc(r.disciplinare)} · ` : ""}${r.file.map(esc).join(", ")}</span>` : ""}</div>`;
+}
+
+async function apriRaccoglitore(a) {
+  const p = pannello(`${a.nome}`, `<p class="tenue">${esc(a.funzione)}</p>
+    <div class="riga-stato"><b>${esc(NOMI_STATO[a.stato] || a.stato)}</b> · ${esc(a.motivo)}</div><div class="corpo-raccoglitore">…</div>`);
+  const corpo = p.querySelector(".corpo-raccoglitore");
+  let r;
+  try { r = await api("/api/raccoglitore"); } catch (e) { corpo.textContent = `Non riesco a leggere i dati: ${e.message}`; return; }
+  if (r.demo) { corpo.innerHTML = `<p class="tenue">Nella demo il Raccoglitore non scarica niente.</p>`; return; }
+  const tot = r.copertura.reduce((s, x) => ({ gare: s.gare + x.gare, doc: s.doc + x.documenti }), { gare: 0, doc: 0 });
+  corpo.innerHTML = `
+    <p class="tenue">Solo pagine pubbliche: robots.txt rispettato, niente login, SPID o CAPTCHA.
+      ${r.ultimo_giro ? `Ultimo giro ${esc(r.ultimo_giro.giro)} ${oraIt(r.ultimo_giro.inizio)}: ${r.ultimo_giro.ok ? "ok" : "errore"}.` : ""}</p>
+    ${tot.gare ? `<h3>Copertura per piattaforma · ${tot.doc} su ${tot.gare} (${Math.round(100 * tot.doc / tot.gare)}%)</h3>
+    <table class="tabella"><tr><th>Piattaforma</th><th>Gare</th><th>Con documenti</th><th>A mano</th><th>%</th></tr>
+    ${r.copertura.map((x) => `<tr><td>${esc(x.piattaforma)}</td><td>${x.gare}</td><td>${x.documenti}</td><td>${x.a_mano}</td><td>${x.percentuale}%</td></tr>`).join("")}</table>`
+      : `<p class="tenue">Nessuna raccolta ancora: parte con il giro del mattino o con «Avvia ora».</p>`}
+    <h3>Gare bloccate e perché (${r.bloccate.length})</h3>
+    ${r.bloccate.map((x) => `<div class="voce-raccolta"><b>${esc(x.id_fonte)}</b> · ${esc(x.piattaforma)}${bloccoRaccolta(x)}</div>`).join("") || "<p class='tenue'>Nessuna.</p>"}
+    <h3>Documenti scaricati (${r.scaricate.length})</h3>
+    ${r.scaricate.map((x) => `<div class="voce-raccolta"><b>${esc(x.id_fonte)}</b> · ${esc(x.piattaforma)}${bloccoRaccolta(x)}</div>`).join("") || "<p class='tenue'>Nessuno.</p>"}`;
+}
+
 // ---------------------------------------------------------------- agenti (clic dentro gli uffici)
 function apriAgente({ agente }) {
   if (!agente) return;
   const a = stato.agenti.find((x) => x.chiave === agente);
   if (!a) return;
+  if (a.chiave === "raccoglitore") {
+    apriRaccoglitore(a);
+    return inquadraAgente(a.chiave);
+  }
   pannello(`${a.nome}`, `<p class="tenue">${esc(a.funzione)}</p>
     <div class="riga-stato"><b>${esc(NOMI_STATO[a.stato] || a.stato)}</b> · ${esc(a.motivo)}</div>
     <p class="tenue">Il dettaglio completo dell'agente è nella <a href="/">vista classica</a>.</p>`);
+  inquadraAgente(a.chiave);
 }
 
 // ---------------------------------------------------------------- elenchi dei tabelloni
@@ -424,6 +479,7 @@ function voceGara(c, grigia = false) {
     <span class="dettagli">${esc(c.id_fonte)} · ${esc(c.importo)} · ${c.giorni == null ? "scadenza da verificare"
       : c.giorni < 0 ? `scaduta da ${-c.giorni} gg` : `scade tra ${c.giorni} gg`}${c.decisione_etichetta ? ` · <b>${esc(c.decisione_etichetta)}</b>` : ""}</span>
     ${c.triage ? `<span class="dettagli">Valutazione: ${esc(c.triage)}</span>` : ""}
+    ${c.raccolta ? `<span class="dettagli">Raccoglitore: ${esc(c.raccolta.motivo)}</span>` : ""}
     ${c.motivo ? `<span class="dettagli">Scartata dal filtro: ${esc(c.motivo)}</span>` : ""}</button>`;
 }
 
@@ -606,7 +662,8 @@ function disegnaFascicolo() {
       <table class="tabella"><tr><th>Lotto</th><th>Importo</th><th>Nella fascia</th></tr>
       ${f.lotti.map((l) => `<tr><td>${l.numero}</td><td>${esc(l.importo)}</td><td>${l.in_fascia ? "sì" : "no"}</td></tr>`).join("")}</table>
       <p>${f.url_avviso ? `<a href="${esc(f.url_avviso)}" target="_blank" rel="noopener noreferrer">Avviso su TED ↗</a>` : ""}
-      ${f.url_documenti.map((u, i) => ` · <a href="${esc(u)}" target="_blank" rel="noopener noreferrer">Documenti ${i + 1} ↗</a>`).join("")}</p>`;
+      ${f.url_documenti.map((u, i) => ` · <a href="${esc(u)}" target="_blank" rel="noopener noreferrer">Documenti ${i + 1} ↗</a>`).join("")}</p>
+      ${bloccoRaccolta(f.raccolta)}`;
   } else if (schedaAperta === "scheda") {
     const s = f.scheda;
     corpo.innerHTML = !s ? `<p class="cartello-grande">Scheda da fare</p><p class="tenue">Il disciplinare non è ancora stato letto.</p>`

@@ -612,6 +612,7 @@ class DatiAgenti:
     sintesi_ultima: dict | None = None      # creato, stato, modello, id_fonte
     sintesi_conteggi: dict[str, int] = field(default_factory=dict)
     errori_sintesi: list[tuple[datetime, str]] = field(default_factory=list)
+    raccolte: list[dict] = field(default_factory=list)     # Raccoglitore (migrazione 010), le più recenti prima
 
 
 @dataclass
@@ -794,13 +795,40 @@ def stati_agenti(agenti, dati: DatiAgenti, gare: list[Gara], ultima: UltimaRicer
                   + (f", prossima: {scad.TIPI[prossima.tipo]} di {prossima.id_fonte} il {prossima.data:%d/%m/%Y}" if prossima else ""))
         return StatoAgente(a.chiave, s, m, lavoro, None, "", modello="nessun modello: date dalla scheda o da TED")
 
+    def r_raccolta(a):
+        rac = dati.raccolte
+        from gare.raccoglitore.archivio import ancora_a_mano
+        con_scheda = {g.id for g in gare if g.id_procedura in schede}
+        a_mano = [x for x in rac if ancora_a_mano(x, x["bando_id"] in con_scheda)
+                  and not any(g.id == x["bando_id"] and decisioni.get(g.id_procedura) for g in gare)]
+        errori = [f"{x['id_fonte']}: {x['motivo']}" for x in rac if x["stato"] == "errore"][:3]
+        if (giro := _passo_fallito(giri, "raccoglitore")):
+            s, m = "errore", f"Raccoglitore non riuscito nel giro {giro}"
+        elif giro_ricerca or giro_in_corso == "manuale":
+            s, m = "lavoro", "Raccolta dei documenti con il giro"
+        elif a_mano:
+            s, m = "attesa", f"{_plurale(len(a_mano), 'gara', 'gare')} con i documenti da caricare a mano o da controllare"
+        else:
+            s, m = "fermo", "Nessuna gara da raccogliere"
+        con_doc = sum(x["stato"] in ("scaricati", "da_controllare") for x in rac)
+        u = rac[0] if rac else None
+        lavoro = (f"{u['id_fonte']}: {NOMI_RACCOLTA.get(u['stato'], u['stato'])} · {len(rac)} gare viste, "
+                  f"{con_doc} con i documenti, {sum(x['stato'] == 'da_caricare_a_mano' for x in rac)} a mano"
+                  ) if u else "Nessuna raccolta"
+        return StatoAgente(a.chiave, s, m, lavoro, u["aggiornato"] if u else None,
+                           NOMI_RACCOLTA.get(u["stato"], "") if u else "", errori,
+                           modello="nessun modello: solo pagine pubbliche (robots.txt rispettato, niente login)")
+
     regole = {"ricerca": r_ricerca, "triage": r_triage, "scheda": r_scheda, "requisiti": r_requisiti,
+              "raccolta": r_raccolta,
               "sintesi": r_sintesi, "decisioni": r_decisioni, "scadenze": r_scadenze,
               "in_arrivo": lambda a: StatoAgente(a.chiave, "in_arrivo", "Funzione non ancora attiva")}
     return {a.chiave: regole[a.regola](a) for a in agenti}
 
 
-REGOLE_AGENTI = ("ricerca", "triage", "scheda", "requisiti", "sintesi", "decisioni", "scadenze", "in_arrivo")
+REGOLE_AGENTI = ("ricerca", "triage", "raccolta", "scheda", "requisiti", "sintesi", "decisioni", "scadenze", "in_arrivo")
+NOMI_RACCOLTA = {"scaricati": "documenti scaricati", "da_controllare": "documenti da controllare",
+                 "da_caricare_a_mano": "documenti da caricare a mano", "errore": "errore, si riprova"}
 
 
 def leggi_dati_agenti(conn, ora: datetime | None = None) -> DatiAgenti:
@@ -839,4 +867,7 @@ def leggi_dati_agenti(conn, ora: datetime | None = None) -> DatiAgenti:
     d.sintesi_conteggi = dict(q("SELECT stato, count(*) FROM sintesi_requisiti GROUP BY stato"))
     d.errori_sintesi = q("SELECT creato, stato || ': ' || coalesce(errore, array_to_string(numeri_non_trovati, ', '))"
                          " FROM sintesi_requisiti WHERE stato <> 'ok' ORDER BY creato DESC LIMIT 3")
+    if conn.execute("SELECT to_regclass('raccolte')").fetchone()[0] is not None:
+        from gare.raccoglitore.archivio import leggi_raccolte
+        d.raccolte = leggi_raccolte(conn)
     return d

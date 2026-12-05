@@ -35,6 +35,7 @@ class Agente:
 AGENTI: tuple[Agente, ...] = (
     Agente("ricercatore", "gare", "Ricercatore", "ricerca su TED e filtro", "ricerca", "Riepilogo", 0),
     Agente("valutatore", "gare", "Valutatore", "valutazione rapida col modello locale", "triage", "Risultati", 1),
+    Agente("raccoglitore", "gare", "Raccoglitore", "documenti di gara dai portali pubblici", "raccolta", "Riepilogo", 3),
     Agente("lettore", "schede", "Lettore", "scheda del disciplinare", "scheda", "Risultati", 2,
            spesa=("scheda_disciplinare",)),
     Agente("verificatore", "schede", "Verificatore", "requisiti dello studio", "requisiti", "Risultati", 3),

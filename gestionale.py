@@ -36,6 +36,7 @@ app = st.App(
         Route("/api/menu", api.api_menu),
         Route("/api/luoghi", api.api_luoghi),
         Route("/api/giro", api.api_giro),
+        Route("/api/raccoglitore", api.api_raccoglitore),
         Route("/api/giro/avvia", api.api_avvia_giro, methods=["POST"]),
         Route("/api/chiave", api.api_chiave, methods=["POST"]),
         Route("/api/impostazioni", api.api_impostazioni, methods=["POST"]),

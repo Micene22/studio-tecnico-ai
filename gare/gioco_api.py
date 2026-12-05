@@ -29,6 +29,7 @@ from gare import scadenziario as scad
 from gare import segreti
 from gare.agenti import AGENTI
 from gare.percorsi import CARTELLA_PROGETTO
+from gare.raccoglitore.archivio import ancora_a_mano
 
 TOKEN = secrets.token_urlsafe(32)        # uno per avvio del server: chi non ha aperto /gioco non lo conosce
 INTESTAZIONE_TOKEN = "X-Gestionale-Token"
@@ -133,6 +134,7 @@ def _leggi_tutto() -> dict:
              "coda": dati.leggi_coda_schede(conn), "agenti": dati.leggi_dati_agenti(conn),
              "spesa": dati.leggi_spesa(conn, imp_mod.carica())}
     d["oggi"] = oggi()
+    d["raccolte"] = {r["bando_id"]: r for r in d["agenti"].raccolte}
     d["profilo"], _ = dati.carica_profilo()
     d["scadenze"] = scad.costruisci(d["gare"], d["decisioni"], d["schede"])
     d["proroghe"] = scad.proroghe(d["gare"], d["decisioni"])
@@ -230,6 +232,15 @@ def lotti_utili(g: dati.Gara, lotti: list, profilo) -> list:
     return scelti or lotti
 
 
+def raccolta_breve(r: dict | None) -> dict | None:
+    """Esito del Raccoglitore per il fascicolo e «Da leggere»: stato, motivo, link (solo http/https), file."""
+    if not r:
+        return None
+    link = r["link"] if str(r["link"]).startswith(("http://", "https://")) else None
+    return {"stato": r["stato"], "nome": dati.NOMI_RACCOLTA[r["stato"]], "motivo": r["motivo"], "link": link,
+            "file": [f["nome"] for f in r["file"]][:12], "disciplinare": r["disciplinare"]}
+
+
 def podio(d: dict) -> dict:
     """Podio (3), fila (il resto della classifica), «Da leggere» (senza esito dei requisiti), scadute, fuori filtro.
 
@@ -253,6 +264,9 @@ def podio(d: dict) -> dict:
             lotti, carta["errore"] = None, f"{type(e).__name__}: {e}"
         if not lotti:
             carta["cartello"] = "scheda da rifare" if scheda else "scheda da fare"
+            if ancora_a_mano(r := (d.get("raccolte") or {}).get(g.id), bool(scheda)):
+                carta["cartello"] = dati.NOMI_RACCOLTA[r["stato"]]
+                carta["raccolta"] = raccolta_breve(r)
             carta["triage"] = g.motivo_modello if g.triage_stato == "valutato" else None
             da_leggere.append(carta)
             continue
@@ -273,7 +287,7 @@ def api_podio_dati(_request=None, _corpo=None) -> dict:
 # ---------------------------------------------------------------- fascicolo (come il dettaglio di Risultati)
 
 def fascicolo(g: dati.Gara, dati_scheda: dict | None, storico: list, versioni: list, giorno: date,
-              profilo) -> dict:
+              profilo, raccolta: dict | None = None) -> dict:
     regioni, origine = g.regioni_effettive
     if origine == "esecuzione":
         regione = f"{', '.join(regioni)} (luogo di esecuzione)"
@@ -311,6 +325,8 @@ def fascicolo(g: dati.Gara, dati_scheda: dict | None, storico: list, versioni: l
         "storico": [{"etichetta": x.etichetta, "chi": x.chi, "nota": x.nota,
                      "quando": x.creato.isoformat() if x.creato else None} for x in storico],
         "decisioni_possibili": dec.DECISIONI, "motivi_scarto": dec.MOTIVI_SCARTO,
+        "raccolta": raccolta_breve(raccolta) if raccolta and (raccolta["stato"] == "scaricati"
+                                                             or ancora_a_mano(raccolta, dati_scheda is not None)) else None,
     }
     if dati_scheda is None:
         return f
@@ -364,8 +380,9 @@ def api_fascicolo_dati(request: Request, _corpo=None) -> dict:
         schede = dati.leggi_schede_ultime(conn)
         storico = dec.storico(conn, "TED", id_procedura)
         versioni = dati.leggi_versioni(conn, id_procedura)
+        raccolta = next((r for r in dati.leggi_dati_agenti(conn).raccolte if r["bando_id"] == g.id), None)
     profilo, _ = dati.carica_profilo()
-    return fascicolo(g, schede.get(id_procedura), storico, versioni, oggi(), profilo)
+    return fascicolo(g, schede.get(id_procedura), storico, versioni, oggi(), profilo, raccolta)
 
 
 def api_decisione_dati(_request, corpo: dict) -> dict:
@@ -679,6 +696,16 @@ def eventi(d: dict, creati_bandi: dict, quanti: int = 12, giri: dict | None = No
         elenco.append({"tipo": "in_corso", "quando": (avanzamento.ora or avanzamento.inizio or datetime.now()).astimezone(),
                        "id_procedura": None, "testo": f"Giro {NOMI_GIRO.get(avanzamento.giro, avanzamento.giro)} in corso · "
                        f"{avvio_manuale.NOMI_PASSO.get(avanzamento.passo, avanzamento.passo)}"})
+    per_bando = {g.id: g for g in d["gare"]}
+    for r in (d.get("raccolte") or {}).values():
+        g = per_bando.get(r["bando_id"])
+        if g and r.get("aggiornato"):
+            testo = {"scaricati": f"Documenti scaricati {g.id_fonte} · {len(r['file'])} file",
+                     "da_controllare": f"Documenti da controllare {g.id_fonte}",
+                     "da_caricare_a_mano": f"Documenti da caricare a mano {g.id_fonte}",
+                     "errore": f"Raccoglitore: errore su {g.id_fonte}, si riprova"}[r["stato"]]
+            elenco.append({"tipo": "documenti" if r["stato"] == "scaricati" else "a_mano" if r["stato"] != "errore"
+                           else "errore", "quando": r["aggiornato"], "id_procedura": g.id_procedura, "testo": testo})
     for idp, s in d["schede"].items():
         if s.get("creato") and idp in per_id:
             elenco.append({"tipo": "scheda", "quando": s["creato"], "id_procedura": idp,
@@ -712,6 +739,28 @@ def api_luoghi_dati(_request=None, _corpo=None) -> dict:
             "eventi": eventi(d, creati, giri=giri, avanzamento=avanzamento)}
 
 
+def api_raccoglitore_dati(_request=None, _corpo=None) -> dict:
+    """Pannello del Raccoglitore: copertura per piattaforma, documenti scaricati, gare bloccate e perché, ultimo giro."""
+    from gare.raccoglitore.archivio import copertura
+    if demo.attiva():
+        return {"demo": True, "copertura": [], "scaricate": [], "bloccate": [], "ultimo_giro": None}
+    with db.connetti() as conn:
+        raccolte = dati.leggi_dati_agenti(conn).raccolte
+    giri = automazione.leggi_ultimi_giri()
+    con = [g for g in giri.values() if g.inizio and "raccoglitore" in g.passi]
+    u = max(con, key=lambda g: g.inizio, default=None)
+
+    def voce(r):
+        return raccolta_breve(r) | {"id_fonte": r["id_fonte"], "titolo": r["titolo"], "piattaforma": r["piattaforma"],
+                                    "quando": r["aggiornato"].isoformat() if r["aggiornato"] else None}
+    return {"demo": False, "copertura": copertura(raccolte),
+            "scaricate": [voce(r) for r in raccolte if r["stato"] == "scaricati"][:30],
+            "bloccate": [voce(r) for r in raccolte if r["stato"] != "scaricati"][:30],
+            "ultimo_giro": None if u is None else {"giro": NOMI_GIRO.get(u.giro, u.giro), "inizio": u.inizio.isoformat(),
+                                                   "ok": str(u.passi["raccoglitore"]) == "0"}}
+
+
+api_raccoglitore = protetta(api_raccoglitore_dati)
 api_giro = protetta(api_giro_dati)
 api_avvia_giro = protetta(api_avvia_giro_dati)
 api_stato = protetta(stato)

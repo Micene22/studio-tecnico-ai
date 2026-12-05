@@ -15,6 +15,7 @@ from gare import automazione, decisioni, demo, home, impostazioni, segreti
 from gare.agenti import AGENTI, per_chiave
 from gare.pannello_agente import pannello_agente
 from gare.pannello_giro import pulsante_avvia_ora
+from gare.pannello_raccoglitore import mostra_raccoglitore
 from gare import scadenziario as scad
 from gare.cerca import euro
 from gare.riquadro_requisiti import riquadro_requisiti
@@ -348,6 +349,18 @@ with scheda_riepilogo:
             st.markdown("  \n".join(righe), unsafe_allow_html=True)
     if not MODO_DEMO:
         pulsante_avvia_ora()
+
+    st.divider()
+    try:
+        _raccolte = [] if MODO_DEMO else dati_agenti().raccolte
+    except Exception:  # database assente: il resto del Riepilogo dice già perché
+        _raccolte = []
+    _g = giri.get("manuale") or giri.get("mattina")
+    _ultimo = None
+    if _g and "raccoglitore" in _g.passi:
+        _ultimo = (f"Ultimo giro ({_g.giro}) {_g.inizio:%d/%m %H:%M}: "
+                   + ("🟢 ok" if str(_g.passi["raccoglitore"]) == "0" else "🔴 errore, vedi il log"))
+    mostra_raccoglitore(_raccolte, demo=MODO_DEMO, ultimo_passo=_ultimo)
 
     r = dati.riepiloga(gare, ultima, OGGI)
     st.divider()
