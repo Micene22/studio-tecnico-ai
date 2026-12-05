@@ -11,8 +11,9 @@ Protezioni (obbligatorie, ognuna col suo test in tests/test_gioco.py):
 """
 import json
 import secrets
+import time as orologio
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime, time
 from functools import wraps
 from urllib.parse import urlsplit
 
@@ -453,6 +454,169 @@ def api_impostazioni_dati(_request, corpo: dict) -> dict:
     return api_menu_dati()["impostazioni"]
 
 
+# ---------------------------------------------------------------- Fase 3: Bacheca, Calendario, Cantiere, eventi
+
+SCAGLIONI_LAVORI = (1_000_000, 5_000_000, 20_000_000)   # € di lavori: gru e ponteggi in 4 grandezze
+GIORNI_CHIUSURA = 7                                       # cantiere «in chiusura» a 7 giorni o meno dalla scadenza
+_cache_servizi = {"quando": 0.0, "valore": None}
+
+
+def fine_giornata(giorno: date) -> datetime:
+    from gare.costi import FUSO
+    return datetime.combine(giorno, time(23, 59, 59), FUSO)
+
+
+def importo_breve(v: float | None) -> str:
+    if not v:
+        return "—"
+    if v >= 1_000_000:
+        return f"{v / 1_000_000:.2f} M€".replace(".", ",")
+    return f"{round(v / 1000)} k€"
+
+
+def servizi() -> list[dict]:
+    """Lampadine della Bacheca: gli stessi semafori del Riepilogo (letti al massimo una volta al minuto).
+
+    Chiave Gemini: solo «presente» e le ultime 4 cifre, mai la chiave.
+    """
+    if _cache_servizi["valore"] is not None and orologio.monotonic() - _cache_servizi["quando"] < 60:
+        return _cache_servizi["valore"]
+    lista = [dati.stato_database(db.connetti)]
+    if demo.attiva():
+        lista += [dati.Semaforo("LM Studio", "giallo", "Non usato nella demo"),
+                  dati.Semaforo("Chiave Gemini", "giallo", "Non usata nella demo")]
+    else:
+        from gare.triage import Configurazione
+        config = Configurazione.da_env()
+        lista.append(dati.stato_lm_studio(config.url, config.modello))
+        c = segreti.leggi_chiave()
+        lista.append(dati.Semaforo("Chiave Gemini", "verde" if c else "rosso",
+                                   f"presente, termina con ••••{c.valore[-4:]}" if c else "assente: inseriscila da Chiavi"))
+    lista.append(dati.stato_profilo())
+    p = automazione.leggi_stato_pianificatore()
+    lista.append(dati.Semaforo("Pianificatore", "giallo" if demo.attiva() else "verde" if p.attivo else "rosso",
+                               "spento nella demo" if demo.attiva() else "acceso" if p.attivo
+                               else "non attivo: avvialo con Avvia_gestionale.bat"))
+    valore = [{"nome": x.nome, "colore": x.colore, "testo": x.frase} for x in lista]
+    _cache_servizi.update(quando=orologio.monotonic(), valore=valore)
+    return valore
+
+
+def bacheca(d: dict, lampadine: list[dict]) -> dict:
+    """Il Riepilogo appeso in piazza: stessi numeri della pagina Riepilogo."""
+    r = dati.riepiloga(d["gare"], d["ultima"], d["oggi"])
+    u = d["ultima"]
+    conta = {k: 0 for k in dec.DECISIONI}
+    for x in d["decisioni"].values():
+        conta[x.decisione] = conta.get(x.decisione, 0) + 1
+    per_id = {g.id_procedura: g for g in d["gare"]}
+    ultime = sorted((x for x in d["decisioni"].values() if x.creato), key=lambda x: x.creato, reverse=True)[:4]
+    sp = d["spesa"]
+    return {
+        "ricerca": None if not u else {
+            "iniziata": u.iniziata.isoformat() if u.iniziata else None, "finita": u.finita.isoformat() if u.finita else None,
+            "trovati": u.trovati, "nuovi": u.nuovi, "rettifiche": u.rettifiche, "errore": getattr(u, "errore", None)},
+        "gare": {"totale": r.totale, "passano": r.passano, "pertinenti": r.pertinenti, "non_pertinenti": r.non_pertinenti,
+                 "da_valutare": r.da_valutare, "scadono_7_giorni": r.scadono_7_giorni},
+        "decisioni": {"conta": conta, "nomi": dec.DECISIONI,
+                      "da_decidere": len(dati.gare_da_decidere(d["gare"], d["decisioni"], d["oggi"])),
+                      "ultime": [{"id_procedura": x.id_procedura,
+                                  "id_fonte": per_id[x.id_procedura].id_fonte if x.id_procedura in per_id else x.id_procedura,
+                                  "etichetta": x.etichetta, "chi": x.chi, "quando": x.creato.isoformat()} for x in ultime]},
+        "servizi": lampadine,
+        "spesa": None if sp is None else {"piano": sp.piano, "periodi": {k: round(v, 4) for k, v in sp.spese_eur.items()},
+                                          "tetti": sp.tetti, "stati": {k: sp.stato(k) for k in sp.spese_eur}},
+    }
+
+
+def calendario(d: dict) -> dict:
+    """Le scadenze dello Scadenziario (gare in Partecipo e Da approfondire), con il colore del giorno."""
+    giorno = d["oggi"]
+    return {"oggi": giorno.isoformat(), "scadenze": [{
+        "data": x.data.isoformat(), "ora": x.ora, "tipo": x.tipo, "tipo_nome": scad.TIPI[x.tipo], "id_fonte": x.id_fonte,
+        "id_procedura": x.id_procedura, "titolo": x.titolo, "decisione": x.decisione,
+        "decisione_nome": dec.DECISIONI.get(x.decisione, x.decisione), "origine": x.origine, "giorni": x.giorni(giorno),
+        "urgenza": x.urgenza(giorno)} for x in d["scadenze"]]}
+
+
+def scaglione(lavori: float | None) -> int:
+    """1-4: la grandezza di gru e ponteggi segue l'importo dei lavori."""
+    if not lavori:
+        return 1
+    return 1 + sum(lavori >= soglia for soglia in SCAGLIONI_LAVORI)
+
+
+def fase_cantiere(giorni: int | None) -> str:
+    if giorni is None or giorni > GIORNI_CHIUSURA:
+        return "preparazione"
+    return "chiusura" if giorni >= 0 else "presentata"
+
+
+NOMI_FASE = {"preparazione": "offerta in preparazione", "chiusura": "in chiusura", "presentata": "offerta presentata?"}
+
+
+def cantiere(d: dict) -> dict:
+    """Un lotto di cantiere per ogni gara in Partecipo (decisione corrente)."""
+    giorno = d["oggi"]
+    lotti = []
+    for g in d["gare"]:
+        x = d["decisioni"].get(g.id_procedura)
+        if x is None or x.decisione != "partecipo":
+            continue
+        calcoli = (d["schede"].get(g.id_procedura) or {}).get("calcoli") or {}
+        lavori = calcoli.get("totale_lavori")
+        giorni = g.giorni_mancanti(giorno)
+        fase = fase_cantiere(giorni)
+        lotti.append({"id_procedura": g.id_procedura, "id_fonte": g.id_fonte, "titolo": g.titolo,
+                      "stazione": g.stazione_appaltante, "importo": _euro(sum(g.importi_lotti)) if g.importi_lotti else "—",
+                      "lavori": _euro(lavori) if lavori else None, "lavori_breve": importo_breve(lavori),
+                      "scadenza": g.scadenza.isoformat() if g.scadenza else None, "giorni": giorni,
+                      "fase": fase, "fase_nome": NOMI_FASE[fase], "scaglione": scaglione(lavori)})
+    lotti.sort(key=lambda c: (c["giorni"] is None, c["giorni"] if c["giorni"] is not None else 0))
+    return {"lotti": lotti}
+
+
+def eventi(d: dict, creati_bandi: dict, quanti: int = 12) -> list[dict]:
+    """Flusso degli eventi, dai dati veri: bandi arrivati, schede pronte, decisioni. Mai dopo la fine di «oggi»
+    (nella demo il 01/12/2026: niente eventi «dal futuro»)."""
+    limite = fine_giornata(d["oggi"])
+    per_id = {g.id_procedura: g for g in d["gare"]}
+    elenco = []
+    for g in d["gare"]:
+        quando = creati_bandi.get(g.id)
+        if quando:
+            regioni = g.regioni_effettive[0]
+            regione = (", ".join(regioni[:2]) + (f" +{len(regioni) - 2}" if len(regioni) > 2 else "")) or "regione n.d."
+            elenco.append({"tipo": "bando", "quando": quando, "id_procedura": g.id_procedura,
+                           "testo": f"Nuovo bando {g.id_fonte} · {regione} · {importo_breve(sum(g.importi_lotti))}"})
+    for idp, s in d["schede"].items():
+        if s.get("creato") and idp in per_id:
+            elenco.append({"tipo": "scheda", "quando": s["creato"], "id_procedura": idp,
+                           "testo": f"Scheda pronta {per_id[idp].id_fonte}"})
+    for idp, x in d["decisioni"].items():
+        if x.creato and idp in per_id:
+            elenco.append({"tipo": "decisione", "quando": x.creato, "id_procedura": idp,
+                           "testo": f"{x.etichetta} · {per_id[idp].id_fonte}"})
+    elenco = [e for e in elenco if e["quando"] <= limite]
+    elenco.sort(key=lambda e: e["quando"], reverse=True)
+    return [e | {"quando": e["quando"].isoformat()} for e in elenco[:quanti]]
+
+
+def _creati_bandi(conn, gare: list) -> dict:
+    ids = [g.id for g in gare]
+    if not ids:
+        return {}
+    return dict(conn.execute("SELECT id, creato FROM bandi WHERE id = ANY(%s)", (ids,)).fetchall())
+
+
+def api_luoghi_dati(_request=None, _corpo=None) -> dict:
+    d = _leggi_tutto()
+    with db.connetti() as conn:
+        creati = _creati_bandi(conn, d["gare"])
+    return {"bacheca": bacheca(d, servizi()), "calendario": calendario(d), "cantiere": cantiere(d),
+            "eventi": eventi(d, creati)}
+
+
 api_stato = protetta(stato)
 api_podio = protetta(api_podio_dati)
 api_fascicolo = protetta(api_fascicolo_dati)
@@ -460,3 +624,4 @@ api_decisione = protetta(api_decisione_dati)
 api_menu = protetta(api_menu_dati)
 api_chiave = protetta(api_chiave_dati)
 api_impostazioni = protetta(api_impostazioni_dati)
+api_luoghi = protetta(api_luoghi_dati)

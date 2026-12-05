@@ -10,7 +10,7 @@ altro progetto Supabase) con DATABASE_URL e DB_PASSWORD nel .env. Le gare TED so
 import argparse
 import json
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from gare.db import applica_migrazioni, connetti
@@ -27,7 +27,7 @@ GARE = [
     # scartate dal filtro, per mostrare il motivo
     "758845-2026", "790939-2026", "812533-2026",
 ]
-DECISIONI = [  # (id_fonte, decisione, motivo_scarto, nota, creato)
+DECISIONI = [  # (id_fonte, decisione, motivo_scarto, nota, creato: lo ricalcola allinea_decisioni)
     ("795324-2026", "partecipo", None, "Requisiti coperti dallo studio: preparare la documentazione.",
      "2026-11-28T10:15:00+01:00"),
     ("772800-2026", "da_approfondire", None, "Leggere il disciplinare: importo e servizi di punta.",
@@ -72,6 +72,51 @@ def da_json(valore, tipo: str):
     return valore
 
 
+# ---------------------------------------------------------------- ordine delle date: trovata → scheda → decisione
+
+MINUTI_DOPO = 5   # una decisione di esempio arriva qualche minuto dopo l'ultimo passo della sua gara
+
+
+def passi_gara(tabelle: dict) -> dict[str, dict]:
+    """Per ogni procedura: quando è stata trovata (primo bando nel database) e l'ultimo passo prima di decidere
+    (versioni del bando, triage, schede, sintesi dei requisiti)."""
+    bandi = {b["id"]: b for b in tabelle["bandi"]}
+    schede = {s["id"]: s for s in tabelle["schede_gara"]}
+    passi: dict[str, dict] = {}
+
+    def segna(id_procedura, quando):
+        if not quando:
+            return
+        q = datetime.fromisoformat(quando)
+        p = passi.setdefault(id_procedura, {"trovata": q, "ultimo": q})
+        p["trovata"], p["ultimo"] = min(p["trovata"], q), max(p["ultimo"], q)
+
+    for b in bandi.values():
+        segna(b["id_procedura"], b["creato"])
+    for x in tabelle["valutazioni_triage"] + tabelle["schede_gara"]:
+        segna(bandi[x["bando_id"]]["id_procedura"], x["creato"])
+    for x in tabelle["sintesi_requisiti"]:
+        segna(bandi[schede[x["scheda_id"]]["bando_id"]]["id_procedura"], x["creato"])
+    return passi
+
+
+def fine_della_demo(data_demo: str) -> datetime:
+    from gare.costi import FUSO
+    return datetime.combine(date.fromisoformat(data_demo), time(23, 59, 59), FUSO)
+
+
+def allinea_decisioni(dati: dict) -> None:
+    """Le decisioni di esempio vengono dopo la gara trovata, il triage, la scheda e la sintesi (mai prima), e
+    entro la fine del giorno della demo. Si applica a ogni export."""
+    passi = passi_gara(dati["tabelle"])
+    limite = fine_della_demo(dati["data_demo"])
+    for d in dati["tabelle"]["decisioni"]:
+        quando = (passi[d["id_procedura"]]["ultimo"] + timedelta(minutes=MINUTI_DOPO)).replace(second=0, microsecond=0)
+        if quando > limite:
+            raise ValueError(f"decisione su {d['id_procedura']} dopo la fine del giorno della demo ({quando})")
+        d["creato"] = quando.isoformat()
+
+
 # ---------------------------------------------------------------- esportazione da public
 
 def _righe(conn, sql: str, parametri=()) -> list[dict]:
@@ -113,10 +158,12 @@ def esporta(conn) -> dict:
                   "decisione": d, "motivo_scarto": m, "nota": n, "chi": "Demo",
                   "scadenza_alla_decisione": per_fonte[f]["scadenza"], "creato": c}
                  for i, (f, d, m, n, c) in enumerate(DECISIONI, start=1)]
-    return {"data_demo": DATA_DEMO, "nota": "Avvisi TED pubblici; profilo fittizio; decisioni di esempio.",
+    dati = {"data_demo": DATA_DEMO, "nota": "Avvisi TED pubblici; profilo fittizio; decisioni di esempio.",
             "tabelle": {"esecuzioni": esecuzioni, "bandi": bandi, "esiti_filtro": esiti,
                         "valutazioni_triage": triage, "chiamate_api": chiamate, "schede_gara": schede,
                         "sintesi_requisiti": sintesi, "decisioni": decisioni}}
+    allinea_decisioni(dati)
+    return dati
 
 
 # ---------------------------------------------------------------- caricamento nello schema demo

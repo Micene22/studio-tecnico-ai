@@ -25,6 +25,16 @@ const daSchermo = (u, v) => new THREE.Vector3((u + v) * S2, 0, (v - u) * S2);
 
 const PIAZZA = daSchermo(0, 6.5);
 export const PODIO = daSchermo(0, 12.6);     // vista a tutto schermo (compito 12): l'area del Podio davanti alla piazza
+// Fase 3: la Bacheca in piazza, il Calendario davanti allo Scadenziario
+export const BACHECA = daSchermo(-6.6, 8.0);
+export const CALENDARIO = daSchermo(10.9, 5.0);
+// Cantiere: fino a 4 lotti in fila lungo la strada davanti a sinistra, tra la torre Gare e la strada (x/z del mondo,
+// lotti allineati alle strade). Le distanze le controlla tests/test_gioco.py (nessuna sovrapposizione).
+export const SCALA_LOTTO = 0.8;
+export const LATO_LOTTO = 3.9;
+export const CANTIERE = [[-2.7, 13.8], [-6.6, 13.8], [-10.5, 13.8], [-14.4, 13.8]].map(([x, z]) => new THREE.Vector3(x, 0, z));
+export const CARTELLO_ALTRI = new THREE.Vector3(0.6, 0, 15.6);
+const ZONE_LUOGHI = [[PODIO, 5.4], [BACHECA, 2.2], [CALENDARIO, 2.4], ...CANTIERE.map((p) => [p, 2.7]), [CARTELLO_ALTRI, 1]];
 export { daSchermo };
 const MASSIMO_PERSONAGGI = 5;
 const DISPOSIZIONE = {
@@ -437,7 +447,7 @@ export class Campus {
     let seme = 7;
     const caso = () => ((seme = (seme * 16807) % 2147483647) / 2147483647);
     const occupato = (p) => Object.values(this.edifici).some((e) => e.gruppo.position.distanceTo(p) < e.raggio + 1.4)
-      || p.distanceTo(PIAZZA) < 4.2 || this._vicinoAVialetto(p) || (this.gioco && p.distanceTo(PODIO) < 5.4);
+      || p.distanceTo(PIAZZA) < 4.2 || this._vicinoAVialetto(p) || (this.gioco && ZONE_LUOGHI.some(([z, r]) => p.distanceTo(z) < r));
     let messi = 0;
     for (let t = 0; t < 400 && messi < 26; t++) {
       const ang = caso() * Math.PI * 2;

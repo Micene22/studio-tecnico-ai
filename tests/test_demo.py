@@ -110,3 +110,37 @@ def test_cruscotto_in_demo_senza_database_e_senza_pulsanti_che_spendono(in_demo,
     cerca = next(b for b in app.button if b.label == "Cerca gare ora")
     assert cerca.disabled
     assert not any(b.label in ("Verifica", "Salva", "Rifai con il modello principale") for b in app.button)
+
+
+def test_ordine_delle_date_trovata_scheda_decisione():
+    """Per ogni gara della demo: trovata → triage → scheda → sintesi → decisione, mai al contrario, e niente dopo la
+    fine del giorno della demo (vale anche per ogni export futuro: lo controlla questo test sul file esportato)."""
+    dati = json.loads((BASE / "demo" / "dati_demo.json").read_text(encoding="utf-8"))
+    t = dati["tabelle"]
+    passi = cd.passi_gara(t)
+    bandi = {b["id"]: b for b in t["bandi"]}
+    schede = {s["id"]: s for s in t["schede_gara"]}
+    q = datetime.fromisoformat
+    for x in t["valutazioni_triage"] + t["schede_gara"]:
+        assert q(x["creato"]) >= passi[bandi[x["bando_id"]]["id_procedura"]]["trovata"]
+        assert q(x["creato"]) >= q(bandi[x["bando_id"]]["creato"])
+    for x in t["sintesi_requisiti"]:
+        assert q(x["creato"]) >= q(schede[x["scheda_id"]]["creato"])
+    limite = cd.fine_della_demo(dati["data_demo"])
+    for d in t["decisioni"]:
+        assert q(d["creato"]) > passi[d["id_procedura"]]["ultimo"], d["id_procedura"]
+    tutte = [v for tab in t.values() for r in tab for k, v in r.items() if k in ("creato", "iniziata", "finita") and v]
+    assert max(q(v) for v in tutte) <= limite
+
+
+def test_allinea_decisioni_dopo_l_ultimo_passo_ed_entro_il_giorno():
+    tab = {"bandi": [{"id": 1, "id_procedura": "P", "creato": "2026-12-01T08:00:00+00:00"}],
+           "valutazioni_triage": [], "sintesi_requisiti": [],
+           "schede_gara": [{"id": 7, "bando_id": 1, "creato": "2026-12-01T20:10:30+00:00"}],
+           "decisioni": [{"id_procedura": "P", "creato": "2026-11-28T10:00:00+01:00"}]}
+    dati = {"data_demo": "2026-12-01", "tabelle": tab}
+    cd.allinea_decisioni(dati)
+    assert tab["decisioni"][0]["creato"] == "2026-12-01T20:15:00+00:00"
+    tab["schede_gara"][0]["creato"] = "2026-12-01T22:58:00+00:00"     # 23:58 in Italia: +5 minuti va oltre
+    with pytest.raises(ValueError, match="fine del giorno"):
+        cd.allinea_decisioni(dati)

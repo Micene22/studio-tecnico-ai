@@ -75,7 +75,7 @@ def test_senza_token_giusto_401(client, token):
         if token is not None:
             client.headers[api.INTESTAZIONE_TOKEN] = token
         for metodo, percorso in [("GET", "/api/stato"), ("GET", "/api/podio"), ("GET", "/api/menu"),
-                                 ("GET", "/api/fascicolo?id=a"), ("POST", "/api/decisione"), ("POST", "/api/chiave"),
+                                 ("GET", "/api/fascicolo?id=a"), ("GET", "/api/luoghi"), ("POST", "/api/decisione"), ("POST", "/api/chiave"),
                                  ("POST", "/api/impostazioni")]:
             r = client.request(metodo, percorso, json={} if metodo == "POST" else None)
             assert r.status_code == 401, (metodo, percorso)
@@ -347,3 +347,147 @@ def test_qualita_grafica_salvata(tmp_path):
     assert imp.carica(file).qualita_grafica == "bassa"
     with pytest.raises(ValueError):
         imp.salva(replace(imp.carica(file), qualita_grafica="ultra"), file)
+
+
+# ---------------------------------------------------------------- Fase 3: Bacheca, Calendario, Cantiere, eventi
+
+from datetime import datetime, timezone  # noqa: E402
+
+from gare import scadenziario as scad  # noqa: E402
+from gare.decisioni import Decisione  # noqa: E402
+
+
+def decisione(id_procedura, scelta, creato, motivo=None):
+    return Decisione("TED", id_procedura, 1, scelta, motivo, "", "Titolare", None, creato=creato)
+
+
+def dati_luoghi():
+    gare = [gara("a", scadenza=date(2026, 12, 5)), gara("b", scadenza=date(2026, 12, 20)), gara("c", passa=False),
+            gara("d", scadenza=date(2026, 11, 28)), gara("e", scadenza=date(2026, 12, 2))]
+    t = lambda g, h: datetime(2026, 11, g, h, tzinfo=timezone.utc)  # noqa: E731
+    decisioni = {"a": decisione("a", "partecipo", t(28, 9)), "b": decisione("b", "da_approfondire", t(29, 9)),
+                 "c": decisione("c", "scarto", t(30, 9), "importo"), "d": decisione("d", "partecipo", t(27, 9)),
+                 "e": decisione("e", "partecipo", t(26, 9))}
+    schede = {"a": {"bando_id": 1, "creato": datetime(2026, 12, 1, 21, tzinfo=timezone.utc),
+                    "calcoli": {"totale_lavori": 7_500_000.0}},
+              "b": {"bando_id": 1, "creato": datetime(2026, 12, 3, 9, tzinfo=timezone.utc), "calcoli": {}}}
+    d = {"gare": gare, "decisioni": decisioni, "schede": schede, "oggi": OGGI, "ultima": ULTIMA, "spesa": None}
+    d["scadenze"] = scad.costruisci(gare, decisioni, schede)
+    return d
+
+
+def test_bacheca_con_gli_stessi_numeri_del_riepilogo():
+    d = dati_luoghi()
+    b = api.bacheca(d, [{"nome": "Database", "colore": "verde", "testo": "ok"}])
+    r = dati.riepiloga(d["gare"], d["ultima"], d["oggi"])
+    assert b["gare"] == {"totale": r.totale, "passano": r.passano, "pertinenti": r.pertinenti,
+                         "non_pertinenti": r.non_pertinenti, "da_valutare": r.da_valutare,
+                         "scadono_7_giorni": r.scadono_7_giorni}
+    assert b["ricerca"]["nuovi"] == ULTIMA.nuovi and b["ricerca"]["trovati"] == ULTIMA.trovati
+    assert b["decisioni"]["conta"] == {"partecipo": 3, "scarto": 1, "da_approfondire": 1}
+    assert b["decisioni"]["da_decidere"] == len(dati.gare_da_decidere(d["gare"], d["decisioni"], OGGI))
+    assert [x["id_fonte"] for x in b["decisioni"]["ultime"]] == ["c", "b", "a", "d"]       # le 4 più recenti
+    assert b["decisioni"]["ultime"][0]["etichetta"] == "Scarto (importo)" and b["spesa"] is None
+
+
+def test_calendario_come_lo_scadenziario_con_i_colori():
+    d = dati_luoghi()
+    c = api.calendario(d)
+    assert [(x["id_fonte"], x["data"]) for x in c["scadenze"]] == [(s.id_fonte, s.data.isoformat()) for s in d["scadenze"]]
+    urgenze = {x["id_fonte"]: x["urgenza"] for x in c["scadenze"]}
+    assert urgenze == {"a": "ambra", "b": "normale", "d": "passata", "e": "rossa"}     # rosso < 3 gg, ambra < 7
+    assert "c" not in urgenze                                                            # scartata: niente scadenze
+
+
+@pytest.mark.parametrize("lavori,atteso", [(None, 1), (0, 1), (999_999, 1), (1_000_000, 2), (7_500_000, 3),
+                                           (20_000_000, 4), (43_588_954.97, 4)])
+def test_scaglioni_di_gru_e_ponteggi(lavori, atteso):
+    assert api.scaglione(lavori) == atteso
+
+
+def test_cantiere_un_lotto_per_ogni_partecipo_con_la_fase():
+    c = api.cantiere(dati_luoghi())["lotti"]
+    assert [x["id_fonte"] for x in c] == ["d", "e", "a"]                                 # solo Partecipo, per scadenza
+    fasi = {x["id_fonte"]: (x["fase"], x["fase_nome"], x["scaglione"]) for x in c}
+    assert fasi == {"a": ("chiusura", "in chiusura", 3), "e": ("chiusura", "in chiusura", 1),
+                    "d": ("presentata", "offerta presentata?", 1)}
+    assert api.fase_cantiere(8) == "preparazione" and api.fase_cantiere(7) == "chiusura" and api.fase_cantiere(None) == "preparazione"
+    assert next(x for x in c if x["id_fonte"] == "a")["lavori"] == "7.500.000,00 €"
+
+
+def test_cantiere_vuoto_senza_partecipo():
+    d = dati_luoghi()
+    d["decisioni"] = {}
+    assert api.cantiere(d) == {"lotti": []}
+
+
+def test_eventi_dai_dati_veri_mai_dopo_oggi():
+    d = dati_luoghi()
+    creati = {1: datetime(2026, 11, 30, 8, tzinfo=timezone.utc)}                          # tutte le gare finte hanno id 1
+    e = api.eventi(d, creati)
+    testi = [x["testo"] for x in e]
+    assert testi[0] == "Scheda pronta a"                                                 # 01/12 21:00 UTC, la più recente
+    assert "Scheda pronta b" not in testi                                                # 03/12: dopo la data della demo
+    assert "Scarto (importo) · c" in testi and "Nuovo bando a · Lazio · 200 k€" in testi
+    assert [x["quando"] for x in e] == sorted((x["quando"] for x in e), reverse=True)
+
+
+def test_importo_breve():
+    assert (api.importo_breve(1_168_173), api.importo_breve(528_353), api.importo_breve(None)) == ("1,17 M€", "528 k€", "—")
+
+
+def test_luoghi_via_api(client, monkeypatch):
+    monkeypatch.setattr(api, "servizi", lambda: [])
+    monkeypatch.setattr(api, "_creati_bandi", lambda *_: {})
+    r = client.get("/api/luoghi")
+    assert r.status_code == 200 and set(r.json()) == {"bacheca", "calendario", "cantiere", "eventi"}
+    assert r.json()["bacheca"]["ricerca"]["nuovi"] == 12                                 # come la barra e la Home
+
+
+# ---------------------------------------------------------------- Fase 3: piazzamento dei lotti del Cantiere
+
+def _costanti_luoghi():
+    """Legge da vetrina/scena.js e luoghi.js le posizioni dei lotti e degli edifici (stessi numeri del 3D)."""
+    import math
+    import re
+    from pathlib import Path
+    vetrina = Path(__file__).parent.parent / "vetrina"
+    scena = (vetrina / "scena.js").read_text(encoding="utf-8")
+    luoghi = (vetrina / "luoghi.js").read_text(encoding="utf-8")
+    numero = r"(-?[\d.]+)"
+    da_schermo = lambda u, v: ((float(u) + float(v)) * math.sqrt(0.5), (float(v) - float(u)) * math.sqrt(0.5))
+    lotti = [(float(x), float(z)) for x, z in re.findall(
+        rf"\[{numero}, {numero}\]", re.search(r"export const CANTIERE = \[(.*?)\]\.map", scena).group(1))]
+    edifici = {k: da_schermo(u, v) for k, u, v in re.findall(rf"(\w+): \{{ pos: daSchermo\({numero}, {numero}\)", scena)}
+    luoghi_fissi = {k: da_schermo(u, v) for k, u, v in re.findall(
+        rf"export const (PODIO|BACHECA|CALENDARIO) = daSchermo\({numero}, {numero}\)", scena)}
+    altri = re.search(rf"CARTELLO_ALTRI = new THREE.Vector3\({numero}, 0, {numero}\)", scena).groups()
+    scala = float(re.search(rf"SCALA_LOTTO = {numero};", scena).group(1))
+    lato = float(re.search(rf"LATO_LOTTO = {numero};", scena).group(1))
+    base, passo = map(float, re.search(rf"braccio = {numero} \+ s \* {numero}", luoghi).groups())
+    gru = tuple(map(float, re.search(rf"gru.position.set\({numero}, 0, {numero}\)", luoghi).groups()))
+    mezzo_lato = float(re.search(r"const MEZZO_LATO = (\d+)", (vetrina / "mondo.js").read_text(encoding="utf-8")).group(1))
+    return dict(lotti=lotti, edifici=edifici, fissi=luoghi_fissi, altri=tuple(map(float, altri)), scala=scala, lato=lato,
+                braccio=(base + 4 * passo) * scala, gru=(gru[0] * scala, gru[1] * scala), strada=mezzo_lato - 1.5)
+
+
+def test_cantiere_quattro_lotti_senza_sovrapposizioni():
+    import math
+    c = _costanti_luoghi()
+    lotti, lato = c["lotti"], c["lato"] * c["scala"]
+    assert len(lotti) == 4 and len(c["edifici"]) == 5 and len(c["fissi"]) == 3
+    for i, (x, z) in enumerate(lotti):
+        # dentro l'anello stradale (bordo interno della strada) e lontano da edifici, Podio, Bacheca, Calendario
+        assert abs(x) + lato / 2 <= c["strada"] and abs(z) + lato / 2 <= c["strada"], (x, z)
+        for nome, (ex, ez) in c["edifici"].items():
+            assert math.dist((x, z), (ex, ez)) >= lato / 2 * math.sqrt(2) + 3.2, nome   # 3.2: ingombro di un edificio
+        assert math.dist((x, z), c["fissi"]["PODIO"]) >= lato / 2 * math.sqrt(2) + 5.4
+        for nome in ("BACHECA", "CALENDARIO"):
+            assert math.dist((x, z), c["fissi"][nome]) >= lato / 2 * math.sqrt(2) + 1.7, nome
+        assert math.dist((x, z), c["altri"]) >= lato / 2 * math.sqrt(2) + 0.7
+        for (x2, z2) in lotti[i + 1:]:
+            # i recinti non si toccano e la gru (anche con il braccio più lungo, scaglione 4) non arriva all'altra gru
+            assert max(abs(x - x2), abs(z - z2)) > lato
+            assert math.dist((x + c["gru"][0], z + c["gru"][1]), (x2 + c["gru"][0], z2 + c["gru"][1])) > c["braccio"]
+    # la gru sta all'angolo esterno, verso la strada (z positivo)
+    assert c["gru"][1] > 0 and abs(c["gru"][0]) > lato / 4

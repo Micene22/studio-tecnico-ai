@@ -13,10 +13,10 @@ export const COLORI_ESITO = { posso: "#2e8b57", da_verificare: "#d08a1e", raggru
   non_posso: "#b8433a" };
 const ESC = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
-function cartello(larg, alto, disegna) {    // pannello con testo disegnato su canvas (nitido, niente font esterni)
+export function cartello(larg, alto, disegna, punti = 160) {    // pannello con testo su canvas (niente font esterni)
   const c = document.createElement("canvas");
-  c.width = Math.round(larg * 160);
-  c.height = Math.round(alto * 160);
+  c.width = Math.round(larg * punti);
+  c.height = Math.round(alto * punti);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
@@ -140,7 +140,7 @@ export class Podio {
       return faccia;
     };
     this.tabelloni = {
-      fila: tabellone("fila", -4.1, -1.6, 0.55, "In classifica", "#6d5a2c"),
+      fila: tabellone("fila", -4.1, -1.6, 0.55, "Altre in classifica", "#6d5a2c"),
       da_leggere: tabellone("da_leggere", 4.1, -1.6, -0.55, "Da leggere", "#3d6fb0"),
       fuori: tabellone("fuori", 4.5, 2.4, -0.6, "Fuori gara", "#8b9096", true),
     };
@@ -161,7 +161,7 @@ export class Podio {
     }
     const n = (a) => a.length;
     const fuori = d.scadute.length + d.fuori_filtro.length;
-    this.tabelloni.fila.userData.ridisegna(n(d.fila), n(d.fila) === 1 ? "altra gara" : "altre gare");
+    this.tabelloni.fila.userData.ridisegna(n(d.fila), n(d.fila) === 1 ? "gara dopo il podio" : "gare dopo il podio");
     this.tabelloni.fila.userData.testo = "Le gare dopo il terzo posto, nello stesso ordine";
     this.tabelloni.da_leggere.userData.ridisegna(n(d.da_leggere), "senza esito: scheda da fare");
     this.tabelloni.da_leggere.userData.testo = "Fuori classifica finché non c'è l'esito dei requisiti";

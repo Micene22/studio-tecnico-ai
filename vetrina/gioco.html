@@ -24,9 +24,6 @@
     <button type="button" class="numero" id="n-spesa" title="Spesa e tetti"><small>Spesa del mese</small><b>…</b></button>
   </div>
   <nav class="icone">
-    <button type="button" data-vai="campus" title="Campus">🏠<span>Campus</span></button>
-    <button type="button" data-vai="podio" title="Podio">🏆<span>Podio</span></button>
-    <i class="sep"></i>
     <button type="button" data-pannello="chiavi" title="Chiavi API">🔑<span>Chiavi</span></button>
     <button type="button" data-pannello="spesa" title="Spesa e tetti">💶<span>Spesa</span></button>
     <button type="button" data-pannello="impostazioni" title="Impostazioni">⚙️<span>Impostazioni</span></button>
@@ -45,6 +42,14 @@
   <button id="indietro" type="button" hidden>← Campus <span></span></button>
   <div id="velo"></div>
   <div id="riquadro" hidden></div>
+  <nav id="luoghi-nav" aria-label="Luoghi">
+    <button type="button" data-vai="campus" title="Campus">🏠<span>Campus</span></button>
+    <button type="button" data-vai="podio" title="Podio">🏆<span>Podio</span></button>
+    <button type="button" data-vai="bacheca" title="Bacheca (Riepilogo)">📌<span>Bacheca</span></button>
+    <button type="button" data-vai="calendario" title="Calendario (Scadenziario)">📅<span>Calendario</span></button>
+    <button type="button" data-vai="cantiere" title="Cantiere (gare in Partecipo)">🏗️<span>Cantiere</span></button>
+  </nav>
+  <div id="eventi" aria-live="polite"></div>
   <div id="legenda"></div>
   <div id="qualita-chip"></div>
   <div id="caricamento">Preparo il campus…</div>

@@ -2,8 +2,9 @@
 // fascicolo e timbro. I dati arrivano da /api (stesse funzioni della vista classica), sempre con il token di sessione.
 import * as THREE from "three";
 import { costruisciLegenda, NOMI_STATO } from "./ripiego.js";
-import { Campus, PODIO, esc } from "./scena.js";
+import { Campus, PODIO, BACHECA, CALENDARIO, CANTIERE, esc } from "./scena.js";
 import { Podio, COLORI_ESITO } from "./podio.js";
+import { Luoghi } from "./luoghi.js";
 
 const TOKEN = document.querySelector('meta[name="token"]').content;
 const CHIAVE_QUALITA = "gestionale.qualita_grafica";    // solo nella demo: lì le impostazioni non si salvano
@@ -32,6 +33,8 @@ function avviso(testo, errore = false) {
 
 const dataIt = (iso) => (iso ? new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString("it-IT") : "—");
 const euro = (v) => (v == null ? "—" : `${v.toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`);
+const oraIt = (iso) => new Date(iso).toLocaleString("it-IT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+const ICONE_EVENTO = { bando: "📥", scheda: "📄", decisione: "🔖" };
 
 // ---------------------------------------------------------------- avvio
 let stato = await api("/api/stato").catch((e) => {
@@ -49,17 +52,32 @@ const campus = new Campus($("#vetrina"), apriAgente, { gioco: true, qualita, mar
 await campus.pronta;
 $("#caricamento").remove();
 const podio = new Podio(campus, { apriGara: apriFascicolo, apriElenco });
+const luoghi = new Luoghi(campus, { apriGara: apriFascicolo, apriBacheca: () => apriLuogo("bacheca", apriBacheca),
+  apriCalendario: () => apriLuogo("calendario", apriCalendario), apriCantiere: () => apriLuogo("cantiere", apriCantiere) });
+const dopoPodio = campus.dopoFotogramma;
+campus.dopoFotogramma = (dt, t) => {
+  dopoPodio?.(dt, t);
+  luoghi.fotogramma(dt, t);
+};
 inquadra();
-let datiPodio = null;
+let datiPodio = null, datiLuoghi = null, meseCalendario = null, eventiVisti = null;
 mostraStato(stato);
 await aggiornaPodio();
+await aggiornaLuoghi().catch((e) => avviso(e.message, true));
 setInterval(() => aggiornaTutto().catch(() => {}), OGNI_MS);
-window.gioco = { campus, podio, api };       // per il collaudo dalla console
+window.gioco = { campus, podio, luoghi, api };       // per il collaudo dalla console
 
 async function aggiornaTutto() {
   stato = await api("/api/stato");
   mostraStato(stato);
   await aggiornaPodio();
+  await aggiornaLuoghi();
+}
+
+async function aggiornaLuoghi() {
+  datiLuoghi = await api("/api/luoghi");
+  luoghi.aggiorna(datiLuoghi);
+  mostraEventi(datiLuoghi.eventi);
 }
 
 async function aggiornaPodio() {
@@ -92,8 +110,21 @@ $("#n-scadenza").addEventListener("click", () => {
   const p = stato.barra.prossima_scadenza;
   if (p?.id_procedura) apriFascicolo(p.id_procedura);
 });
+const LUOGHI = {          // striscia di navigazione a sinistra: punto da inquadrare e distanza
+  podio: () => [PODIO.clone().setY(1.6), 21],
+  bacheca: () => [BACHECA.clone().setY(1.6), 13],
+  calendario: () => [CALENDARIO.clone().setY(1.8), 13],
+  cantiere: () => [CANTIERE[0].clone().lerp(CANTIERE[CANTIERE.length - 1], 0.5).setY(1.5), 21],
+};
 for (const b of document.querySelectorAll("[data-vai]")) {
-  b.addEventListener("click", () => (b.dataset.vai === "podio" ? vaiAlPodio() : vaiAlCampus()));
+  b.addEventListener("click", () => vaiA(b.dataset.vai));
+}
+
+async function vaiA(luogo) {
+  if (luogo === "campus") return vaiAlCampus();
+  chiudiTutto();
+  if (campus.dentro) await campus.esci();
+  await campus.volaA(...LUOGHI[luogo]());
 }
 for (const b of document.querySelectorAll("[data-pannello]")) b.addEventListener("click", () => apriPannello(b.dataset.pannello));
 $("#aggiorna").addEventListener("click", async () => {
@@ -109,10 +140,25 @@ $("#aggiorna").addEventListener("click", async () => {
   }
 });
 
-async function vaiAlPodio() {
-  chiudiTutto();
+// aprire un luogo (clic sull'oggetto 3D): pannello a destra e telecamera sul luogo, nella parte di schermo libera
+async function apriLuogo(luogo, apri) {
+  apri();
   if (campus.dentro) await campus.esci();
-  await campus.volaA(PODIO.clone().setY(1.6), 21);
+  const [punto, distanza] = LUOGHI[luogo]();
+  await campus.volaA(spostaPerPannello(punto, distanza), distanza);
+}
+
+function spostaPerPannello(punto, distanza) {
+  const p = $("#pannello");
+  if (p.hidden) return punto;
+  const coperto = (p.offsetWidth + 28) / innerWidth;          // frazione di schermo coperta dal pannello
+  const meta = distanza * Math.tan(THREE.MathUtils.degToRad(campus.camera.fov / 2)) * campus.camera.aspect;
+  const destra = new THREE.Vector3().setFromMatrixColumn(campus.camera.matrixWorld, 0).setY(0).normalize();
+  return punto.clone().addScaledVector(destra, meta * coperto);
+}
+
+function vaiAlPodio() {
+  return vaiA("podio");
 }
 
 // inquadratura d'insieme: campus e Podio, un po' più da lontano se la finestra è stretta
@@ -326,6 +372,124 @@ function apriElenco(tipo) {
   }[tipo];
   const p = pannello(titolo, html);
   for (const v of p.querySelectorAll(".voce")) v.addEventListener("click", () => apriFascicolo(v.dataset.id));
+}
+
+// ---------------------------------------------------------------- Bacheca, Calendario, Cantiere (Fase 3)
+
+function apriBacheca() {
+  const b = datiLuoghi?.bacheca;
+  if (!b) return;
+  const r = b.ricerca, d = b.decisioni, sp = b.spesa;
+  const p = pannello("📌 Bacheca", `
+    <div class="cartellini">
+      <button type="button" class="cartellino giallo" data-k="ricerca"><b>Ultima ricerca</b>
+        <span>${r ? `${r.nuovi ?? "—"} nuovi · ${r.trovati ?? "—"} trovati` : "nessuna ricerca"}</span></button>
+      <button type="button" class="cartellino azzurro" data-k="gare"><b>Gare</b>
+        <span>${b.gare.passano} su ${b.gare.totale} passano il filtro</span></button>
+      <button type="button" class="cartellino rosa" data-k="decisioni"><b>Decisioni</b>
+        <span>${d.da_decidere} da decidere</span></button>
+      <button type="button" class="cartellino verde" data-k="servizi"><b>Servizi</b>
+        <span>${b.servizi.map((s) => pallino(s.colore)).join("")}</span></button>
+      <button type="button" class="cartellino lilla" data-k="spesa"><b>Spesa</b>
+        <span>${sp ? `mese ${euro(sp.periodi.mese)}` : "—"}</span></button>
+    </div>
+    <div class="dettaglio-cartellino"></div>
+    <p class="tenue">Stessi numeri del Riepilogo della <a href="/">vista classica</a>.</p>`);
+  const dettagli = {
+    ricerca: () => (r ? `<h3>Ultima ricerca</h3><table class="tabella">
+      <tr><td>Iniziata</td><td>${r.iniziata ? oraIt(r.iniziata) : "—"}</td></tr>
+      <tr><td>Finita</td><td>${r.finita ? oraIt(r.finita) : "in corso"}</td></tr>
+      <tr><td>Bandi trovati</td><td>${r.trovati ?? "—"}</td></tr><tr><td>Nuovi</td><td>${r.nuovi ?? "—"}</td></tr>
+      <tr><td>Rettifiche</td><td>${r.rettifiche ?? "—"}</td></tr></table>${r.errore ? `<p class="errore">${esc(r.errore)}</p>` : ""}`
+      : `<p class="tenue">Nessuna ricerca registrata.</p>`),
+    gare: () => `<h3>Gare</h3><table class="tabella"><tr><td>In archivio</td><td>${b.gare.totale}</td></tr>
+      <tr><td>Passano il filtro</td><td>${b.gare.passano}</td></tr><tr><td>Pertinenti</td><td>${b.gare.pertinenti}</td></tr>
+      <tr><td>Non pertinenti</td><td>${b.gare.non_pertinenti}</td></tr><tr><td>Da valutare</td><td>${b.gare.da_valutare}</td></tr>
+      <tr><td>Scadono entro 7 giorni</td><td>${b.gare.scadono_7_giorni}</td></tr></table>`,
+    decisioni: () => `<h3>Decisioni</h3><p>${Object.entries(d.conta).map(([k, n]) => `${esc(d.nomi[k] || k)}: <b>${n}</b>`).join(" · ")}
+      · da decidere: <b>${d.da_decidere}</b></p>${d.ultime.map((x) => `<button type="button" class="voce" data-id="${esc(x.id_procedura)}">
+      <span class="titolo">${esc(x.etichetta)} · ${esc(x.id_fonte)}</span><span class="dettagli">${esc(x.chi || "")} · ${oraIt(x.quando)}</span></button>`).join("")}`,
+    servizi: () => `<h3>Servizi</h3>${b.servizi.map((s) => `<div class="riga-stato">${pallino(s.colore)}<b>${esc(s.nome)}</b> · ${esc(s.testo)}</div>`).join("")}`,
+    spesa: () => (sp ? `<h3>Spesa · piano ${esc(sp.piano)}</h3><table class="tabella"><tr><th>Periodo</th><th>Speso</th><th>Tetto</th><th>Stato</th></tr>
+      ${Object.entries(sp.periodi).map(([k, v]) => `<tr><td>${NOMI_PERIODO[k] || esc(k)}</td><td>${euro(v)}</td>
+      <td>${sp.tetti[k] == null ? "nessuno" : euro(sp.tetti[k])}</td><td>${esc(sp.stati[k])}</td></tr>`).join("")}</table>`
+      : `<p class="tenue">Spesa non disponibile.</p>`),
+  };
+  const mostra = (k) => {
+    for (const c of p.querySelectorAll(".cartellino")) c.classList.toggle("scelto", c.dataset.k === k);
+    const el = $(".dettaglio-cartellino", p);
+    el.innerHTML = dettagli[k]();
+    for (const v of el.querySelectorAll(".voce")) v.addEventListener("click", () => apriFascicolo(v.dataset.id));
+  };
+  for (const c of p.querySelectorAll(".cartellino")) c.addEventListener("click", () => mostra(c.dataset.k));
+  mostra("ricerca");
+}
+
+const GIORNI_SETT = ["L", "M", "M", "G", "V", "S", "D"];
+const MESI_IT = ["Gennaio", "Febbraio", "Marzo", "Aprile", "Maggio", "Giugno", "Luglio", "Agosto", "Settembre", "Ottobre",
+  "Novembre", "Dicembre"];
+const ORDINE_URGENZA = ["rossa", "ambra", "normale", "passata"];
+
+
+function apriCalendario(giorno = null) {
+  const c = datiLuoghi?.calendario;
+  if (!c) return;
+  const oggi = c.oggi;
+  if (!meseCalendario) meseCalendario = oggi.slice(0, 7);
+  const [anno, mese] = meseCalendario.split("-").map(Number);
+  const per = {};
+  for (const s of c.scadenze) (per[s.data] ??= []).push(s);
+  const primo = (new Date(anno, mese - 1, 1).getDay() + 6) % 7, giorni = new Date(anno, mese, 0).getDate();
+  let celle = GIORNI_SETT.map((g) => `<i class="intest">${g}</i>`).join("") + "<i></i>".repeat(primo);
+  for (let n = 1; n <= giorni; n++) {
+    const k = `${meseCalendario}-${String(n).padStart(2, "0")}`, l = per[k];
+    const u = l ? l.map((s) => s.urgenza).sort((a, b) => ORDINE_URGENZA.indexOf(a) - ORDINE_URGENZA.indexOf(b))[0] : "";
+    celle += `<button type="button" class="giorno ${u} ${k === oggi ? "oggi" : ""} ${k === giorno ? "scelto" : ""}" data-g="${k}"
+      ${l ? "" : "disabled"}>${n}${l ? `<small>${l.length}</small>` : ""}</button>`;
+  }
+  const scelte = giorno ? per[giorno] || [] : c.scadenze.filter((s) => s.giorni >= 0);
+  const p = pannello("📅 Calendario delle scadenze", `
+    <div class="mese-nav"><button type="button" data-m="-1">‹</button><b>${MESI_IT[mese - 1]} ${anno}</b><button type="button" data-m="1">›</button></div>
+    <div class="griglia-mese">${celle}</div>
+    <p class="tenue legenda-mese"><i class="q rossa"></i>sotto i 3 giorni <i class="q ambra"></i>sotto i 7 <i class="q normale"></i>più avanti
+      <i class="q passata"></i>passata</p>
+    <h3>${giorno ? `Scadenze del ${dataIt(giorno)}` : "Prossime scadenze"}</h3>
+    ${scelte.map((s) => `<div class="voce-scadenza ${s.urgenza}"><b>${dataIt(s.data)}${s.ora ? ` ore ${esc(s.ora)}` : ""} · ${esc(s.tipo_nome)}</b>
+      <span class="dettagli">${esc(s.id_fonte)} · ${esc(s.titolo)} · ${esc(s.decisione_nome)}${s.giorni >= 0 ? ` · tra ${s.giorni} gg` : ""}</span>
+      <button type="button" class="primario piccolo" data-id="${esc(s.id_procedura)}">Apri fascicolo</button></div>`).join("")
+      || "<p class='tenue'>Nessuna scadenza.</p>"}`);
+  for (const b of p.querySelectorAll(".giorno:not([disabled])")) b.addEventListener("click", () => apriCalendario(b.dataset.g));
+  for (const b of p.querySelectorAll("[data-m]")) b.addEventListener("click", () => {
+    const d = new Date(anno, mese - 1 + Number(b.dataset.m), 1);
+    meseCalendario = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    apriCalendario();
+  });
+  for (const b of p.querySelectorAll("[data-id]")) b.addEventListener("click", () => apriFascicolo(b.dataset.id));
+}
+
+function apriCantiere() {
+  const lotti = datiLuoghi?.cantiere.lotti || [];
+  const p = pannello("🏗️ Cantiere", lotti.length ? `<p class="tenue">Un lotto per ogni gara in Partecipo.</p>${lotti.map((l) => `
+    <button type="button" class="voce" data-id="${esc(l.id_procedura)}"><span class="titolo">${esc(l.id_fonte)} · ${esc(l.titolo)}</span>
+    <span class="chip fase-${esc(l.fase)}">${esc(l.fase_nome)}</span>
+    <span class="dettagli">${esc(l.stazione)} · importo ${esc(l.importo)} · lavori ${esc(l.lavori || "n.d.")} ·
+      ${l.scadenza ? `scadenza ${dataIt(l.scadenza)}` : "scadenza da verificare"}</span></button>`).join("")}`
+    : `<p>Nessun cantiere aperto: nessuna gara in Partecipo.</p><p class="tenue">Timbra «Partecipo» su una gara del Podio per aprire un lotto.</p>`);
+  for (const v of p.querySelectorAll(".voce")) v.addEventListener("click", () => apriFascicolo(v.dataset.id));
+}
+
+// ---------------------------------------------------------------- flusso degli eventi (in basso a destra)
+
+
+function mostraEventi(eventi) {
+  const el = $("#eventi");
+  const chiave = (e) => `${e.tipo}|${e.id_procedura}|${e.quando}`;
+  const primi = eventi.slice(0, 5);
+  el.innerHTML = primi.map((e) => `<button type="button" class="evento ${eventiVisti && !eventiVisti.has(chiave(e)) ? "nuovo" : ""}"
+    data-id="${esc(e.id_procedura)}"><span class="icona">${ICONE_EVENTO[e.tipo] || "•"}</span><span>${esc(e.testo)}</span>
+    <small>${oraIt(e.quando)}</small></button>`).join("");
+  eventiVisti = new Set(eventi.map(chiave));
+  for (const b of el.querySelectorAll(".evento")) b.addEventListener("click", () => apriFascicolo(b.dataset.id));
 }
 
 // ---------------------------------------------------------------- fascicolo e timbro
