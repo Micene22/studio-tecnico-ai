@@ -84,7 +84,10 @@ campus.dopoFotogramma = (dt, t) => {
 inquadra();
 let datiPodio = null, datiLuoghi = null, meseCalendario = null, eventiVisti = null;
 // compito 16: esiti dei requisiti calcolati sul curriculum fittizio (manca un profilo_studio.toml valido)
-const AVVISO_CV = `<p class="attenzione avviso-cv">Curriculum di esempio: gli esiti non sono quelli del tuo studio. Inseriscilo in Profilo dello studio.</p>`;
+// compito 16: avviso fisso sugli esiti dei requisiti ('esempio' o 'incompleto'; true dei dati vecchi = 'esempio')
+const AVVISO_CV = (tipo) => !tipo ? "" : tipo === "incompleto"
+  ? `<p class="attenzione avviso-cv">Curriculum incompleto: gli esiti dei requisiti non sono affidabili. Completalo in 🏢 Studio.</p>`
+  : `<p class="attenzione avviso-cv">Curriculum di esempio: gli esiti non sono quelli del tuo studio. Inseriscilo in 🏢 Studio.</p>`;
 mostraStato(stato);
 await aggiornaPodio();
 await aggiornaLuoghi().catch((e) => avviso(e.message, true));
@@ -339,7 +342,7 @@ async function apriPannello(tipo) {
     return avviso(e.message, true);
   }
   ({ chiavi: pannelloChiavi, spesa: pannelloSpesa, impostazioni: pannelloImpostazioni, esecuzione: pannelloEsecuzione,
-    demo: pannelloDemo })[tipo](m);
+    demo: pannelloDemo, studio: pannelloStudio })[tipo](m);
 }
 
 function pannelloChiavi(m) {
@@ -849,7 +852,7 @@ function apriBacheca() {
   const b = datiLuoghi?.bacheca;
   if (!b) return;
   const r = b.ricerca, d = b.decisioni, sp = b.spesa;
-  const p = pannello("📌 Bacheca", `${stato?.curriculum_esempio ? AVVISO_CV : ""}${(b.proroghe || []).map((x) =>
+  const p = pannello("📌 Bacheca", `${AVVISO_CV(stato?.curriculum_esempio)}${(b.proroghe || []).map((x) =>
     `<p class="errore proroga">📅 <b>${esc(x.testo)}</b> · ${esc(x.id_fonte)} – ${esc(x.titolo)}</p>`).join("")}
     <div class="cartellini">
       <button type="button" class="cartellino giallo" data-k="ricerca"><b>Ultima ricerca</b>
@@ -1050,7 +1053,7 @@ function disegnaFascicolo() {
     const r = f.requisiti;
     corpo.innerHTML = !r ? `<p class="cartello-grande">Scheda da fare</p><p class="tenue">Senza scheda non c'è l'esito dei requisiti.</p>`
       : r.errore ? `<p class="attenzione">${esc(r.errore)}</p>`
-        : (f.curriculum_esempio ? AVVISO_CV : "") + r.lotti.map((l) => `<div class="lotto"><h3>${l.lotto ? `Lotto ${esc(l.lotto)}` : "Gara"}
+        : AVVISO_CV(f.curriculum_esempio) + r.lotti.map((l) => `<div class="lotto"><h3>${l.lotto ? `Lotto ${esc(l.lotto)}` : "Gara"}
           <span class="chip chip-esito" title="${esc(l.testo)}" style="--c:${COLORI_ESITO[l.esito]}">${esc(l.testo)}</span></h3>
           ${l.condizioni.length ? `<ul class="attenzione">${l.condizioni.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
           <ul class="requisiti">${l.requisiti.map((q) => `<li class="req-${esc(q.stato)}"><b>${esc(q.requisito)}</b> — ${esc(q.dettaglio)}
@@ -1059,7 +1062,7 @@ function disegnaFascicolo() {
   } else if (schedaAperta === "sintesi") {
     const si = f.sintesi;
     corpo.innerHTML = !si ? `<p class="cartello-grande">Scheda da fare</p><p class="tenue">Senza gli esiti dei requisiti non c'è la sintesi.</p>`
-      : `${f.curriculum_esempio ? AVVISO_CV : ""}${si.avviso ? `<p class="attenzione">${esc(si.avviso)}</p>` : ""}
+      : `${AVVISO_CV(f.curriculum_esempio)}${si.avviso ? `<p class="attenzione">${esc(si.avviso)}</p>` : ""}
         <p class="sintesi">${esc(si.testo)}</p>
         <p class="tenue piccolo">${esc(si.nota || "Esiti e conclusione calcolati dal programma.")}</p>
         ${f.azioni?.sintesi ? `<div class="azione" data-azione="sintesi"><button type="button">✨ ${si.con_gemini ? "Rifai le frasi con Gemini" : "Chiedi le frasi a Gemini"}</button></div>` : ""}`;
@@ -1264,4 +1267,137 @@ async function caricaDaAssociare(box) {
       }
     });
   }
+}
+
+// ---------------------------------------------------------------- compito 16, blocco 5: 🏢 Studio (G1 ricerca, G2 curriculum)
+async function pannelloStudio(_m, scheda = "ricerca", dati = null) {
+  let d = dati;
+  if (!d) {
+    try { d = await api("/api/profilo"); } catch (e) { return avviso(e.message, true); }
+  }
+  const ro = d.sola_lettura, dis = ro ? "disabled" : "";
+  const stato = d.origine === "demo" ? `<p class="tenue">Nella demo il profilo dello studio si vede ma non si modifica.</p>`
+    : d.errore ? `<p class="attenzione">${esc(d.errore)}</p>`
+    : d.stato ? `<p class="attenzione avviso-cv">${esc(d.stato[0].toUpperCase() + d.stato.slice(1))}: ${d.curriculum_avviso === "incompleto"
+      ? "gli esiti dei requisiti non sono affidabili finché non lo completi" : "finché manca, i requisiti usano il curriculum di esempio"}.</p>`
+    : `<p class="ok">Profilo completo: ricerca e requisiti usano i dati dello studio.</p>`;
+  const p = pannello("🏢 Studio", `${stato}
+    <p class="tenue piccolo">Si salva in <code>profilo_studio.toml</code> su questo computer e non va mai alle API esterne.
+      A ogni salvataggio il file precedente si copia in <code>.cruscotto/profili/</code>.</p>
+    <div class="schede-studio"><button type="button" data-s="ricerca">Ricerca</button><button type="button" data-s="curriculum">Curriculum</button></div>
+    <div class="corpo-studio"></div>${(d.avvisi || []).length ? `<div class="avvisi-studio">${d.avvisi.map((a) => `<p class="attenzione piccolo">${esc(a)}</p>`).join("")}</div>` : ""}`);
+  p.classList.add("largo");
+  for (const b of p.querySelectorAll(".schede-studio button")) {
+    b.classList.toggle("attiva", b.dataset.s === scheda);
+    b.addEventListener("click", () => pannelloStudio(null, b.dataset.s, d));
+  }
+  const corpo = $(".corpo-studio", p);
+  const salva = async (parte, dati) => {
+    try {
+      const r = await api("/api/profilo", { parte, dati });
+      avviso(r.messaggio);
+      pannelloStudio(null, parte, r);
+    } catch (e) {
+      avviso(e.message, true);
+      const box = $(".errori-studio", corpo);
+      if (box) box.innerHTML = `<ul>${e.message.replace(/^Non salvato: /, "").split("; ").map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`;
+    }
+  };
+  if (scheda === "ricerca") studioRicerca(corpo, d, dis, salva);
+  else studioCurriculum(corpo, d, dis, salva);
+}
+
+function studioRicerca(corpo, d, dis, salva) {
+  const r = d.ricerca;
+  corpo.innerHTML = `<form class="modulo">
+    ${d.origine === "nessuno" ? `<p class="tenue piccolo">Valori di partenza presi dall'esempio (CPV, regioni, importi): controllali prima di salvare.</p>` : ""}
+    <label>Nome dello studio<input name="nome" maxlength="120" value="${esc(r.nome)}" ${dis}></label>
+    <label>Prefissi CPV (da 3 a 8 cifre, separati da virgole)<input name="cpv" value="${esc(r.cpv.join(", "))}" ${dis}></label>
+    <fieldset><legend>Regioni in cui lavora lo studio (nessuna = tutta Italia)</legend><div class="griglia-regioni">
+      ${d.regioni.map((x) => `<label class="scelta"><input type="checkbox" name="regioni" value="${esc(x)}" ${r.regioni.includes(x) ? "checked" : ""} ${dis}> ${esc(x)}</label>`).join("")}
+    </div></fieldset>
+    <div class="riga-campi">
+      <label>Importo minimo della gara (€)<input name="importo_min" type="number" min="0" step="1" value="${r.importo_min ?? 0}" ${dis}></label>
+      <label>Importo massimo (€, vuoto = nessuno)<input name="importo_max" type="number" min="0" step="1" value="${r.importo_max ?? ""}" ${dis}></label>
+      <label>Scarta se scade entro (giorni)<input name="giorni_minimi_scadenza" type="number" min="0" max="90" step="1" value="${r.giorni_minimi_scadenza ?? 0}" ${dis}></label>
+    </div>
+    <div class="errori-studio"></div>
+    <button class="primario" ${dis}>Salva il profilo di ricerca</button></form>`;
+  $("form", corpo).addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const f = ev.target, num = (n) => (f[n].value === "" ? null : Number(f[n].value));
+    salva("ricerca", { nome: f.nome.value, cpv: f.cpv.value.split(/[\s,;]+/).filter(Boolean),
+      regioni: [...f.querySelectorAll("input[name=regioni]:checked")].map((x) => x.value),
+      importo_min: num("importo_min") ?? 0, importo_max: num("importo_max"), giorni_minimi_scadenza: num("giorni_minimi_scadenza") ?? 0 });
+  });
+}
+
+function studioCurriculum(corpo, d, dis, salva) {
+  const cv = structuredClone(d.curriculum);
+  const NUMERI = [["ingegneri", "Ingegneri"], ["architetti", "Architetti"], ["geologi", "Geologi"], ["geometri", "Geometri"],
+    ["giovani_professionisti", "Giovani professionisti"]];
+  const opzioni = (scelto) => `<option value="">—</option>` + d.codici_opera.map((c) => `<option ${c === scelto ? "selected" : ""}>${esc(c)}</option>`).join("");
+  const leggiDom = () => {            // dal modulo all'oggetto, prima di aggiungere o togliere righe
+    cv.fatturato = [...corpo.querySelectorAll(".riga-fatturato")].map((r) => ({
+      anno: r.querySelector("[name=anno]").value === "" ? null : Number(r.querySelector("[name=anno]").value),
+      importo: r.querySelector("[name=importo]").value === "" ? null : Number(r.querySelector("[name=importo]").value) }));
+    for (const [k] of NUMERI) cv.organico[k] = Number(corpo.querySelector(`[name=org_${k}]`).value || 0);
+    cv.organico.abilitazioni = corpo.querySelector("[name=abilitazioni]").value.split("\n").map((x) => x.trim()).filter(Boolean);
+    cv.organico.albi = corpo.querySelector("[name=albi]").value.split("\n").map((x) => x.trim()).filter(Boolean);
+    cv.servizi = [...corpo.querySelectorAll(".servizio")].map((s) => {
+      const v = (n) => s.querySelector(`[name=${n}]`).value;
+      return { id_opera: v("id_opera"), descrizione: v("descrizione"), committente: v("committente"),
+        anno: v("anno") === "" ? null : Number(v("anno")), data_fine: v("data_fine") || null,
+        importo_lavori: v("importo_lavori") === "" ? null : Number(v("importo_lavori")),
+        prestazioni: v("prestazioni").split(",").map((x) => x.trim()).filter(Boolean),
+        quota: v("quota") === "" ? 1 : Number(v("quota")) / 100 };
+    });
+  };
+  const disegna = () => {
+    corpo.innerHTML = `<form class="modulo curriculum">
+      ${d.origine !== "file" && d.origine !== "demo" ? `<p class="attenzione piccolo">Prima salva il profilo di ricerca (scheda «Ricerca»): il curriculum si aggiunge allo stesso file.</p>` : ""}
+      <fieldset><legend>Fatturato per anno (servizi di ingegneria e architettura, €)</legend>
+        ${cv.fatturato.map((x) => `<div class="riga-campi riga-fatturato">
+          <label>Anno<input name="anno" type="number" min="1990" step="1" value="${x.anno ?? ""}" ${dis}></label>
+          <label>Importo (€)<input name="importo" type="number" min="0" step="1" value="${x.importo ?? ""}" ${dis}></label>
+          <button type="button" class="togli" title="Togli l'anno" ${dis}>✕</button></div>`).join("") || `<p class="tenue piccolo">Nessun anno.</p>`}
+        <button type="button" class="aggiungi-anno" ${dis}>＋ Aggiungi un anno</button></fieldset>
+      <fieldset><legend>Organico</legend><div class="riga-campi">
+        ${NUMERI.map(([k, t]) => `<label>${t}<input name="org_${k}" type="number" min="0" max="999" step="1" value="${cv.organico[k] ?? 0}" ${dis}></label>`).join("")}</div>
+        <label>Abilitazioni (una per riga)<textarea name="abilitazioni" rows="3" ${dis}>${esc(cv.organico.abilitazioni.join("\n"))}</textarea></label>
+        <label>Albi (uno per riga)<textarea name="albi" rows="2" ${dis}>${esc(cv.organico.albi.join("\n"))}</textarea></label></fieldset>
+      <fieldset><legend>Servizi svolti (${cv.servizi.length})</legend>
+        <p class="tenue piccolo">Prestazioni separate da virgole: PFTE, esecutivo, DL, CSP, CSE, collaudo, verifica. Quota: la parte dello studio se svolto in raggruppamento.</p>
+        ${cv.servizi.map((s, i) => `<div class="servizio"><div class="riga-campi">
+          <b class="numero-servizio">${i + 1}</b>
+          <label>ID opera<select name="id_opera" ${dis}>${opzioni(s.id_opera)}</select></label>
+          <label>Anno di fine<input name="anno" type="number" min="1990" step="1" value="${s.anno ?? ""}" ${dis}></label>
+          <label>Data di fine (facolt.)<input name="data_fine" type="date" value="${esc(s.data_fine || "")}" ${dis}></label>
+          <label>Importo lavori (€)<input name="importo_lavori" type="number" min="1" step="1" value="${s.importo_lavori ?? ""}" ${dis}></label>
+          <label>Quota (%)<input name="quota" type="number" min="1" max="100" step="1" value="${Math.round((s.quota ?? 1) * 100)}" ${dis}></label>
+          <button type="button" class="togli" title="Togli il servizio" ${dis}>✕</button></div>
+          <label>Descrizione<input name="descrizione" maxlength="300" value="${esc(s.descrizione)}" ${dis}></label>
+          <div class="riga-campi"><label>Committente<input name="committente" maxlength="200" value="${esc(s.committente)}" ${dis}></label>
+          <label>Prestazioni<input name="prestazioni" value="${esc(s.prestazioni.join(", "))}" ${dis}></label></div></div>`).join("")
+          || `<p class="tenue piccolo">Nessun servizio: senza servizi i requisiti usano il curriculum di esempio.</p>`}
+        <button type="button" class="aggiungi-servizio" ${dis}>＋ Aggiungi un servizio</button></fieldset>
+      <div class="errori-studio"></div>
+      <button class="primario" ${dis}>Salva il curriculum</button></form>`;
+    $(".aggiungi-anno", corpo).addEventListener("click", () => {
+      leggiDom();
+      const anni = cv.fatturato.map((x) => x.anno).filter(Boolean);
+      cv.fatturato.push({ anno: anni.length ? Math.max(...anni) + 1 : new Date().getFullYear() - 1, importo: null });
+      disegna();
+    });
+    $(".aggiungi-servizio", corpo).addEventListener("click", () => {
+      leggiDom();
+      cv.servizi.push({ id_opera: "", descrizione: "", committente: "", anno: null, data_fine: null, importo_lavori: null, prestazioni: [], quota: 1 });
+      disegna();
+      corpo.querySelector(".servizio:last-of-type")?.scrollIntoView({ block: "center" });
+    });
+    corpo.querySelectorAll(".riga-fatturato .togli").forEach((b, i) => b.addEventListener("click", () => { leggiDom(); cv.fatturato.splice(i, 1); disegna(); }));
+    corpo.querySelectorAll(".servizio .togli").forEach((b, i) => b.addEventListener("click", () => { leggiDom(); cv.servizi.splice(i, 1); disegna(); }));
+    $("form", corpo).addEventListener("submit", (ev) => { ev.preventDefault(); leggiDom(); salva("curriculum", cv); });
+  };
+  disegna();
 }

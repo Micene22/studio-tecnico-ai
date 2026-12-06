@@ -1,0 +1,146 @@
+{
+ "origine": "file",
+ "errore": null,
+ "sola_lettura": false,
+ "curriculum_di_esempio": false,
+ "stato": null,
+ "regioni": [
+  "Abruzzo",
+  "Basilicata",
+  "Calabria",
+  "Campania",
+  "Emilia-Romagna",
+  "Friuli-Venezia Giulia",
+  "Lazio",
+  "Liguria",
+  "Lombardia",
+  "Marche",
+  "Molise",
+  "Piemonte",
+  "Puglia",
+  "Sardegna",
+  "Sicilia",
+  "Toscana",
+  "Trentino-Alto Adige",
+  "Umbria",
+  "Valle d'Aosta",
+  "Veneto"
+ ],
+ "codici_opera": [
+  "D.01",
+  "D.02",
+  "D.03",
+  "D.04",
+  "D.05",
+  "E.01",
+  "E.02",
+  "E.03",
+  "E.04",
+  "E.05",
+  "E.06",
+  "E.07",
+  "E.08",
+  "E.09",
+  "E.10",
+  "E.11",
+  "E.12",
+  "E.13",
+  "E.14",
+  "E.15",
+  "E.16",
+  "E.17",
+  "E.18",
+  "E.19",
+  "E.20",
+  "E.21",
+  "E.22",
+  "IA.01",
+  "IA.02",
+  "IA.03",
+  "IA.04",
+  "IB.04",
+  "IB.05",
+  "IB.06",
+  "IB.07",
+  "IB.08",
+  "IB.09",
+  "IB.10",
+  "IB.11",
+  "IB.12",
+  "P.01",
+  "P.02",
+  "P.03",
+  "P.04",
+  "P.05",
+  "P.06",
+  "S.01",
+  "S.02",
+  "S.03",
+  "S.04",
+  "S.05",
+  "S.06",
+  "T.01",
+  "T.02",
+  "T.03",
+  "U.01",
+  "U.02",
+  "U.03",
+  "V.01",
+  "V.02",
+  "V.03"
+ ],
+ "ricerca": {
+  "nome": "Studio di PROVA",
+  "cpv": [
+   "712",
+   "7124"
+  ],
+  "regioni": [
+   "Lazio",
+   "Molise"
+  ],
+  "importo_min": 40000,
+  "importo_max": null,
+  "giorni_minimi_scadenza": 10
+ },
+ "curriculum": {
+  "fatturato": [
+   {
+    "anno": 2024,
+    "importo": 100000
+   },
+   {
+    "anno": 2025,
+    "importo": 120000
+   }
+  ],
+  "organico": {
+   "ingegneri": 2,
+   "architetti": 1,
+   "geologi": 0,
+   "geometri": 1,
+   "giovani_professionisti": 0,
+   "abilitazioni": [
+    "Abilitazione di PROVA"
+   ],
+   "albi": [
+    "Albo di PROVA"
+   ]
+  },
+  "servizi": [
+   {
+    "id_opera": "E.08",
+    "descrizione": "Servizio di PROVA",
+    "committente": "Committente di PROVA",
+    "anno": 2024,
+    "data_fine": null,
+    "importo_lavori": 500000,
+    "prestazioni": [
+     "PFTE",
+     "DL"
+    ],
+    "quota": 1.0
+   }
+  ]
+ }
+}

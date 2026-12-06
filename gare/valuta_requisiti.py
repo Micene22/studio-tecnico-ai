@@ -26,13 +26,26 @@ SEGNI = {SODDISFATTO: "🟢", NON_SODDISFATTO: "🔴", DA_VERIFICARE: "🟡"}
 
 
 def profilo_predefinito() -> Path:
-    """Il curriculum per i requisiti: demo → studio della demo; profilo_studio.toml valido (con il curriculum) → quello;
-    altrimenti l'unico file di esempio, profilo_studio.example.toml (lo stesso che vale per la ricerca)."""
+    """Il curriculum per i requisiti: demo → studio della demo; profilo_studio.toml leggibile con la ricerca → SEMPRE
+    quello, anche col curriculum vuoto o incompleto (decisione del PM, 06/12/2026: mai mescolare i dati inventati
+    dell'esempio col profilo vero; l'avviso «incompleto» dice che gli esiti non sono affidabili); solo senza un file
+    valido si usa profilo_studio.example.toml (avviso «esempio»)."""
     from gare import demo
     if demo.attiva():
         return demo.PROFILO_DEMO
     vero = CARTELLA_PROGETTO / "profilo_studio.toml"
-    return vero if errore_profilo(vero) is None else PROFILO_ESEMPIO
+    return vero if _leggibile(vero) else PROFILO_ESEMPIO
+
+
+def _leggibile(percorso: Path):
+    """Il Curriculum del file se si legge e ha la ricerca (ProfiloStudio), altrimenti None."""
+    from gare.curriculum import Curriculum
+    from gare.modelli import ProfiloStudio
+    try:
+        ProfiloStudio.da_file(percorso)
+        return Curriculum.da_file(percorso)
+    except Exception:                            # manca, rovinato o senza i campi della ricerca
+        return None
 
 
 def errore_profilo(percorso: Path) -> str | None:
@@ -55,6 +68,21 @@ def curriculum_di_esempio() -> bool:
     """Compito 16: gli esiti dei requisiti vengono dal curriculum fittizio (avviso fisso in Bacheca e nel fascicolo)."""
     from gare import demo
     return not demo.attiva() and profilo_predefinito() == PROFILO_ESEMPIO
+
+
+def avviso_curriculum() -> str | None:
+    """Avviso fisso in Bacheca e nel fascicolo (compito 16, ritocco del blocco 5):
+    'esempio'    → manca un profilo_studio.toml leggibile: gli esiti vengono dal curriculum fittizio;
+    'incompleto' → il file c'è ma il curriculum non ha fatturato o servizi: gli esiti (molti «Non posso») non sono
+                   affidabili, anche se il file esiste;
+    None         → curriculum completo, o demo."""
+    from gare import demo
+    if demo.attiva():
+        return None
+    cv = _leggibile(CARTELLA_PROGETTO / "profilo_studio.toml")
+    if cv is None:
+        return "esempio"
+    return "incompleto" if not cv.servizi or not cv.fatturato else None
 
 
 def profilo_fittizio(percorso: Path) -> bool:

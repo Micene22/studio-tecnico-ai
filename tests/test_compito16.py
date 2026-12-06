@@ -296,8 +296,32 @@ def test_in_demo_niente_avviso(monkeypatch):
 
 
 def test_avviso_nello_stato_e_nel_gioco(monkeypatch):
-    monkeypatch.setattr(vr, "curriculum_di_esempio", lambda: True)
-    assert api.curriculum_esempio() is True
+    monkeypatch.setattr(vr, "avviso_curriculum", lambda: "incompleto")
+    assert api.curriculum_esempio() == "incompleto"
     js = (BASE / "vetrina" / "gioco.js").read_text(encoding="utf-8")
-    assert "Curriculum di esempio: gli esiti non sono quelli del tuo studio. Inseriscilo in Profilo dello studio." in js
-    assert "stato?.curriculum_esempio ? AVVISO_CV" in js and "f.curriculum_esempio ? AVVISO_CV" in js
+    assert "Curriculum di esempio: gli esiti non sono quelli del tuo studio. Inseriscilo in 🏢 Studio." in js
+    assert "Curriculum incompleto: gli esiti dei requisiti non sono affidabili. Completalo in 🏢 Studio." in js
+    assert "AVVISO_CV(stato?.curriculum_esempio)" in js and js.count("AVVISO_CV(f.curriculum_esempio)") == 2
+
+
+ESEMPIO_TESTO = (BASE / "profilo_studio.example.toml").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("contenuto, atteso", [
+    (None, "esempio"),                                                         # nessun file
+    ("questo non è toml = = =", "esempio"),                                    # rovinato
+    ('nome = "Studio di PROVA"\n', "esempio"),                                 # senza la ricerca
+    ('nome = "Studio di PROVA"\ncpv = ["712"]\n', "incompleto"),               # solo la ricerca (dal pannello Studio)
+    (ESEMPIO_TESTO.split("[fatturato]")[0] + ESEMPIO_TESTO[ESEMPIO_TESTO.index("[organico]"):], "incompleto"),  # niente fatturato
+    (ESEMPIO_TESTO.split("[[servizi]]")[0], "incompleto"),                     # niente servizi
+    (ESEMPIO_TESTO, None),                                                     # completo
+])
+def test_avviso_curriculum_anche_se_il_file_esiste(progetto, contenuto, atteso):
+    """Ritocco del PM: l'avviso non sparisce solo perché profilo_studio.toml esiste; senza fatturato o servizi gli
+    esiti diventerebbero «Non posso» e sembrerebbero veri."""
+    if contenuto is not None:
+        (progetto / "profilo_studio.toml").write_text(contenuto, encoding="utf-8")
+    assert vr.avviso_curriculum() == atteso
+    # l'esempio si usa SOLO nel caso «esempio»: col file vero, anche incompleto, mai i dati inventati
+    attesa = vr.PROFILO_ESEMPIO if atteso == "esempio" else progetto / "profilo_studio.toml"
+    assert vr.profilo_predefinito() == attesa

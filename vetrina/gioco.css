@@ -391,3 +391,22 @@ p.errore { color: #ffb3a6; }
 .elenco-documenti label { display: inline; }
 .elenco-associare select { max-width: 100%; min-width: 0; flex: 1; }
 .riservato { display: block; margin: 6px 0; }
+
+/* compito 16, blocco 5: 🏢 Studio */
+.schede-studio { display: flex; gap: 6px; margin: 6px 0 10px; }
+.schede-studio button { flex: 1; padding: 6px 10px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.05); color: var(--chiaro); cursor: pointer; }
+.schede-studio button.attiva { background: var(--oro); color: #1d1d1d; font-weight: 600; }
+.griglia-regioni { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 2px 10px; }
+.riga-campi { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.riga-campi > label { flex: 1 1 120px; }
+.modulo textarea { background: rgba(255, 255, 255, 0.06); color: var(--chiaro); border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 8px; padding: 6px 8px; font: inherit; resize: vertical; }
+.curriculum .servizio { border-top: 1px solid rgba(255, 255, 255, 0.1); padding-top: 8px; display: grid; gap: 6px; }
+.curriculum .numero-servizio { color: var(--oro); align-self: center; min-width: 18px; }
+.curriculum .togli { flex: 0 0 auto; padding: 4px 9px; }
+.errori-studio ul { margin: 0; padding-left: 18px; color: #ffb4a8; font-size: 12.5px; }
+.curriculum .aggiungi-anno, .curriculum .aggiungi-servizio, .curriculum .togli { border-radius: 8px; cursor: pointer;
+  border: 1px dashed rgba(255, 255, 255, 0.25); background: rgba(255, 255, 255, 0.05); color: var(--chiaro); padding: 6px 10px; }
+.curriculum .togli { border-style: solid; }
+.curriculum .servizio .riga-campi > label { flex: 1 1 88px; }

@@ -97,9 +97,10 @@ async def _corpo_file(request: Request, massimo: int) -> bytes | None:
     return b"".join(pezzi)
 
 
-def protetta(funzione, corpo_file: int | None = None):
+def protetta(funzione, corpo_file: int | None = None, massimo_json: int = MASSIMO_CORPO):
     """Host e Origin locali + token di sessione, poi la funzione (sincrona) in un thread.
-    corpo_file: la POST porta un file grezzo (al massimo quei byte) invece del JSON."""
+    corpo_file: la POST porta un file grezzo (al massimo quei byte) invece del JSON.
+    massimo_json: byte massimi del JSON (16 KB; di più solo dove serve, es. il curriculum)."""
     @wraps(funzione)
     async def rotta(request: Request):
         if not host_locale(request):
@@ -115,7 +116,7 @@ def protetta(funzione, corpo_file: int | None = None):
                 return _rifiuto(413, f"File troppo grande: al massimo {corpo_file // 2**20} MB")
         elif request.method == "POST":
             grezzo = await request.body()
-            if len(grezzo) > MASSIMO_CORPO:
+            if len(grezzo) > massimo_json:
                 return _rifiuto(413, "Richiesta troppo grande")
             try:
                 corpo = json.loads(grezzo or b"{}")
@@ -232,10 +233,11 @@ def stato(_request=None, _corpo=None) -> dict:
 
 # ---------------------------------------------------------------- podio
 
-def curriculum_esempio() -> bool:
-    """Compito 16: esiti calcolati sul curriculum fittizio (manca un profilo_studio.toml valido) → avviso fisso."""
-    from gare.valuta_requisiti import curriculum_di_esempio
-    return curriculum_di_esempio()
+def curriculum_esempio() -> str | None:
+    """Compito 16: avviso fisso sugli esiti dei requisiti. 'esempio' (curriculum fittizio), 'incompleto' (profilo
+    senza fatturato o servizi) o None."""
+    from gare.valuta_requisiti import avviso_curriculum
+    return avviso_curriculum()
 
 
 def esiti_gara(dati_scheda: dict | None, giorno: date):
@@ -1374,6 +1376,49 @@ api_podio = protetta(api_podio_dati)
 api_gare = protetta(api_gare_dati)
 api_modelli_locali = protetta(api_modelli_locali_dati)
 api_fascicolo = protetta(api_fascicolo_dati)
+# ---------------------------------------------------------------- compito 16, blocco 5: profilo dello studio (G1, G2)
+
+def profilo_per_il_pannello() -> dict:
+    from gare import profilo_studio as ps
+    from gare.valuta_requisiti import avviso_curriculum, errore_profilo
+
+    if demo.attiva():
+        d = ps.leggi(demo.PROFILO_DEMO) | {"origine": "demo"}
+    else:
+        d = ps.leggi()
+    d.update(sola_lettura=demo.attiva(), regioni=ps.REGIONI, codici_opera=ps.codici_opera(),
+             curriculum_avviso=avviso_curriculum(),
+             stato=None if demo.attiva() else errore_profilo(ps.FILE_PROFILO))
+    if d["stato"] is None and d["curriculum_avviso"] == "incompleto":
+        d["stato"] = "il curriculum non ha ancora il fatturato per anno"
+    return d
+
+
+def api_profilo_dati(request: Request, corpo: dict) -> dict:
+    """G1/G2. GET: profilo di ricerca e curriculum. POST {parte: 'ricerca'|'curriculum', dati}: controlla tutto, copia il
+    file precedente in .cruscotto/profili/ e scrive profilo_studio.toml. Il profilo non va mai alle API esterne."""
+    from gare import profilo_studio as ps
+
+    if request is None or request.method != "POST":
+        return profilo_per_il_pannello()
+    if demo.attiva():
+        raise RichiestaNonValida("Nella demo il profilo dello studio non si modifica", 403)
+    parte = corpo.get("parte")
+    if parte not in ("ricerca", "curriculum"):
+        raise RichiestaNonValida("parte: 'ricerca' o 'curriculum'")
+    try:
+        esito = ps.salva(parte, corpo.get("dati"))
+    except ps.ProfiloNonValido as e:
+        raise RichiestaNonValida("Non salvato: " + "; ".join(e.errori[:20])
+                                 + (f" (e altri {len(e.errori) - 20})" if len(e.errori) > 20 else "")) from e
+    _DATI_ARCHIVIO["dati"] = None
+    cosa = "Profilo di ricerca" if parte == "ricerca" else "Curriculum"
+    return profilo_per_il_pannello() | {
+        "messaggio": f"{cosa} salvato in profilo_studio.toml"
+                     + (f" (copia del precedente: {esito['copia']})" if esito["copia"] else "") + ".",
+        "avvisi": esito["avvisi"]}
+
+
 api_decisione = protetta(api_decisione_dati)
 api_menu = protetta(api_menu_dati)
 api_chiave = protetta(api_chiave_dati)
@@ -1386,3 +1431,4 @@ api_riprova_raccolta = protetta(api_riprova_raccolta_dati)
 api_documenti = protetta(api_documenti_dati, corpo_file=60 * 2**20)
 api_documenti_fine = protetta(api_documenti_fine_dati)
 api_da_associare = protetta(api_da_associare_dati)
+api_profilo = protetta(api_profilo_dati, massimo_json=512 * 1024)

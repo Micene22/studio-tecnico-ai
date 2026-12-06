@@ -75,6 +75,9 @@ def _app(chiamate: list, sconosciute: list, giro_finito: bool = False, corpi: li
             return JSONResponse({"ok": True, "stato": "ok", "messaggio": f"PROVA: {nome} non eseguito", "problemi": []})
         if r.method == "POST" and nome in ("documenti/fine", "da_associare"):                       # blocco 4
             return JSONResponse({"ok": True, "stato": "scaricati", "messaggio": f"PROVA: {nome} non eseguito"})
+        if r.method == "POST" and nome == "profilo":                                                # blocco 5
+            corpi.append(await r.json())
+            return JSONResponse(leggi("profilo") | {"messaggio": "PROVA: profilo non salvato", "avvisi": []})
         if r.method == "POST" and nome == "documenti":
             corpi.append(await r.body())
             return JSONResponse(leggi("documenti") | {"messaggio": "PROVA: file non salvato"})
@@ -265,6 +268,23 @@ async def _apri_gioco(url: str, porta_cdp: int, profilo: str, giro_finito: bool 
                 await js("document.querySelector('.elenco-associare .associa').click()")
                 esito["associato"] = await attendi("(document.querySelector('#avviso')?.innerText || '').includes('da_associare')", 10)
                 await js("document.querySelector('#fascicolo .chiudi')?.click()")
+                # compito 16, blocco 5: 🏢 Studio, ricerca e curriculum
+                await js("document.querySelector('[data-pannello=studio]').click()")
+                esito["studio"] = await attendi("document.querySelectorAll('.griglia-regioni input:checked').length === 2", 10)
+                await js("document.querySelector('.corpo-studio form button.primario').click()")
+                esito["salva_ricerca"] = await attendi("(document.querySelector('#avviso')?.innerText || '').includes('profilo non salvato')", 10)
+                await asyncio.sleep(0.5)
+                await js("document.querySelector('.schede-studio [data-s=curriculum]').click()")
+                await asyncio.sleep(0.5)
+                await js("document.querySelector('.aggiungi-servizio').click()")
+                esito["servizi"] = await js("document.querySelectorAll('.curriculum .servizio').length")
+                await js("""(() => { const s = [...document.querySelectorAll('.curriculum .servizio')].pop();
+                    s.querySelector('[name=id_opera]').value = 'S.03'; s.querySelector('[name=anno]').value = '2025';
+                    s.querySelector('[name=importo_lavori]').value = '300000'; s.querySelector('[name=quota]').value = '60';
+                    s.querySelector('[name=prestazioni]').value = 'esecutivo, DL';
+                    document.querySelector('.curriculum button.primario').click(); })()""")
+                await asyncio.sleep(1)
+                await js("document.querySelector('#pannello .chiudi')?.click()")
                 await js("gioco.apriAgente({agente: 'ricercatore'})")
                 await asyncio.sleep(0.5)
                 await js("document.querySelector('.avvia-ricerca').click()")
@@ -310,9 +330,16 @@ def test_gioco_in_modalita_reale_senza_errori_in_console(giro_finito):
     assert "(PROVA)" in esito["sintesi"] and esito["conferma_sintesi"] and esito["dopo_sintesi"]
     assert "PROVA: coda/rifai" in esito["rifai_scheda"] and "PROVA: raccoglitore/riprova" in esito["riprova_raccolta"]
     assert esito["cerca_ora"]
-    assert esito["documenti"] and esito["caricato"] and esito["fine"] and corpi == [b"%PDF-1.4 PROVA"]
+    assert esito["documenti"] and esito["caricato"] and esito["fine"] and [c for c in corpi if isinstance(c, bytes)] == [b"%PDF-1.4 PROVA"]
     assert esito["da_associare"] and esito["proposta"] == "98adc4b0-1cec-42d0-9204-acb29a66e2fc" and esito["associato"]
     assert ("POST", "documenti/fine") in chiamate and ("POST", "da_associare") in chiamate
+    assert esito["studio"] and esito["salva_ricerca"] and esito["servizi"] == 2
+    profili = [c for c in corpi if isinstance(c, dict)]
+    assert [c["parte"] for c in profili] == ["ricerca", "curriculum"]
+    assert profili[0]["dati"]["regioni"] == ["Lazio", "Molise"] and profili[0]["dati"]["importo_max"] is None
+    nuovo = profili[1]["dati"]["servizi"][1]
+    assert nuovo == {"id_opera": "S.03", "descrizione": "", "committente": "", "anno": 2025, "data_fine": None,
+                     "importo_lavori": 300000, "prestazioni": ["esecutivo", "DL"], "quota": 0.6}
     assert ("POST", "ricerca") in chiamate and ("GET", "sintesi") in chiamate
     if giro_finito:
         assert esito["carte_podio"] == {"quante": 3, "sovrapposte": False}
