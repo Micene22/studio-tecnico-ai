@@ -112,8 +112,16 @@ def test_riservato_arriva_ai_documenti_in_coda(tmp_path, riservato):
         return SimpleNamespace()
 
     file = [{"nome": "d.pdf", "ruolo": "disciplinare", "percorso": tmp_path / "d.pdf"}]
-    assert arc._accoda_documenti(Archivio(), 1, file, leggi_pdf, riservato) == 9
-    assert letti == [riservato]
+    assert arc._accoda_documenti(Archivio(), 1, file, leggi_pdf, riservato) == (None if riservato else 9)
+    assert letti == [riservato]                          # salvati comunque, segnati riservati
+
+
+def test_riservato_mai_scheda_automatica():
+    """Il riservato va sempre in locale e la scheda in locale non si fa: niente coda, e il fascicolo lo dice."""
+    from gare.router_llm import Compito, Dove, scegli
+    assert all(scegli(c, p, riservato=True) == Dove.LOCALE for c in Compito for p in ("base", "standard", "dati_in_casa"))
+    js = (api.CARTELLA_PROGETTO / "vetrina" / "gioco.js").read_text(encoding="utf-8")
+    assert js.index("nessuna scheda automatica") < js.index("Riconosci e metti in coda")
 
 
 # ---------------------------------------------------------------- D3: proposta della gara, associazione solo col clic

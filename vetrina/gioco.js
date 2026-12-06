@@ -1195,7 +1195,9 @@ async function caricaDocumenti(box, f, dati = null) {
         value="${esc(x.nome)}" ${x.nome === d.proposto ? "checked" : ""}> ${esc(x.nome)}</label>
         <span class="tenue piccolo">${Math.max(1, Math.round(x.byte / 1024))} KB · ${esc(x.origine)}</span></li>`).join("")}</ul>
       <p class="tenue piccolo">Il pallino indica il disciplinare: ${d.proposto ? `riconosciuto (${esc(d.perche)})` : `da scegliere (${esc(d.perche)})`}.</p>
-      <label class="riservato"><input type="checkbox" name="riservato"> Documenti riservati (col piano gratuito non vanno alle API)</label>
+      <label class="riservato"><input type="checkbox" name="riservato"> Documenti riservati (presi dietro un login, con condizioni d'uso)</label>
+      <p class="tenue piccolo nota-riservato">Se la spunti: i documenti si salvano, ma <b>nessuna scheda automatica</b>. Non vanno alle API
+        e il modello locale non fa la scheda del disciplinare: la gara resta da leggere a mano.</p>
       <div class="riga-pulsanti"><button type="button" class="primario fine-documenti">Riconosci e metti in coda</button></div>`
     : `<p class="tenue">Nessun documento nella cartella della gara.</p>`}`;
   const zona = $(".zona-rilascio", box), input = $("input[type=file]", zona);

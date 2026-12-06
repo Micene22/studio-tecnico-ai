@@ -94,11 +94,15 @@ def _file_json(esito: EsitoRaccolta) -> str:
 
 def _accoda_documenti(archivio, bando_id: int, file: list[dict], leggi_pdf, riservato: bool = False) -> int | None:
     """Disciplinare (A) e fino a 2 capitolati: salvati in documenti e messi in coda per la scheda.
-    riservato (caricamento a mano): col piano gratuito questi documenti non vanno alle API."""
+    riservato (caricamento a mano): i documenti si salvano (segnati riservati) ma la scheda NON va in coda. Un riservato
+    va sempre al modello locale (router_llm) e la scheda del disciplinare in locale non si fa: in coda darebbe solo
+    errore. Con i documenti salvati, accoda_raccolte_senza_coda non la riprende."""
     ordine = ([f for f in file if f["ruolo"] == "disciplinare"]
               + [f for f in file if f["ruolo"] == "capitolato"])[:DOCUMENTI_IN_SCHEDA]
     documenti = [leggi_pdf(f["percorso"], lettera=chr(ord("A") + i), riservato=riservato) for i, f in enumerate(ordine)]
     ids = [archivio.salva_documento(bando_id, d) for d in documenti]
+    if riservato:
+        return None
     return archivio.accoda(bando_id, ids, "documenti dal Raccoglitore")
 
 

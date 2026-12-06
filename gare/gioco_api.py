@@ -1314,10 +1314,11 @@ def _concludi(conn, g, scelto: str | None, riservato: bool) -> dict:
     _DATI_ARCHIVIO["dati"] = None
     if esito.stato != "scaricati":
         return {"stato": esito.stato, "messaggio": esito.motivo}
-    avviso = (" Documenti riservati: col piano gratuito non vanno alle API, la scheda resta da fare finché non passi "
-              "al piano a pagamento." if riservato and imp_mod.carica().piano == "gratuito" else "")
+    if riservato:
+        return {"stato": esito.stato, "messaggio": f"{esito.motivo}. Documenti riservati: salvati, ma nessuna scheda "
+                "automatica (non vanno alle API e il modello locale non fa la scheda del disciplinare): si leggono a mano."}
     return {"stato": esito.stato, "messaggio": f"{esito.motivo}. "
-            + ("Scheda in coda: la fa il prossimo giro (o ▶️ Avvia ora)." if coda_id else "La scheda era già in coda.") + avviso}
+            + ("Scheda in coda: la fa il prossimo giro (o ▶️ Avvia ora)." if coda_id else "La scheda era già in coda.")}
 
 
 def api_documenti_fine_dati(_request, corpo: dict) -> dict:
