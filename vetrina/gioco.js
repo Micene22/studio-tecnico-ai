@@ -31,6 +31,17 @@ async function api(percorso, corpo) {
   return j;
 }
 
+// compito 16, blocco 4: un file grezzo alla volta (PDF o ZIP), niente JSON
+async function inviaFile(percorso, file) {
+  const r = await fetch(percorso, {
+    method: "POST", cache: "no-store", credentials: "same-origin",
+    headers: { "X-Gestionale-Token": TOKEN, "Content-Type": "application/octet-stream" }, body: file,
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.errore || `Errore ${r.status}`);
+  return j;
+}
+
 function avviso(testo, errore = false) {
   const a = $("#avviso");
   a.textContent = testo;
@@ -591,10 +602,12 @@ async function apriRaccoglitore(a) {
     <table class="tabella"><tr><th>Piattaforma</th><th>Gare</th><th>Con documenti</th><th>A mano</th><th>%</th></tr>
     ${r.copertura.map((x) => `<tr><td>${esc(x.piattaforma)}</td><td>${x.gare}</td><td>${x.documenti}</td><td>${x.a_mano}</td><td>${x.percentuale}%</td></tr>`).join("")}</table>`
       : `<p class="tenue">Nessuna raccolta ancora: parte con il giro del mattino o con «Avvia ora».</p>`}
+    <div class="da-associare">${stato.demo ? `<h3>Da associare</h3><p class="tenue">Nella demo la cartella da associare è spenta.</p>` : "…"}</div>
     <h3>Gare bloccate e perché (${r.bloccate.length})</h3>
     ${r.bloccate.map((x) => `<div class="voce-raccolta"><b>${esc(x.id_fonte)}</b> · ${esc(x.piattaforma)}${bloccoRaccolta(x)}</div>`).join("") || "<p class='tenue'>Nessuna.</p>"}
     <h3>Documenti scaricati (${r.scaricate.length})</h3>
     ${r.scaricate.map((x) => `<div class="voce-raccolta"><b>${esc(x.id_fonte)}</b> · ${esc(x.piattaforma)}${bloccoRaccolta(x)}</div>`).join("") || "<p class='tenue'>Nessuno.</p>"}`;
+  if (!stato.demo) caricaDaAssociare($(".da-associare", corpo));
 }
 
 // ---------------------------------------------------------------- agenti (clic dentro gli uffici)
@@ -1021,7 +1034,9 @@ function disegnaFascicolo() {
       <p>${f.url_avviso ? `<a href="${esc(f.url_avviso)}" target="_blank" rel="noopener noreferrer">Avviso su TED ↗</a>` : ""}
       ${f.url_documenti.map((u, i) => ` · <a href="${esc(u)}" target="_blank" rel="noopener noreferrer">Documenti ${i + 1} ↗</a>`).join("")}</p>
       ${bloccoRaccolta(f.raccolta)}
-      ${f.azioni?.riprova_raccolta ? `<div class="azione" data-azione="riprova_raccolta"><button type="button">🔁 Riprova la raccolta</button></div>` : ""}`;
+      ${f.azioni?.riprova_raccolta ? `<div class="azione" data-azione="riprova_raccolta"><button type="button">🔁 Riprova la raccolta</button></div>` : ""}
+      <div class="documenti-gara">${stato.demo ? `<h3>Documenti della gara</h3><p class="tenue">Nella demo il caricamento è spento.</p>` : "…"}</div>`;
+    if (!stato.demo) caricaDocumenti($(".documenti-gara", corpo), f);
   } else if (schedaAperta === "scheda") {
     const s = f.scheda;
     corpo.innerHTML = !s ? `<p class="cartello-grande">Scheda da fare</p><p class="tenue">Il disciplinare non è ancora stato letto.</p>`
@@ -1036,7 +1051,7 @@ function disegnaFascicolo() {
     corpo.innerHTML = !r ? `<p class="cartello-grande">Scheda da fare</p><p class="tenue">Senza scheda non c'è l'esito dei requisiti.</p>`
       : r.errore ? `<p class="attenzione">${esc(r.errore)}</p>`
         : (f.curriculum_esempio ? AVVISO_CV : "") + r.lotti.map((l) => `<div class="lotto"><h3>${l.lotto ? `Lotto ${esc(l.lotto)}` : "Gara"}
-          <span class="chip" style="--c:${COLORI_ESITO[l.esito]}">${esc(l.testo)}</span></h3>
+          <span class="chip chip-esito" title="${esc(l.testo)}" style="--c:${COLORI_ESITO[l.esito]}">${esc(l.testo)}</span></h3>
           ${l.condizioni.length ? `<ul class="attenzione">${l.condizioni.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
           <ul class="requisiti">${l.requisiti.map((q) => `<li class="req-${esc(q.stato)}"><b>${esc(q.requisito)}</b> — ${esc(q.dettaglio)}
             ${q.mandante ? `<br><span class="tenue">Serve a un mandante: ${esc(q.mandante)}</span>` : ""}${q.note?.length
@@ -1157,5 +1172,94 @@ function mostraTimbro(d, anima) {
     f.classList.remove("colpo");
     void f.offsetWidth;
     f.classList.add("colpo");
+  }
+}
+
+
+// ---------------------------------------------------------------- compito 16, blocco 4: documenti a mano (D2)
+async function caricaDocumenti(box, f, dati = null) {
+  const n = String((Number(box.dataset.n) || 0) + 1);
+  box.dataset.n = n;
+  let d = dati;
+  if (!d) {
+    try { d = await api(`/api/documenti?id=${encodeURIComponent(f.id_procedura)}`); } catch (e) { d = { errore: e.message }; }
+  }
+  if (!box.isConnected || box.dataset.n !== n) return;
+  if (d.errore) { box.innerHTML = `<p class="attenzione">${esc(d.errore)}</p>`; return; }
+  box.innerHTML = `<h3>Documenti della gara</h3>
+    <label class="zona-rilascio"><input type="file" accept=".pdf,.zip,application/pdf,application/zip" multiple hidden>
+      <b>Trascina qui PDF o ZIP</b> oppure clicca per sceglierli<br>
+      <span class="tenue piccolo">Al massimo ${d.limite_file_mb} MB a file e ${d.limite_gara_mb} MB a gara (ora ${d.occupati_mb} MB).
+        Si accettano solo PDF e ZIP veri, riconosciuti dal contenuto.</span></label>
+    ${d.file.length ? `<ul class="elenco-documenti">${d.file.map((x) => `<li><label><input type="radio" name="disciplinare"
+        value="${esc(x.nome)}" ${x.nome === d.proposto ? "checked" : ""}> ${esc(x.nome)}</label>
+        <span class="tenue piccolo">${Math.max(1, Math.round(x.byte / 1024))} KB · ${esc(x.origine)}</span></li>`).join("")}</ul>
+      <p class="tenue piccolo">Il pallino indica il disciplinare: ${d.proposto ? `riconosciuto (${esc(d.perche)})` : `da scegliere (${esc(d.perche)})`}.</p>
+      <label class="riservato"><input type="checkbox" name="riservato"> Documenti riservati (col piano gratuito non vanno alle API)</label>
+      <div class="riga-pulsanti"><button type="button" class="primario fine-documenti">Riconosci e metti in coda</button></div>`
+    : `<p class="tenue">Nessun documento nella cartella della gara.</p>`}`;
+  const zona = $(".zona-rilascio", box), input = $("input[type=file]", zona);
+  const invia = async (lista) => {
+    let ultimo = null;
+    for (const file of lista) {
+      zona.classList.add("in-corso");
+      try {
+        ultimo = await inviaFile(`/api/documenti?id=${encodeURIComponent(f.id_procedura)}&nome=${encodeURIComponent(file.name)}`, file);
+        avviso(ultimo.messaggio);
+      } catch (e) {
+        avviso(`${file.name}: ${e.message}`, true);
+      }
+    }
+    zona.classList.remove("in-corso");
+    caricaDocumenti(box, f, ultimo);
+  };
+  input.addEventListener("change", () => invia([...input.files]));
+  zona.addEventListener("dragover", (ev) => { ev.preventDefault(); zona.classList.add("sopra"); });
+  zona.addEventListener("dragleave", () => zona.classList.remove("sopra"));
+  zona.addEventListener("drop", (ev) => { ev.preventDefault(); zona.classList.remove("sopra"); invia([...ev.dataTransfer.files]); });
+  $(".fine-documenti", box)?.addEventListener("click", async (ev) => {
+    const scelto = $("input[name=disciplinare]:checked", box)?.value ?? null;
+    ev.target.disabled = true;
+    try {
+      const r = await api("/api/documenti/fine", { id_procedura: f.id_procedura, disciplinare: scelto,
+        riservato: $("input[name=riservato]", box).checked, conferma: true });
+      avviso(r.messaggio, r.stato !== "scaricati");
+      await apriFascicolo(f.id_procedura);
+    } catch (e) {
+      ev.target.disabled = false;
+      avviso(e.message, true);
+    }
+  });
+}
+
+// ---------------------------------------------------------------- compito 16, blocco 4: cartella da associare (D3)
+async function caricaDaAssociare(box) {
+  let d;
+  try { d = await api("/api/da_associare"); } catch (e) { if (box.isConnected) box.innerHTML = `<p class="attenzione">${esc(e.message)}</p>`; return; }
+  if (!box.isConnected) return;
+  const opzioni = (scelta) => `<option value="">— scegli la gara —</option>` + d.gare.map((g) =>
+    `<option value="${esc(g.id_procedura)}" ${g.id_procedura === scelta ? "selected" : ""}>${esc(g.id_fonte)} · ${esc(g.titolo)}</option>`).join("");
+  box.innerHTML = `<h3>Da associare (${d.file.length})</h3>
+    <p class="tenue piccolo">Metti PDF o ZIP nella cartella <code>${esc(d.cartella)}</code> del progetto: qui si propone la gara
+      (numero dell'avviso, CIG, parole del titolo), ma si associa solo con il tuo clic. Il file associato va in <code>associati/</code>.</p>
+    ${d.file.length ? `<ul class="elenco-associare">${d.file.map((x, i) => `<li data-i="${i}"><b>${esc(x.nome)}</b>
+      <span class="tenue piccolo">${Math.max(1, Math.round(x.byte / 1024))} KB${x.proposta ? ` · proposta ${esc(x.proposta.perche)}` : x.tipo ? " · nessuna proposta: scegli tu" : ""}</span>
+      ${x.avviso ? `<p class="attenzione">${esc(x.avviso)}</p>` : `<div class="riga-pulsanti"><select>${opzioni(x.proposta?.id_procedura)}</select>
+        <button type="button" class="primario associa">Associa</button></div>`}</li>`).join("")}</ul>`
+    : `<p class="tenue">La cartella è vuota.</p>`}`;
+  for (const li of box.querySelectorAll(".elenco-associare li")) {
+    $(".associa", li)?.addEventListener("click", async (ev) => {
+      const x = d.file[Number(li.dataset.i)], id = $("select", li).value;
+      if (!id) return avviso("Scegli la gara a cui associare il file", true);
+      ev.target.disabled = true;
+      try {
+        const r = await api("/api/da_associare", { nome: x.nome, id_procedura: id, conferma: true });
+        avviso(r.messaggio, r.stato !== "scaricati");
+        caricaDaAssociare(box);
+      } catch (e) {
+        ev.target.disabled = false;
+        avviso(e.message, true);
+      }
+    });
   }
 }

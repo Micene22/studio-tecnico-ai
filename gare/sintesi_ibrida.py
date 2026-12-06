@@ -135,6 +135,17 @@ def conclusione(esiti: list[EsitoLotto]) -> str:
     return " ".join(parti)
 
 
+def frase_per(frasi: dict[str, str] | None, requisito: str) -> str | None:
+    """Per nome esatto; se no, una frase salvata quando i nomi di iscrizioni e abilitazioni erano troncati a 80
+    caratteri (prima del blocco 4): la chiave è l'inizio del nome intero."""
+    if not frasi:
+        return None
+    if requisito in frasi:
+        return frasi[requisito]
+    simili = [k for k in frasi if len(k) >= 40 and requisito.startswith(k)]
+    return frasi[max(simili, key=len)] if simili else None
+
+
 def componi(esiti: list[EsitoLotto], frasi: dict[str, str] | None, punti: list[str] | None) -> str:
     """Il testo della sintesi: esiti per lotto, una riga per requisito (frase di Gemini o riga del codice), punti di
     attenzione (solo se la parte di Gemini è valida) e la conclusione del codice."""
@@ -143,7 +154,7 @@ def componi(esiti: list[EsitoLotto], frasi: dict[str, str] | None, punti: list[s
         righe.append(f"{'Lotto ' + str(e.lotto) if e.lotto else 'Gara'}: {e.testo.rstrip('.')}.")
         righe += [f"Condizione: {c}" for c in e.condizioni]
         for x in e.esiti:
-            f = (frasi or {}).get(x.requisito)
+            f = frase_per(frasi, x.requisito)
             righe.append("• " + (riempi(f, x) if f else f"{x.requisito}: {PAROLE_ESITO.get(x.stato, x.stato)}."))
         righe.append("")
     if punti:

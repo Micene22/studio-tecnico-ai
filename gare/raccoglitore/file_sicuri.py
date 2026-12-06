@@ -30,11 +30,12 @@ class FileRifiutato(Exception):
 
 
 def tipo_dal_contenuto(dati: bytes) -> str | None:
-    """'pdf', 'zip' o None. Si guarda la firma, non il nome."""
-    if dati[:1024].lstrip(b"\x00\t\r\n \xef\xbb\xbf").startswith(b"%PDF-") or dati[:1024].find(b"%PDF-") >= 0:
-        return "pdf"
+    """'pdf', 'zip' o None. Si guarda la firma, non il nome. Prima lo ZIP: uno ZIP non compresso con un PDF dentro
+    contiene «%PDF-» nei primi byte."""
     if dati[:4] in (b"PK\x03\x04", b"PK\x05\x06"):
         return "zip"
+    if dati[:1024].lstrip(b"\x00\t\r\n \xef\xbb\xbf").startswith(b"%PDF-") or dati[:1024].find(b"%PDF-") >= 0:
+        return "pdf"
     return None
 
 

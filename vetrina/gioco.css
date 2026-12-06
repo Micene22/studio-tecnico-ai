@@ -379,3 +379,15 @@ p.errore { color: #ffb3a6; }
 .cerca-ora label { display: flex; gap: 8px; align-items: center; }
 .cerca-ora input[name=giorni] { width: 70px; }
 .avanzamento-ricerca { max-height: 180px; overflow: auto; font-size: 12px; white-space: pre-wrap; background: rgba(0, 0, 0, 0.25); padding: 8px; border-radius: 8px; }
+
+/* compito 16, blocco 4: nomi interi dei requisiti; nel cartellino dell'esito si tronca, il testo intero col mouse */
+.chip-esito { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+.documenti-gara { margin-top: 14px; }
+.zona-rilascio { display: block; border: 2px dashed rgba(255, 255, 255, 0.28); border-radius: 12px; padding: 14px; text-align: center; cursor: pointer; }
+.zona-rilascio.sopra { border-color: #ffcf7a; background: rgba(255, 207, 122, 0.08); }
+.zona-rilascio.in-corso { opacity: 0.6; pointer-events: none; }
+.elenco-documenti, .elenco-associare { list-style: none; padding: 0; margin: 8px 0; }
+.elenco-documenti li, .elenco-associare li { padding: 5px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+.elenco-documenti label { display: inline; }
+.elenco-associare select { max-width: 100%; min-width: 0; flex: 1; }
+.riservato { display: block; margin: 6px 0; }

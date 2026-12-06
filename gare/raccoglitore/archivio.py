@@ -92,11 +92,12 @@ def _file_json(esito: EsitoRaccolta) -> str:
     return json.dumps([{k: v for k, v in f.items() if k != "percorso"} for f in esito.file], ensure_ascii=False)
 
 
-def _accoda_documenti(archivio, bando_id: int, file: list[dict], leggi_pdf) -> int | None:
-    """Disciplinare (A) e fino a 2 capitolati: salvati in documenti e messi in coda per la scheda."""
+def _accoda_documenti(archivio, bando_id: int, file: list[dict], leggi_pdf, riservato: bool = False) -> int | None:
+    """Disciplinare (A) e fino a 2 capitolati: salvati in documenti e messi in coda per la scheda.
+    riservato (caricamento a mano): col piano gratuito questi documenti non vanno alle API."""
     ordine = ([f for f in file if f["ruolo"] == "disciplinare"]
               + [f for f in file if f["ruolo"] == "capitolato"])[:DOCUMENTI_IN_SCHEDA]
-    documenti = [leggi_pdf(f["percorso"], lettera=chr(ord("A") + i)) for i, f in enumerate(ordine)]
+    documenti = [leggi_pdf(f["percorso"], lettera=chr(ord("A") + i), riservato=riservato) for i, f in enumerate(ordine)]
     ids = [archivio.salva_documento(bando_id, d) for d in documenti]
     return archivio.accoda(bando_id, ids, "documenti dal Raccoglitore")
 
@@ -147,7 +148,8 @@ def accoda_raccolte_senza_coda(conn, oggi: date | None = None, leggi_pdf=None, r
     return fatti
 
 
-def salva(conn, bando_id: int, esito: EsitoRaccolta, leggi_pdf=None, accoda: bool = True) -> int | None:
+def salva(conn, bando_id: int, esito: EsitoRaccolta, leggi_pdf=None, accoda: bool = True,
+          riservato: bool = False) -> int | None:
     """Scrive l'esito; se i documenti ci sono e il disciplinare è riconosciuto, li salva e mette in coda la scheda.
     Restituisce l'id della richiesta in coda (None se non accodata). accoda=False: solo l'esito (prove)."""
     from gare.db_schede import ArchivioSchede
@@ -160,7 +162,7 @@ def salva(conn, bando_id: int, esito: EsitoRaccolta, leggi_pdf=None, accoda: boo
     with archivio.transazione():
         if esito.stato == "scaricati" and accoda:
             try:
-                coda_id = _accoda_documenti(archivio, bando_id, esito.file, leggi_pdf)
+                coda_id = _accoda_documenti(archivio, bando_id, esito.file, leggi_pdf, riservato)
             except DocumentoNonLeggibile as e:
                 esito.stato, esito.motivo = "da_controllare", f"documenti scaricati, ma non leggibili: {e}"
         conn.execute(

@@ -45,7 +45,8 @@ def giro_finito_di_prova() -> dict:
             "fine": (ora - timedelta(minutes=1)).isoformat(), "passi": {}, "numeri": {"righe": righe}}
 
 
-def _app(chiamate: list, sconosciute: list, giro_finito: bool = False):
+def _app(chiamate: list, sconosciute: list, giro_finito: bool = False, corpi: list | None = None):
+    corpi = [] if corpi is None else corpi
     from starlette.applications import Starlette
     from starlette.responses import HTMLResponse, JSONResponse, Response
     from starlette.routing import Mount, Route
@@ -72,6 +73,11 @@ def _app(chiamate: list, sconosciute: list, giro_finito: bool = False):
             return JSONResponse({"ok": True, "messaggio": "PROVA: non salvato"})
         if r.method == "POST" and nome in ("sintesi", "coda/rifai", "ricerca", "raccoglitore/riprova"):   # blocco 3
             return JSONResponse({"ok": True, "stato": "ok", "messaggio": f"PROVA: {nome} non eseguito", "problemi": []})
+        if r.method == "POST" and nome in ("documenti/fine", "da_associare"):                       # blocco 4
+            return JSONResponse({"ok": True, "stato": "scaricati", "messaggio": f"PROVA: {nome} non eseguito"})
+        if r.method == "POST" and nome == "documenti":
+            corpi.append(await r.body())
+            return JSONResponse(leggi("documenti") | {"messaggio": "PROVA: file non salvato"})
         if (DATI / f"{nome}.json").exists():
             d = leggi(nome)
             if giro_finito and nome in ("stato", "giro"):
@@ -241,6 +247,23 @@ async def _apri_gioco(url: str, porta_cdp: int, profilo: str, giro_finito: bool 
                     await js("document.querySelector('#fascicolo .conferma-azione .si').click()")
                     await asyncio.sleep(0.8)
                     esito[azione] = await js(f"document.querySelector('#fascicolo [data-azione={azione}]')?.innerText || ''")
+                # compito 16, blocco 4: documenti caricati a mano (D2) e cartella da associare (D3)
+                await js("document.querySelector('#fascicolo [data-k=gara]').click()")
+                esito["documenti"] = await attendi("document.querySelectorAll('.documenti-gara input[name=disciplinare]').length === 2", 10)
+                await js("""(() => { const dt = new DataTransfer(); dt.items.add(new File(['%PDF-1.4 PROVA'], 'prova.pdf'));
+                    const i = document.querySelector('.documenti-gara input[type=file]'); i.files = dt.files;
+                    i.dispatchEvent(new Event('change')); })()""")
+                esito["caricato"] = await attendi("(document.querySelector('#avviso')?.innerText || '').includes('file non salvato')", 10)
+                await asyncio.sleep(0.5)
+                await js("document.querySelector('.documenti-gara .fine-documenti').click()")
+                esito["fine"] = await attendi("(document.querySelector('#avviso')?.innerText || '').includes('documenti/fine')", 10)
+                await asyncio.sleep(1)
+                await js("document.querySelector('#fascicolo .chiudi')?.click()")
+                await js("gioco.apriAgente({agente: 'raccoglitore'})")
+                esito["da_associare"] = await attendi("document.querySelectorAll('.elenco-associare li').length === 2", 10)
+                esito["proposta"] = await js("document.querySelector('.elenco-associare select')?.value || ''")
+                await js("document.querySelector('.elenco-associare .associa').click()")
+                esito["associato"] = await attendi("(document.querySelector('#avviso')?.innerText || '').includes('da_associare')", 10)
                 await js("document.querySelector('#fascicolo .chiudi')?.click()")
                 await js("gioco.apriAgente({agente: 'ricercatore'})")
                 await asyncio.sleep(0.5)
@@ -261,7 +284,8 @@ async def _apri_gioco(url: str, porta_cdp: int, profilo: str, giro_finito: bool 
 def test_gioco_in_modalita_reale_senza_errori_in_console(giro_finito):
     chiamate, sconosciute = [], []
     porta = _porta_libera()
-    server = _Server(uvicorn.Config(_app(chiamate, sconosciute, giro_finito), host="127.0.0.1", port=porta, log_level="warning"))
+    corpi = []
+    server = _Server(uvicorn.Config(_app(chiamate, sconosciute, giro_finito, corpi), host="127.0.0.1", port=porta, log_level="warning"))
     filo = threading.Thread(target=server.run, daemon=True)
     filo.start()
     for _ in range(100):
@@ -286,6 +310,9 @@ def test_gioco_in_modalita_reale_senza_errori_in_console(giro_finito):
     assert "(PROVA)" in esito["sintesi"] and esito["conferma_sintesi"] and esito["dopo_sintesi"]
     assert "PROVA: coda/rifai" in esito["rifai_scheda"] and "PROVA: raccoglitore/riprova" in esito["riprova_raccolta"]
     assert esito["cerca_ora"]
+    assert esito["documenti"] and esito["caricato"] and esito["fine"] and corpi == [b"%PDF-1.4 PROVA"]
+    assert esito["da_associare"] and esito["proposta"] == "98adc4b0-1cec-42d0-9204-acb29a66e2fc" and esito["associato"]
+    assert ("POST", "documenti/fine") in chiamate and ("POST", "da_associare") in chiamate
     assert ("POST", "ricerca") in chiamate and ("GET", "sintesi") in chiamate
     if giro_finito:
         assert esito["carte_podio"] == {"quante": 3, "sovrapposte": False}

@@ -332,3 +332,17 @@ def test_sintesi_v1_restano_in_versioni():
     assert "versione_prompt = 'sintesi_v1'" in sql and parametri == ("P-1",) and "DELETE" not in sql.upper()
     js = (api.CARTELLA_PROGETTO / "vetrina" / "gioco.js").read_text(encoding="utf-8")
     assert "f.sintesi_precedenti?.length" in js
+
+
+def test_nomi_interi_e_frasi_salvate_con_i_nomi_troncati():
+    from gare.requisiti import EsitoLotto, EsitoRequisito
+    lungo = "Abilitazione: Certificazione ai sensi della norma UNI 11337-7:2018 o equivalente per il BIM Manager (PROVA)"
+    x = EsitoRequisito(lungo, None, "soddisfatto")
+    assert si.frase_per({lungo[:94]: "(PROVA) {esito}"}, lungo) == "(PROVA) {esito}"     # chiave troncata a 80+14
+    assert si.frase_per({"Personale": "x"}, lungo) is None
+    lotto = EsitoLotto(None, [x], "posso", "Posso partecipare", [])
+    assert lungo in si.componi([lotto], None, None)
+    sch = scheda(abilitazioni=["Laurea magistrale in geologia, abilitazione all'esercizio della professione e iscrizione "
+                               "all'albo dei geologi (PROVA, testo lungo oltre ottanta caratteri)"])
+    assert any(n.endswith("(PROVA, testo lungo oltre ottanta caratteri)") for n in si.nomi_requisiti(
+        sch.model_dump(mode="json"), 2026))

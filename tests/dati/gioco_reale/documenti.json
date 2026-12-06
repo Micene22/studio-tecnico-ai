@@ -1,0 +1,19 @@
+{
+ "file": [
+  {
+   "nome": "PROVA_disciplinare.pdf",
+   "byte": 120000,
+   "origine": "caricato a mano"
+  },
+  {
+   "nome": "PROVA_capitolato.pdf",
+   "byte": 80000,
+   "origine": "caricato a mano"
+  }
+ ],
+ "proposto": "PROVA_disciplinare.pdf",
+ "perche": "dal nome del file (PROVA)",
+ "limite_file_mb": 60,
+ "limite_gara_mb": 250,
+ "occupati_mb": 0.2
+}

@@ -47,6 +47,9 @@ app = st.App(
         Route("/api/coda/rifai", api.api_rifai_scheda, methods=["POST"]),
         Route("/api/ricerca", api.api_ricerca, methods=["GET", "POST"]),
         Route("/api/raccoglitore/riprova", api.api_riprova_raccolta, methods=["POST"]),
+        Route("/api/documenti", api.api_documenti, methods=["GET", "POST"]),
+        Route("/api/documenti/fine", api.api_documenti_fine, methods=["POST"]),
+        Route("/api/da_associare", api.api_da_associare, methods=["GET", "POST"]),
         Mount("/gioco", FileVetrina(directory=CARTELLA / "vetrina", html=False), name="gioco"),
     ],
 )

@@ -1,0 +1,31 @@
+{
+ "cartella": "dati/da_associare",
+ "file": [
+  {
+   "nome": "000001-2099_PROVA.pdf",
+   "byte": 50000,
+   "tipo": "pdf",
+   "avviso": null,
+   "proposta": {
+    "id_procedura": "98adc4b0-1cec-42d0-9204-acb29a66e2fc",
+    "id_fonte": "000001-2099",
+    "titolo": "Gara di PROVA",
+    "perche": "dal numero dell'avviso nel nome del file"
+   }
+  },
+  {
+   "nome": "PROVA_foto.jpg",
+   "byte": 3000,
+   "tipo": null,
+   "proposta": null,
+   "avviso": "non è un PDF né uno ZIP: non si può associare"
+  }
+ ],
+ "gare": [
+  {
+   "id_procedura": "98adc4b0-1cec-42d0-9204-acb29a66e2fc",
+   "id_fonte": "000001-2099",
+   "titolo": "Gara di PROVA"
+  }
+ ]
+}

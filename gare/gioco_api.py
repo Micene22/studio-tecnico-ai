@@ -81,8 +81,25 @@ def _rifiuto(stato: int, messaggio: str) -> JSONResponse:
     return JSONResponse({"errore": messaggio}, status_code=stato)
 
 
-def protetta(funzione):
-    """Host e Origin locali + token di sessione, poi la funzione (sincrona) in un thread."""
+async def _corpo_file(request: Request, massimo: int) -> bytes | None:
+    """Il file grezzo (un documento alla volta), letto a pezzi: None appena supera il massimo."""
+    try:
+        if int(request.headers.get("content-length") or 0) > massimo:
+            return None
+    except ValueError:
+        return None
+    pezzi, letti = [], 0
+    async for pezzo in request.stream():
+        letti += len(pezzo)
+        if letti > massimo:
+            return None
+        pezzi.append(pezzo)
+    return b"".join(pezzi)
+
+
+def protetta(funzione, corpo_file: int | None = None):
+    """Host e Origin locali + token di sessione, poi la funzione (sincrona) in un thread.
+    corpo_file: la POST porta un file grezzo (al massimo quei byte) invece del JSON."""
     @wraps(funzione)
     async def rotta(request: Request):
         if not host_locale(request):
@@ -92,7 +109,11 @@ def protetta(funzione):
         if not secrets.compare_digest(request.headers.get(INTESTAZIONE_TOKEN, ""), TOKEN):
             return _rifiuto(401, "Token di sessione mancante o non valido: riapri /gioco")
         corpo = {}
-        if request.method == "POST":
+        if request.method == "POST" and corpo_file:
+            corpo = await _corpo_file(request, corpo_file)
+            if corpo is None:
+                return _rifiuto(413, f"File troppo grande: al massimo {corpo_file // 2**20} MB")
+        elif request.method == "POST":
             grezzo = await request.body()
             if len(grezzo) > MASSIMO_CORPO:
                 return _rifiuto(413, "Richiesta troppo grande")
@@ -1230,6 +1251,119 @@ def api_riprova_raccolta_dati(_request, corpo: dict) -> dict:
     return {"ok": True, "messaggio": f"Raccolta avviata per {g.id_fonte}: l'esito compare nel fascicolo"}
 
 
+# ---------------------------------------------------------------- compito 16, blocco 4: documenti a mano (D2, D3)
+
+def _raccolta_di(conn, g) -> dict | None:
+    return next((r for r in dati.leggi_dati_agenti(conn).raccolte if r["bando_id"] == g.id), None)
+
+
+def documenti_gara(g, precedente: dict | None, radice: Path | None = None) -> dict:
+    from gare.raccoglitore import caricamento as car
+    from gare.raccoglitore.file_sicuri import Cartella
+
+    cartella = Cartella(g.id_fonte, radice) if radice else Cartella(g.id_fonte)
+    file = car.file_della_cartella(cartella, (precedente or {}).get("file"))
+    nome, perche = car.riconosci(file) if file else (None, "nessun documento")
+    return {"file": [{"nome": f["nome"], "byte": f["byte"], "origine": f["origine"]} for f in file],
+            "proposto": nome, "perche": perche, "limite_file_mb": car.LIMITE_FILE // 2**20,
+            "limite_gara_mb": car.LIMITE_GARA // 2**20,
+            "occupati_mb": round(sum(f["byte"] for f in file) / 2**20, 1)}
+
+
+def api_documenti_dati(request: Request, corpo) -> dict:
+    """D2. GET ?id=: i documenti nella cartella della gara e il disciplinare proposto.
+    POST ?id=&nome= con il file grezzo: un PDF o uno ZIP, stessi controlli del Raccoglitore."""
+    from gare.raccoglitore import caricamento as car
+    from gare.raccoglitore.file_sicuri import Cartella, FileRifiutato
+
+    if demo.attiva():
+        raise RichiestaNonValida("Nella demo il caricamento dei documenti è spento", 403)
+    id_procedura = request.query_params.get("id", "")
+    with db.connetti() as conn:
+        g = _gara(dati.leggi_gare(conn), id_procedura)
+        precedente = _raccolta_di(conn, g)
+    if request.method != "POST":
+        return documenti_gara(g, precedente)
+    nome = str(request.query_params.get("nome") or "documento")[:200]
+    if not corpo:
+        raise RichiestaNonValida("File vuoto")
+    try:
+        salvati = car.salva_file(Cartella(g.id_fonte), corpo, nome)
+    except FileRifiutato as e:
+        raise RichiestaNonValida(f"File rifiutato: {e}") from e
+    return documenti_gara(g, precedente) | {"salvati": salvati,
+                                           "messaggio": f"{nome}: {len(salvati)} PDF nella cartella di {g.id_fonte}"}
+
+
+def _concludi(conn, g, scelto: str | None, riservato: bool) -> dict:
+    """Disciplinare riconosciuto (o scelto) → stessa strada del Raccoglitore: esito salvato e scheda in coda."""
+    from gare.raccoglitore import archivio as arc
+    from gare.raccoglitore import caricamento as car
+    from gare.raccoglitore.file_sicuri import Cartella, FileRifiutato
+
+    precedente = _raccolta_di(conn, g)
+    cartella = Cartella(g.id_fonte)
+    file = car.file_della_cartella(cartella, (precedente or {}).get("file"))
+    if not file:
+        raise RichiestaNonValida("Nessun documento nella cartella della gara", 409)
+    try:
+        esito = car.esito_caricamento(g.id_fonte, file, scelto, precedente)
+    except FileRifiutato as e:
+        raise RichiestaNonValida(str(e)) from e
+    coda_id = arc.salva(conn, g.id, esito, riservato=riservato)
+    _DATI_ARCHIVIO["dati"] = None
+    if esito.stato != "scaricati":
+        return {"stato": esito.stato, "messaggio": esito.motivo}
+    avviso = (" Documenti riservati: col piano gratuito non vanno alle API, la scheda resta da fare finché non passi "
+              "al piano a pagamento." if riservato and imp_mod.carica().piano == "gratuito" else "")
+    return {"stato": esito.stato, "messaggio": f"{esito.motivo}. "
+            + ("Scheda in coda: la fa il prossimo giro (o ▶️ Avvia ora)." if coda_id else "La scheda era già in coda.") + avviso}
+
+
+def api_documenti_fine_dati(_request, corpo: dict) -> dict:
+    """D2: «Riconosci e metti in coda» {id_procedura, disciplinare (facoltativo), riservato, conferma}."""
+    _conferma(corpo, "il caricamento")
+    scelto = corpo.get("disciplinare")
+    if scelto is not None and not isinstance(scelto, str):
+        raise RichiestaNonValida("Disciplinare non valido")
+    with db.connetti() as conn:
+        g = _gara(dati.leggi_gare(conn), str(corpo.get("id_procedura") or ""))
+        return _concludi(conn, g, scelto, corpo.get("riservato") is True)
+
+
+def api_da_associare_dati(request: Request, corpo: dict) -> dict:
+    """D3. GET: i file di dati/da_associare con la gara proposta. POST {nome, id_procedura, conferma}: associa (solo
+    col clic della persona), il file va nella cartella della gara e in da_associare/associati/, poi coda."""
+    from gare.raccoglitore import caricamento as car
+    from gare.raccoglitore.file_sicuri import Cartella, FileRifiutato
+
+    if demo.attiva():
+        raise RichiestaNonValida("Nella demo la cartella da associare è spenta", 403)
+    if request is None or request.method != "POST":
+        with db.connetti() as conn:
+            gare = dati.leggi_gare(conn)
+            schede = dati.leggi_schede_ultime(conn)
+        giorno = oggi()
+        aperte = sorted((g for g in gare if g.scadenza is None or g.scadenza >= giorno),
+                        key=lambda g: (g.scadenza or date.max, g.id_fonte))
+        return {"cartella": "dati/da_associare", "file": car.elenco_da_associare(gare, schede),
+                "gare": [{"id_procedura": g.id_procedura, "id_fonte": g.id_fonte, "titolo": g.titolo[:120]}
+                         for g in aperte]}
+    _conferma(corpo, "l'associazione")
+    with db.connetti() as conn:
+        g = _gara(dati.leggi_gare(conn), str(corpo.get("id_procedura") or ""))
+        try:
+            percorso = car.file_da_associare(str(corpo.get("nome") or ""))
+            if percorso.stat().st_size > car.LIMITE_FILE:
+                raise FileRifiutato(f"oltre {car.LIMITE_FILE // 2**20} MB")
+            salvati = car.salva_file(Cartella(g.id_fonte), percorso.read_bytes(), percorso.name)
+        except FileRifiutato as e:
+            raise RichiestaNonValida(f"File rifiutato: {e}") from e
+        car.sposta_in_associati(percorso, g.id_fonte)
+        esito = _concludi(conn, g, None, False)
+    return esito | {"messaggio": f"{percorso.name} associato a {g.id_fonte} ({len(salvati)} PDF). {esito['messaggio']}"}
+
+
 api_log = protetta(api_log_dati)
 api_raccoglitore = protetta(api_raccoglitore_dati)
 api_giro = protetta(api_giro_dati)
@@ -1248,3 +1382,6 @@ api_sintesi = protetta(api_sintesi_dati)
 api_rifai_scheda = protetta(api_rifai_scheda_dati)
 api_ricerca = protetta(api_ricerca_dati)
 api_riprova_raccolta = protetta(api_riprova_raccolta_dati)
+api_documenti = protetta(api_documenti_dati, corpo_file=60 * 2**20)
+api_documenti_fine = protetta(api_documenti_fine_dati)
+api_da_associare = protetta(api_da_associare_dati)

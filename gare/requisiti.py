@@ -294,18 +294,18 @@ def confronta_abilitazione(testo: str, cv: Curriculum) -> EsitoRequisito:
     abilitazioni = " | ".join(cv.organico.abilitazioni + cv.organico.albi).lower()
     albi = " | ".join(cv.organico.albi).lower()
     if re.search(NON_ALBO, t):
-        return EsitoRequisito(f"Iscrizione: {testo[:80]}", None, DA_VERIFICARE,
+        return EsitoRequisito(f"Iscrizione: {testo}", None, DA_VERIFICARE,
                               dettaglio="riguarda la forma societaria (registro imprese, CCIAA, SOA, white list), "
                                         "non un albo professionale: verificare")
     for richiesta, nel_profilo in PAROLE_ABILITAZIONI:
         if re.search(richiesta, t):
             if re.search(nel_profilo, abilitazioni):
-                return EsitoRequisito(f"Abilitazione: {testo[:80]}", None, SODDISFATTO, dettaglio="presente nel profilo")
-            return EsitoRequisito(f"Abilitazione: {testo[:80]}", None, DA_VERIFICARE,
+                return EsitoRequisito(f"Abilitazione: {testo}", None, SODDISFATTO, dettaglio="presente nel profilo")
+            return EsitoRequisito(f"Abilitazione: {testo}", None, DA_VERIFICARE,
                                   dettaglio="non trovata nel profilo: verificare o coprire con un mandante")
     if re.search(r"geolog", t):
         stato = SODDISFATTO if cv.organico.geologi > 0 else DA_VERIFICARE
-        return EsitoRequisito(f"Abilitazione: {testo[:80]}", None, stato,
+        return EsitoRequisito(f"Abilitazione: {testo}", None, stato,
                               dettaglio=f"geologi nell'organico: {cv.organico.geologi}")
     if re.search(r"\balb[oi]\b|\bordin[ei]\b", t):
         professioni = [(r, p) for r, p in ALBI if re.search(r, t)]
@@ -313,9 +313,9 @@ def confronta_abilitazione(testo: str, cv: Curriculum) -> EsitoRequisito:
             ok = all(p in albi for _, p in professioni)
         else:            # "albi professionali previsti per l'attività": basta un albo professionale nel profilo
             ok = bool(re.search(r"professional", t)) and bool(cv.organico.albi)
-        return EsitoRequisito(f"Iscrizione: {testo[:80]}", None, SODDISFATTO if ok else DA_VERIFICARE,
+        return EsitoRequisito(f"Iscrizione: {testo}", None, SODDISFATTO if ok else DA_VERIFICARE,
                               dettaglio=f"albi del profilo: {', '.join(cv.organico.albi) or 'nessuno'}")
-    return EsitoRequisito(f"Abilitazione: {testo[:80]}", None, DA_VERIFICARE,
+    return EsitoRequisito(f"Abilitazione: {testo}", None, DA_VERIFICARE,
                           dettaglio="nessuna corrispondenza certa con il profilo")
 
 
