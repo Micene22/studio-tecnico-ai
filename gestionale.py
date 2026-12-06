@@ -34,6 +34,7 @@ app = st.App(
         Route("/api/gare", api.api_gare),
         Route("/api/modelli_locali", api.api_modelli_locali),
         Route("/api/fascicolo", api.api_fascicolo),
+        Route("/api/fascicolo/zip", api.api_fascicolo_zip),
         Route("/api/decisione", api.api_decisione, methods=["POST"]),
         Route("/api/menu", api.api_menu),
         Route("/api/luoghi", api.api_luoghi),

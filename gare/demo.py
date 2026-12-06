@@ -19,6 +19,8 @@ SCHEMA_DEMO = "demo"
 CARTELLA_DEMO = CARTELLA_PROGETTO / "demo"
 FILE_DATI = CARTELLA_DEMO / "dati_demo.json"
 PROFILO_DEMO = CARTELLA_DEMO / "profilo_demo_studio.toml"
+DOCUMENTI_DEMO = CARTELLA_DEMO / "documenti"         # copie dei documenti pubblici delle gare della demo (fuori da git)
+PRODOTTI_DEMO = CARTELLA_DEMO / "prodotti"           # bozze della demo: mai quelle vere di dati/prodotti
 BANNER = "Demo con dati di esempio"
 
 

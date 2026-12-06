@@ -1010,7 +1010,7 @@ async function apriFascicolo(id, scheda = "gara") {
   $("#pannello").hidden = true;
   $("h2", f).textContent = `📁 ${fascicolo.id_fonte}`;
   $(".sotto-titolo", f).innerHTML = `<b title="${esc(fascicolo.titolo)}">${esc(fascicolo.titolo)}</b><span class="tenue">${esc(fascicolo.stazione)}</span>`;
-  const schede = [["gara", "Gara"], ["scheda", "Scheda"], ["requisiti", "Requisiti"], ["checklist", "Checklist"], ["sintesi", "Sintesi"], ["versioni", "Versioni"]];
+  const schede = [["gara", "Gara"], ["scheda", "Scheda"], ["requisiti", "Requisiti"], ["checklist", "Checklist"], ["sintesi", "Sintesi"], ["versioni", "Versioni"], ["zip", "Fascicolo"]];
   $(".schede-fascicolo", f).innerHTML = schede.map(([k, n]) => `<button type="button" data-k="${k}">${n}</button>`).join("");
   for (const b of f.querySelectorAll(".schede-fascicolo button")) {
     b.addEventListener("click", () => { schedaAperta = b.dataset.k; disegnaFascicolo(); });
@@ -1064,6 +1064,8 @@ function disegnaFascicolo() {
               ? `<br><span class="tenue">${esc([].concat(q.note).join(" · "))}</span>` : ""}</li>`).join("")}</ul></div>`).join("");
   } else if (schedaAperta === "checklist") {
     return disegnaChecklist(corpo, f);
+  } else if (schedaAperta === "zip") {
+    return disegnaZip(corpo, f);
   } else if (schedaAperta === "sintesi") {
     const si = f.sintesi;
     corpo.innerHTML = !si ? `<p class="cartello-grande">Scheda da fare</p><p class="tenue">Senza gli esiti dei requisiti non c'è la sintesi.</p>`
@@ -1195,12 +1197,13 @@ async function caricaDocumenti(box, f, dati = null) {
   if (!box.isConnected || box.dataset.n !== n) return;
   if (d.errore) { box.innerHTML = `<p class="attenzione">${esc(d.errore)}</p>`; return; }
   box.innerHTML = `<h3>Documenti della gara</h3>
-    <label class="zona-rilascio"><input type="file" accept=".pdf,.zip,application/pdf,application/zip" multiple hidden>
-      <b>Trascina qui PDF o ZIP</b> oppure clicca per sceglierli<br>
+    <label class="zona-rilascio"><input type="file" accept=".pdf,.zip,.docx,.xlsx,application/pdf,application/zip" multiple hidden>
+      <b>Trascina qui PDF, ZIP, DOCX o XLSX</b> oppure clicca per sceglierli<br>
       <span class="tenue piccolo">Al massimo ${d.limite_file_mb} MB a file e ${d.limite_gara_mb} MB a gara (ora ${d.occupati_mb} MB).
-        Si accettano solo PDF e ZIP veri, riconosciuti dal contenuto.</span></label>
-    ${d.file.length ? `<ul class="elenco-documenti">${d.file.map((x) => `<li><label><input type="radio" name="disciplinare"
-        value="${esc(x.nome)}" ${x.nome === d.proposto ? "checked" : ""}> ${esc(x.nome)}</label>
+        Si accettano solo file veri, riconosciuti dal contenuto. Word ed Excel con macro si rifiutano; DOCX e XLSX si conservano
+        (modelli da compilare) ma non vanno in scheda.</span></label>
+    ${d.file.length ? `<ul class="elenco-documenti">${d.file.map((x) => `<li><label>${(x.tipo || "pdf") === "pdf" ? `<input type="radio" name="disciplinare"
+        value="${esc(x.nome)}" ${x.nome === d.proposto ? "checked" : ""}>` : `<span class="chip-tipo">${esc(x.tipo.toUpperCase())}</span>`} ${esc(x.nome)}</label>
         <span class="tenue piccolo">${Math.max(1, Math.round(x.byte / 1024))} KB · ${esc(x.origine)}</span></li>`).join("")}</ul>
       <p class="tenue piccolo">Il pallino indica il disciplinare: ${d.proposto ? `riconosciuto (${esc(d.perche)})` : `da scegliere (${esc(d.perche)})`}.</p>
       <label class="riservato"><input type="checkbox" name="riservato"> Documenti riservati (presi dietro un login, con condizioni d'uso)</label>
@@ -1418,6 +1421,52 @@ function avvisiChecklist(lista) {
 
 function collegaAvvisiChecklist(p) {
   for (const b of p.querySelectorAll("[data-checklist]")) b.addEventListener("click", () => apriFascicolo(b.dataset.checklist, "checklist"));
+}
+
+// ---------------------------------------------------------------- compito 17, blocco 2: fascicolo completo e ZIP
+function disegnaZip(corpo, f) {
+  const z = f.contenuto_zip || { documenti: [], prodotti: [] };
+  const kb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+  const r = f.checklist?.riassunto;
+  const riga = (nome, c, desc) => `<li class="${c ? "" : "manca"}"><b>${esc(nome)}</b> <span class="tenue piccolo">${desc}</span></li>`;
+  corpo.innerHTML = `<p>Lo ZIP raccoglie tutto il fascicolo della gara, in cartelle numerate, con un <b>indice in PDF</b> che riporta
+      dimensione e impronta SHA-256 di ogni file. Si costruisce al momento: non resta niente sul disco.</p>
+    ${z.demo ? `<p class="attenzione">Modalità demo: nello ZIP c'è anche LEGGIMI.txt, che dice che i dati sono di demo.</p>` : ""}
+    <ul class="contenuto-zip">
+      ${riga("00_Indice.pdf", true, "cosa c'è nello ZIP")}
+      ${riga(`01_Documenti_di_gara/ (${z.documenti.length})`, z.documenti.length, z.documenti.length
+        ? esc(z.documenti.slice(0, 4).map((d) => d.nome).join(", ")) + (z.documenti.length > 4 ? ` e altri ${z.documenti.length - 4}` : "")
+          + ` · ${kb(z.documenti.reduce((a, d) => a + d.byte, 0))}`
+        : z.demo ? "nessuna copia per questa gara della demo" : "cartella vuota: carica i documenti dalla scheda Gara")}
+      ${riga("02_Scheda.pdf", f.scheda, f.scheda ? "campo per campo, con pagina e frase del disciplinare" : "scheda non ancora fatta")}
+      ${riga("03_Requisiti.pdf", f.requisiti, f.requisiti ? "esiti; contiene dati dello studio: resta sul PC" : "servono la scheda")}
+      ${riga("04_Decisioni.pdf", f.storico.length, f.storico.length ? `${f.storico.length} ${f.storico.length === 1 ? "timbro" : "timbri"}` : "nessun timbro")}
+      ${riga("05_Checklist.pdf", r?.totale, r?.totale ? `${r.fatte} fatte su ${r.totale}` : "nessuna voce")}
+      ${riga(`06_Prodotti/ (${z.prodotti.length})`, z.prodotti.length, z.prodotti.length ? esc(z.prodotti.map((d) => d.nome).join(", "))
+        : "nessuna bozza ancora: arrivano con la Redazione")}
+    </ul>
+    <div class="riga-pulsanti"><button type="button" class="primario scarica-zip">⬇️ Scarica ZIP</button></div>`;
+  $(".scarica-zip", corpo).addEventListener("click", async (ev) => {
+    ev.target.disabled = true;
+    try {
+      const risposta = await fetch(`/api/fascicolo/zip?id=${encodeURIComponent(f.id_procedura)}`, {
+        cache: "no-store", credentials: "same-origin", headers: { "X-Gestionale-Token": TOKEN } });
+      if (!risposta.ok) throw new Error((await risposta.json().catch(() => ({}))).errore || `Errore ${risposta.status}`);
+      const url = URL.createObjectURL(await risposta.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = z.nome || `Fascicolo_${f.id_fonte}.zip`;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      avviso(`Scaricato ${a.download}`);
+    } catch (e) {
+      avviso(e.message, true);
+    } finally {
+      ev.target.disabled = false;
+    }
+  });
 }
 
 function disegnaChecklist(corpo, f) {

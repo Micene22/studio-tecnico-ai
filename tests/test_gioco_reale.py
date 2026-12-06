@@ -67,6 +67,8 @@ def _app(chiamate: list, sconosciute: list, giro_finito: bool = False, corpi: li
         if r.headers.get("x-gestionale-token") != TOKEN:
             sconosciute.append(f"senza token: {nome}")
             return JSONResponse({"errore": "token"}, status_code=401)
+        if nome == "fascicolo/zip":                                                                 # 17, blocco 2
+            return Response(b"PK" + bytes([5, 6]) + bytes(18), media_type="application/zip")
         if nome == "giro/avvia":
             return JSONResponse({"avviato": True, "pid": 0, "messaggio": "PROVA: nessun giro vero"})
         if nome == "decisione" or nome == "chiave" or nome == "impostazioni":
@@ -284,6 +286,13 @@ async def _apri_gioco(url: str, porta_cdp: int, profilo: str, giro_finito: bool 
                 await js("const s = document.querySelector('#fascicolo .checklist.precedenti select.verso');"
                          " s.value = 'doc:0123456789ab'; document.querySelector('#fascicolo .checklist.precedenti .ricollega').click()")
                 esito["ricollegata"] = await attendi("document.querySelectorAll('#fascicolo .checklist li').length > 0", 10)
+                # compito 17, blocco 2: scheda Fascicolo e «Scarica ZIP» (il clic sul link si intercetta: niente file sul disco)
+                await js("document.querySelector('#fascicolo .schede-fascicolo [data-k=zip]').click()")
+                esito["zip"] = await attendi("document.querySelectorAll('#fascicolo .contenuto-zip li').length === 7"
+                                             " && document.querySelectorAll('#fascicolo .contenuto-zip li.manca').length === 1", 10)
+                await js("window.scaricato = null; HTMLAnchorElement.prototype.click = function () { window.scaricato = this.download; };"
+                         " document.querySelector('#fascicolo .scarica-zip').click()")
+                esito["scaricato"] = await attendi("window.scaricato === 'Fascicolo_795324-2026.zip'", 10)
                 await js("document.querySelector('#fascicolo .chiudi')?.click()")
                 # compito 16, blocco 5: 🏢 Studio, ricerca e curriculum
                 await js("document.querySelector('[data-pannello=studio]').click()")
@@ -351,6 +360,7 @@ def test_gioco_in_modalita_reale_senza_errori_in_console(giro_finito):
     assert esito["da_associare"] and esito["proposta"] == "98adc4b0-1cec-42d0-9204-acb29a66e2fc" and esito["associato"]
     assert ("POST", "documenti/fine") in chiamate and ("POST", "da_associare") in chiamate
     assert esito["avvisi_checklist"] and esito["checklist"] and esito["spuntata"]
+    assert esito["zip"] and esito["scaricato"] and ("GET", "fascicolo/zip") in chiamate
     assert {"id_procedura": "98adc4b0-1cec-42d0-9204-acb29a66e2fc", "azione": "spunta", "chiave": "scadenza:offerta",
             "fatto": True, "nota": ""} in corpi
     assert {"id_procedura": "98adc4b0-1cec-42d0-9204-acb29a66e2fc", "azione": "ricollega", "chiave": "doc:fedcba987654",

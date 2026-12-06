@@ -82,7 +82,8 @@ def test_senza_token_giusto_401(client, token):
                                  ("GET", "/api/documenti?id=a"), ("POST", "/api/documenti?id=a&nome=x.pdf"),
                                  ("POST", "/api/documenti/fine"), ("GET", "/api/da_associare"), ("POST", "/api/da_associare"),
                                  ("GET", "/api/profilo"), ("POST", "/api/profilo"),
-                                 ("GET", "/api/checklist?id=a"), ("POST", "/api/checklist")]:
+                                 ("GET", "/api/checklist?id=a"), ("POST", "/api/checklist"),
+                                 ("GET", "/api/fascicolo/zip?id=a")]:
             r = client.request(metodo, percorso, json={} if metodo == "POST" else None)
             assert r.status_code == 401, (metodo, percorso)
             assert "reparti" not in r.text
@@ -320,6 +321,52 @@ def test_fascicolo_senza_scheda(client, monkeypatch):
     assert f["decisioni_possibili"] == decisioni.DECISIONI and "fuori_zona" in f["motivi_scarto"]
     assert f["lotti"][0]["importo"] == "200.000,00 €"
     assert f["sintesi_precedenti"] == [] and f["sintesi"] is None
+
+
+def test_zip_del_fascicolo(client, monkeypatch):
+    """Compito 17, blocco 2: lo ZIP passa da protetta come risposta binaria, con l'indice e senza cache."""
+    import io
+    import zipfile
+
+    from gare import decisioni
+
+    monkeypatch.setattr(decisioni, "storico", lambda *_: [])
+    monkeypatch.setattr(dati, "leggi_versioni", lambda *_: [])
+    monkeypatch.setattr(api, "sintesi_precedenti", lambda *_: [])
+    r = client.get("/api/fascicolo/zip", params={"id": "a"})
+    assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
+    assert r.headers["cache-control"] == "no-store" and "attachment" in r.headers["content-disposition"]
+    nomi = zipfile.ZipFile(io.BytesIO(r.content)).namelist()
+    assert nomi[0] == "00_Indice.pdf" and "05_Checklist.pdf" in nomi and "02_Scheda.pdf" not in nomi
+    assert client.get("/api/fascicolo/zip", params={"id": "non-c-e"}).status_code == 404
+
+
+def test_zip_della_demo_data_della_demo_e_documenti_copiati(client, monkeypatch, tmp_path):
+    """Compito 17, blocco 2 (ritocco PM): nella demo «creato il» usa la data della demo (ora attuale), i documenti
+    vengono da demo/documenti/<id>/ e mai dalle cartelle vere."""
+    import io
+    import zipfile
+    from datetime import date
+
+    import pypdf
+
+    from gare import decisioni, demo
+
+    monkeypatch.setattr(decisioni, "storico", lambda *_: [])
+    monkeypatch.setattr(dati, "leggi_versioni", lambda *_: [])
+    monkeypatch.setattr(api, "sintesi_precedenti", lambda *_: [])
+    monkeypatch.setenv("MODALITA_DEMO", "1")
+    monkeypatch.setattr(demo, "data_demo", lambda *_: date(2026, 12, 1))
+    monkeypatch.setattr(demo, "DOCUMENTI_DEMO", tmp_path / "documenti")
+    monkeypatch.setattr(demo, "PRODOTTI_DEMO", tmp_path / "prodotti")
+    (tmp_path / "documenti" / "a").mkdir(parents=True)
+    (tmp_path / "documenti" / "a" / "Disciplinare.pdf").write_bytes(b"%PDF-1.4 PROVA")
+    z = zipfile.ZipFile(io.BytesIO(client.get("/api/fascicolo/zip", params={"id": "a"}).content))
+    assert "01_Documenti_di_gara/Disciplinare.pdf" in z.namelist() and "LEGGIMI.txt" in z.namelist()
+    assert z.getinfo("00_Indice.pdf").date_time[:3] == (2026, 12, 1)
+    testo = pypdf.PdfReader(io.BytesIO(z.read("00_Indice.pdf"))).pages[0].extract_text()
+    assert "creato il 01/12/2026" in testo and "DATI DI DEMO" in testo
+    assert client.get("/api/fascicolo", params={"id": "a"}).json()["contenuto_zip"]["documenti"][0]["nome"] == "Disciplinare.pdf"
 
 
 def test_fascicolo_gara_inesistente_404(client):

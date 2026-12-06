@@ -6,3 +6,5 @@ psycopg[binary]>=3.2
 pypdf>=5.0
 google-genai>=1.0
 streamlit>=1.40
+fpdf2==2.9.0
+fonttools==4.69.1

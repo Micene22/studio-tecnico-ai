@@ -155,7 +155,7 @@ def test_tipo_dal_contenuto_non_dall_estensione(tmp_path):
     p = Portale({"/gara/1": (200, "text/html", html(("/disciplinare.pdf", "Disciplinare"))),
                  "/disciplinare.pdf": (200, "application/pdf", b"MZ\x90\x00 finto pdf")})
     e = raccogli("1-2026", ["https://portale.it/gara/1"], rete_per(p)[0], Cartella("1-2026", tmp_path))
-    assert e.file == [] and e.stato == "da_caricare_a_mano" and any("né uno ZIP" in a for a in e.avvisi)
+    assert e.file == [] and e.stato == "da_caricare_a_mano" and any("non è un PDF, uno ZIP" in a for a in e.avvisi)
     assert not (tmp_path / "1-2026").exists() or not any((tmp_path / "1-2026").iterdir())
 
 
@@ -206,13 +206,13 @@ def test_nomi_sicuri_e_deduplica(tmp_path):
     assert nome_sicuro("") == "documento" and len(nome_sicuro("x" * 400 + ".pdf")) <= 120
     c = Cartella("825318-2026", tmp_path)
     dati = pdf(tmp_path, "a")
-    primo = c.salva_pdf(dati, "Disciplinare.pdf", "u1")
-    secondo = c.salva_pdf(dati, "copia.pdf", "u2")
+    primo = c.salva(dati, "Disciplinare.pdf", "u1")
+    secondo = c.salva(dati, "copia.pdf", "u2")
     assert primo.nuovo and not secondo.nuovo and secondo.percorso == primo.percorso
     c2 = Cartella("825318-2026", tmp_path)                           # giro dopo: il file c'è già sul disco
-    assert not c2.salva_pdf(dati, "altro.pdf", "u3").nuovo
+    assert not c2.salva(dati, "altro.pdf", "u3").nuovo
     assert [p.name for p in (tmp_path / "825318-2026").iterdir()] == ["Disciplinare.pdf"]
-    assert c.salva_pdf(pdf(tmp_path, "b", "altro testo diverso per la seconda prova"), "Disciplinare.pdf", "u").nome \
+    assert c.salva(pdf(tmp_path, "b", "altro testo diverso per la seconda prova"), "Disciplinare.pdf", "u").nome \
         == "Disciplinare_2.pdf"
 
 
@@ -623,8 +623,8 @@ def test_gara_raccolta_senza_coda_va_in_coda_al_giro_dopo(tmp_path):
     from gare.documenti import leggi_pdf
 
     cartella = Cartella("795337-2026", tmp_path)
-    cartella.salva_pdf(pdf(tmp_path, "d", "DISCIPLINARE DI GARA " * 5), "AMM01_0_Disciplinare di gara.pdf", "x")
-    cartella.salva_pdf(pdf(tmp_path, "f", "Fascicolo unico " * 5), "Fascicolo.pdf", "x")
+    cartella.salva(pdf(tmp_path, "d", "DISCIPLINARE DI GARA " * 5), "AMM01_0_Disciplinare di gara.pdf", "x")
+    cartella.salva(pdf(tmp_path, "f", "Fascicolo unico " * 5), "Fascicolo.pdf", "x")
     file = [{"nome": "AMM01_0_Disciplinare di gara.pdf", "ruolo": "disciplinare"}, {"nome": "Fascicolo.pdf", "ruolo": "altro"}]
     conn = ConnSenzaCoda([(7, "795337-2026", file), (8, "800000-2026", [{"nome": "sparito.pdf", "ruolo": "disciplinare"}])])
     fatti = archivio.accoda_raccolte_senza_coda(conn, leggi_pdf=leggi_pdf, radice=tmp_path)

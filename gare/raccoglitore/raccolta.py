@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from urllib.parse import unquote, urlsplit
 
 from gare.raccoglitore import disciplinare
-from gare.raccoglitore.file_sicuri import Cartella, FileRifiutato, LimitiZip, tipo_dal_contenuto, voci_zip
+from gare.raccoglitore.file_sicuri import ESTENSIONI, Cartella, FileRifiutato, LimitiZip, tipo_dal_contenuto, tipo_file, voci_zip
 from gare.raccoglitore.portali import ESTENSIONI_DOC, codici_gara, leggi_link, pagina_generica, portale_per
 from gare.raccoglitore.rete import (AccessoRiservato, ErroreRaccolta, Rete, TroppoGrande, VietatoDaRobots,
                                     cenni_di_accesso)
@@ -181,10 +181,11 @@ def raccogli(id_fonte: str, link: list[str], rete: Rete, cartella: Cartella | No
         return esito.a_mano("nessun link a documenti PDF o ZIP nella pagina pubblica della gara (se il portale li "
                             "carica in JavaScript il Raccoglitore non li vede: non esegue script)")
 
-    nome, perche = disciplinare.scegli(esito.file, lambda f: prima_pagina(f["percorso"]))
+    pdf = [f for f in esito.file if f["nome"].lower().endswith(".pdf")]     # DOCX e XLSX: solo conservati, mai in scheda
+    nome, perche = disciplinare.scegli(pdf, lambda f: prima_pagina(f["percorso"])) if pdf else (None, "nessun PDF")
     for f in esito.file:
         f["ruolo"] = "disciplinare" if f["nome"] == nome else disciplinare.ruolo_dal_nome(f["nome"])
-        if f["ruolo"] == "disciplinare" and f["nome"] != nome:
+        if (f["ruolo"] == "disciplinare" and f["nome"] != nome) or f not in pdf:
             f["ruolo"] = "altro"
     esito.disciplinare = nome
     if nome:
@@ -195,22 +196,24 @@ def raccogli(id_fonte: str, link: list[str], rete: Rete, cartella: Cartella | No
 
 
 def _salva(esito: EsitoRaccolta, cartella: Cartella, dati: bytes, nome: str, origine: str, limiti_zip: LimitiZip):
-    tipo = tipo_dal_contenuto(dati)
+    scarti = []
     try:
-        if tipo == "pdf":
+        tipo = tipo_file(dati, limiti_zip)
+        if tipo in ESTENSIONI:
             voci = [(nome, dati)]
         elif tipo == "zip":
-            voci = list(voci_zip(dati, limiti_zip))
+            voci = list(voci_zip(dati, limiti_zip, scarti=scarti))
             if not voci:
-                esito.avvisi.append(f"{nome}: archivio senza PDF")
+                esito.avvisi.append(f"{nome}: archivio senza PDF, DOCX o XLSX")
         else:
-            esito.avvisi.append(f"{nome}: non è un PDF né uno ZIP, ignorato")
+            esito.avvisi.append(f"{nome}: non è un PDF, uno ZIP, un DOCX o un XLSX, ignorato")
             return
     except FileRifiutato as e:
-        esito.avvisi.append(f"{nome}: archivio rifiutato ({e})")
+        esito.avvisi.append(f"{nome}: rifiutato ({e})")
         return
+    esito.avvisi += [f"{nome}: {x}" for x in scarti]
     for nome_voce, contenuto in voci:
-        f = cartella.salva_pdf(contenuto, nome_voce, origine if tipo == "pdf" else f"{origine} → {nome_voce}")
+        f = cartella.salva(contenuto, nome_voce, origine if tipo != "zip" else f"{origine} → {nome_voce}")
         if not any(x["hash"] == f.hash for x in esito.file):
             esito.file.append({"nome": f.nome, "hash": f.hash, "byte": f.byte, "origine": f.origine,
                                "percorso": f.percorso, "ruolo": "altro"})

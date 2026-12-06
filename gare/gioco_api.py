@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse
+from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from gare import automazione, avvio_manuale, db, demo
 from gare import checklist as ck
@@ -131,6 +131,9 @@ def protetta(funzione, corpo_file: int | None = None, massimo_json: int = MASSIM
             return _rifiuto(e.stato, str(e))
         except db.DatabaseNonDisponibile as e:
             return _rifiuto(503, str(e))
+        if isinstance(risultato, Response):        # es. lo ZIP del fascicolo
+            risultato.headers["Cache-Control"] = "no-store"
+            return risultato
         return JSONResponse(risultato, headers={"Cache-Control": "no-store"})
     return rotta
 
@@ -539,7 +542,11 @@ def _gara(gare: list, id_procedura: str) -> dati.Gara:
 
 
 def api_fascicolo_dati(request: Request, _corpo=None) -> dict:
-    id_procedura = request.query_params.get("id", "")
+    return fascicolo_completo(request.query_params.get("id", ""))[0]
+
+
+def fascicolo_completo(id_procedura: str) -> tuple[dict, dict | None]:
+    """(fascicolo per la vetrina, scheda grezza del disciplinare o None)."""
     with db.connetti() as conn:
         gare = dati.leggi_gare(conn)
         g = _gara(gare, id_procedura)
@@ -555,7 +562,32 @@ def api_fascicolo_dati(request: Request, _corpo=None) -> dict:
     return f | {"checklist": checklist_gara(g, schede.get(id_procedura), righe, storico), "curriculum_esempio": curriculum_esempio(), "sintesi_precedenti": precedenti, "azioni": {   # blocco 3
         "sintesi": acceso and bool((f["requisiti"] or {}).get("lotti")),
         "rifai_scheda": acceso and f["scheda"] is not None,
-        "riprova_raccolta": acceso and raccolta is not None and raccolta["stato"] != "scaricati"}}
+        "riprova_raccolta": acceso and raccolta is not None and raccolta["stato"] != "scaricati"},
+        "contenuto_zip": contenuto_zip(g.id_fonte)}, schede.get(id_procedura)
+
+
+def contenuto_zip(id_fonte: str) -> dict:
+    """Compito 17, blocco 2: quanti file della gara andranno nello ZIP (per la scheda «Fascicolo»)."""
+    from gare import fascicolo_zip as fz
+
+    documenti, prodotti = fz.file_della_gara(id_fonte, *((demo.DOCUMENTI_DEMO, demo.PRODOTTI_DEMO) if demo.attiva() else ()))
+    return {"documenti": [{"nome": p.name, "byte": p.stat().st_size} for p in documenti],
+            "prodotti": [{"nome": p.name, "byte": p.stat().st_size} for p in prodotti],
+            "nome": fz.nome_zip(id_fonte), "demo": demo.attiva()}
+
+
+def api_fascicolo_zip_dati(request: Request, _corpo=None) -> Response:
+    """GET ?id=: lo ZIP del fascicolo, costruito al momento (niente sul disco). È una lettura: niente conferma, anche
+    nella demo (con LEGGIMI.txt che lo dice)."""
+    from gare import fascicolo_zip as fz
+
+    f, dati_scheda = fascicolo_completo(request.query_params.get("id", ""))
+    quando = datetime.combine(oggi(), datetime.now().time().replace(microsecond=0))     # nella demo: la data della demo
+    documenti, prodotti = fz.file_della_gara(f["id_fonte"], *((demo.DOCUMENTI_DEMO, demo.PRODOTTI_DEMO) if demo.attiva() else ()))
+    voci = fz.voci_fascicolo(f, dati_scheda, f["checklist"], documenti, prodotti, quando, demo.attiva())
+    return Response(fz.zip_fascicolo(voci, quando), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{fz.nome_zip(f["id_fonte"])}"',
+                             "X-Content-Type-Options": "nosniff"})
 
 
 def checklist_gara(g, dati_scheda: dict | None, righe: list[dict], storico: list) -> dict:
@@ -1312,7 +1344,7 @@ def documenti_gara(g, precedente: dict | None, radice: Path | None = None) -> di
     cartella = Cartella(g.id_fonte, radice) if radice else Cartella(g.id_fonte)
     file = car.file_della_cartella(cartella, (precedente or {}).get("file"))
     nome, perche = car.riconosci(file) if file else (None, "nessun documento")
-    return {"file": [{"nome": f["nome"], "byte": f["byte"], "origine": f["origine"]} for f in file],
+    return {"file": [{"nome": f["nome"], "byte": f["byte"], "origine": f["origine"], "tipo": f["tipo"]} for f in file],
             "proposto": nome, "perche": perche, "limite_file_mb": car.LIMITE_FILE // 2**20,
             "limite_gara_mb": car.LIMITE_GARA // 2**20,
             "occupati_mb": round(sum(f["byte"] for f in file) / 2**20, 1)}
@@ -1320,7 +1352,7 @@ def documenti_gara(g, precedente: dict | None, radice: Path | None = None) -> di
 
 def api_documenti_dati(request: Request, corpo) -> dict:
     """D2. GET ?id=: i documenti nella cartella della gara e il disciplinare proposto.
-    POST ?id=&nome= con il file grezzo: un PDF o uno ZIP, stessi controlli del Raccoglitore."""
+    POST ?id=&nome= con il file grezzo: un PDF, DOCX, XLSX o uno ZIP, stessi controlli del Raccoglitore."""
     from gare.raccoglitore import caricamento as car
     from gare.raccoglitore.file_sicuri import Cartella, FileRifiutato
 
@@ -1335,12 +1367,15 @@ def api_documenti_dati(request: Request, corpo) -> dict:
     nome = str(request.query_params.get("nome") or "documento")[:200]
     if not corpo:
         raise RichiestaNonValida("File vuoto")
+    scarti = []
     try:
-        salvati = car.salva_file(Cartella(g.id_fonte), corpo, nome)
+        salvati = car.salva_file(Cartella(g.id_fonte), corpo, nome, scarti=scarti)
     except FileRifiutato as e:
         raise RichiestaNonValida(f"File rifiutato: {e}") from e
-    return documenti_gara(g, precedente) | {"salvati": salvati,
-                                           "messaggio": f"{nome}: {len(salvati)} PDF nella cartella di {g.id_fonte}"}
+    messaggio = f"{nome}: {len(salvati)} {'documento' if len(salvati) == 1 else 'documenti'} nella cartella di {g.id_fonte}"
+    if scarti:
+        messaggio += f" (saltati: {'; '.join(scarti)[:300]})"
+    return documenti_gara(g, precedente) | {"salvati": salvati, "scartati": scarti, "messaggio": messaggio}
 
 
 def _concludi(conn, g, scelto: str | None, riservato: bool) -> dict:
@@ -1422,6 +1457,7 @@ api_podio = protetta(api_podio_dati)
 api_gare = protetta(api_gare_dati)
 api_modelli_locali = protetta(api_modelli_locali_dati)
 api_fascicolo = protetta(api_fascicolo_dati)
+api_fascicolo_zip = protetta(api_fascicolo_zip_dati)
 # ---------------------------------------------------------------- compito 16, blocco 5: profilo dello studio (G1, G2)
 
 def profilo_per_il_pannello() -> dict:

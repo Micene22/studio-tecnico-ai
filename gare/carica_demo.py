@@ -14,7 +14,7 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from gare.db import applica_migrazioni, connetti
-from gare.demo import FILE_DATI, PROFILO_DEMO, SCHEMA_DEMO
+from gare.demo import DOCUMENTI_DEMO, FILE_DATI, PROFILO_DEMO, SCHEMA_DEMO
 
 DATA_DEMO = "2026-12-01"
 # gare della demo (id_fonte; si prendono tutte le versioni della procedura)
@@ -168,6 +168,34 @@ def esporta(conn) -> dict:
 
 # ---------------------------------------------------------------- caricamento nello schema demo
 
+def copia_documenti(dati: dict, origine=None, destinazione=None) -> dict[str, int]:
+    """Compito 17, blocco 2: i documenti (pubblici) delle gare della demo già scaricati in dati/documenti/<id>/ si
+    copiano in demo/documenti/<id>/, per lo ZIP del fascicolo. Si copia soltanto (l'originale resta) e solo PDF, DOCX
+    e XLSX; un file già presente uguale non si ricopia. Restituisce id_fonte -> file copiati."""
+    import shutil
+
+    from gare.raccoglitore.file_sicuri import CARTELLA_DOCUMENTI, ESTENSIONI, Cartella
+
+    origine, destinazione = origine or CARTELLA_DOCUMENTI, destinazione or DOCUMENTI_DEMO
+    copiati = {}
+    for id_fonte in sorted({b["id_fonte"] for b in dati["tabelle"].get("bandi", [])}):
+        da, a = Cartella(id_fonte, origine).percorso, Cartella(id_fonte, destinazione).percorso
+        if not da.is_dir():
+            continue
+        n = 0
+        for p in sorted(da.iterdir()):
+            if not p.is_file() or p.suffix.lower() not in ESTENSIONI.values():
+                continue
+            dest = a / p.name
+            if dest.exists() and dest.stat().st_size == p.stat().st_size and dest.read_bytes() == p.read_bytes():
+                continue
+            a.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, dest)
+            n += 1
+        copiati[id_fonte] = n
+    return copiati
+
+
 def carica(conn, dati: dict, schema: str = SCHEMA_DEMO) -> dict[str, int]:
     """Ricrea lo schema da zero (solo lo schema demo: mai public) e inserisce le righe con gli id originali."""
     if schema == "public":
@@ -212,6 +240,9 @@ def main():
             dati = json.loads(FILE_DATI.read_text(encoding="utf-8"))
             conteggi = carica(conn, dati)
             print(f"Schema '{SCHEMA_DEMO}' pronto: {', '.join(f'{k} {v}' for k, v in conteggi.items())}.")
+            copiati = copia_documenti(dati)
+            print(f"Documenti delle gare demo in {DOCUMENTI_DEMO}: "
+                  + (", ".join(f"{k} ({v} nuovi)" for k, v in copiati.items()) or "nessuno in dati/documenti"))
             print("Avvio della demo: Avvia_demo.bat (oppure MODALITA_DEMO=1 e il cruscotto).")
 
 

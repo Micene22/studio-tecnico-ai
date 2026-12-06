@@ -3,12 +3,20 @@
   {
    "nome": "PROVA_disciplinare.pdf",
    "byte": 120000,
-   "origine": "caricato a mano"
+   "origine": "caricato a mano",
+   "tipo": "pdf"
   },
   {
    "nome": "PROVA_capitolato.pdf",
    "byte": 80000,
-   "origine": "caricato a mano"
+   "origine": "caricato a mano",
+   "tipo": "pdf"
+  },
+  {
+   "nome": "PROVA_modello_domanda.docx",
+   "byte": 42000,
+   "origine": "caricato a mano",
+   "tipo": "docx"
   }
  ],
  "proposto": "PROVA_disciplinare.pdf",

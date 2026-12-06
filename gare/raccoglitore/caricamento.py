@@ -15,7 +15,8 @@ from pathlib import Path
 
 from gare.percorsi import CARTELLA_PROGETTO
 from gare.raccoglitore import disciplinare as disc
-from gare.raccoglitore.file_sicuri import Cartella, FileRifiutato, LimitiZip, nome_sicuro, tipo_dal_contenuto, voci_zip
+from gare.raccoglitore.file_sicuri import (ESTENSIONI, Cartella, FileRifiutato, LimitiZip, nome_sicuro, tipo_dal_contenuto,
+                                           tipo_file, voci_zip)
 from gare.raccoglitore.raccolta import EsitoRaccolta, prima_pagina_pdf
 
 LIMITE_FILE = 60 * 2**20
@@ -29,42 +30,50 @@ def _byte_cartella(cartella: Cartella) -> int:
     return sum(p.stat().st_size for p in cartella.percorso.iterdir() if p.is_file()) if cartella.percorso.exists() else 0
 
 
-def salva_file(cartella: Cartella, dati: bytes, nome: str, limiti_zip: LimitiZip = LimitiZip()) -> list[str]:
-    """Un PDF o uno ZIP (solo i PDF dentro) nella cartella della gara. Restituisce i nomi salvati (anche già presenti)."""
+def salva_file(cartella: Cartella, dati: bytes, nome: str, limiti_zip: LimitiZip = LimitiZip(),
+               scarti: list[str] | None = None) -> list[str]:
+    """Un PDF, DOCX, XLSX o uno ZIP (dentro: PDF, DOCX e XLSX) nella cartella della gara. Restituisce i nomi salvati
+    (anche già presenti). scarti: dove annotare i documenti con macro saltati dentro uno ZIP."""
     nome = nome_sicuro(nome)
     if len(dati) > LIMITE_FILE:
         raise FileRifiutato(f"{nome}: {len(dati) // 2**20} MB, oltre il limite di {LIMITE_FILE // 2**20} MB a file")
-    tipo = tipo_dal_contenuto(dati)
-    if tipo == "pdf":
+    try:
+        tipo = tipo_file(dati, limiti_zip)
+    except FileRifiutato as e:
+        raise FileRifiutato(f"{nome}: {e}") from e
+    if tipo in ESTENSIONI:
         voci = [(nome, dati)]
     elif tipo == "zip":
-        voci = list(voci_zip(dati, limiti_zip))
+        voci = list(voci_zip(dati, limiti_zip, scarti=scarti))
         if not voci:
-            raise FileRifiutato(f"{nome}: archivio senza PDF")
+            raise FileRifiutato(f"{nome}: archivio senza PDF, DOCX o XLSX")
     else:
-        raise FileRifiutato(f"{nome}: non è un PDF né uno ZIP (si riconosce dal contenuto, non dal nome)")
+        raise FileRifiutato(f"{nome}: non è un PDF, uno ZIP, un DOCX o un XLSX (si riconosce dal contenuto, non dal nome)")
     nuovi = sum(len(c) for _, c in voci)
     if _byte_cartella(cartella) + nuovi > LIMITE_GARA:
         raise FileRifiutato(f"{nome}: la gara supererebbe {LIMITE_GARA // 2**20} MB di documenti")
-    return [cartella.salva_pdf(c, n, f"caricato a mano: {nome}" if tipo == "pdf" else f"caricato a mano: {nome} → {n}").nome
+    return [cartella.salva(c, n, f"caricato a mano: {nome}" if tipo != "zip" else f"caricato a mano: {nome} → {n}").nome
             for n, c in voci]
 
 
 def file_della_cartella(cartella: Cartella, precedenti: list[dict] | None = None) -> list[dict]:
-    """Tutti i PDF della cartella, con l'origine della raccolta precedente quando c'è."""
+    """Tutti i documenti della cartella (PDF, DOCX, XLSX), con l'origine della raccolta precedente quando c'è."""
     origini = {f["hash"]: f.get("origine", "") for f in precedenti or []}
+    presenti = cartella.hash_presenti(tuple(ESTENSIONI.values()))
     return [{"nome": p.name, "hash": h, "byte": p.stat().st_size, "origine": origini.get(h, "caricato a mano"),
-             "percorso": p, "ruolo": "altro"} for h, p in sorted(cartella.hash_presenti().items(), key=lambda x: x[1].name)]
+             "percorso": p, "ruolo": "altro", "tipo": p.suffix.lower().lstrip(".")}
+            for h, p in sorted(presenti.items(), key=lambda x: x[1].name)]
 
 
 def riconosci(file: list[dict], scelto: str | None = None, prima_pagina=None) -> tuple[str | None, str]:
     """(disciplinare, perché). scelto: il nome indicato dalla persona, che vince sul riconoscimento."""
+    file = [f for f in file if f["nome"].lower().endswith(".pdf")]          # DOCX e XLSX non vanno in scheda
     if scelto is not None:
         if scelto not in {f["nome"] for f in file}:
-            raise FileRifiutato("il disciplinare scelto non è tra i file della gara")
+            raise FileRifiutato("il disciplinare scelto non è tra i PDF della gara")
         return scelto, "scelto a mano"
     if not file:
-        return None, "nessun documento"
+        return None, "nessun PDF"
     return disc.scegli(file, prima_pagina or (lambda f: prima_pagina_pdf(f["percorso"])))
 
 
@@ -76,7 +85,7 @@ def esito_caricamento(id_fonte: str, file: list[dict], scelto: str | None, prece
     nome, perche = riconosci(file, scelto, prima_pagina)
     for f in file:
         f["ruolo"] = "disciplinare" if f["nome"] == nome else disc.ruolo_dal_nome(f["nome"])
-        if f["ruolo"] == "disciplinare" and f["nome"] != nome:
+        if (f["ruolo"] == "disciplinare" and f["nome"] != nome) or not f["nome"].lower().endswith(".pdf"):
             f["ruolo"] = "altro"
     esito.disciplinare = nome
     if nome:

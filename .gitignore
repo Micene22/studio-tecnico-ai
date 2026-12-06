@@ -12,3 +12,6 @@ vetrina/_scaricati/
 
 # documenti di gara scaricati dal Raccoglitore (compito 14)
 /dati/
+
+# copie dei documenti pubblici delle gare della demo (carica_demo, compito 17): pesano decine di MB
+/demo/documenti/
