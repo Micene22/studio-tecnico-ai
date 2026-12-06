@@ -24,6 +24,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse
 
 from gare import automazione, avvio_manuale, db, demo
+from gare import checklist as ck
 from gare import cruscotto_dati as dati
 from gare import decisioni as dec
 from gare import impostazioni as imp_mod
@@ -156,12 +157,13 @@ def _leggi_tutto() -> dict:
         d = {"gare": dati.leggi_gare(conn), "ultima": dati.leggi_ultima_ricerca(conn),
              "decisioni": dec.correnti(conn), "schede": dati.leggi_schede_ultime(conn),
              "coda": dati.leggi_coda_schede(conn), "agenti": dati.leggi_dati_agenti(conn),
-             "spesa": dati.leggi_spesa(conn, imp_mod.carica())}
+             "spesa": dati.leggi_spesa(conn, imp_mod.carica()), "checklist_righe": ck.leggi(conn)}
     d["oggi"] = oggi()
     d["raccolte"] = {r["bando_id"]: r for r in d["agenti"].raccolte}
     d["profilo"], _ = dati.carica_profilo()
     d["scadenze"] = scad.costruisci(d["gare"], d["decisioni"], d["schede"])
     d["proroghe"] = scad.proroghe(d["gare"], d["decisioni"])
+    d["checklist"] = ck.tutte(d["gare"], d["decisioni"], d["schede"], d.pop("checklist_righe"))
     return d
 
 
@@ -546,13 +548,48 @@ def api_fascicolo_dati(request: Request, _corpo=None) -> dict:
         versioni = dati.leggi_versioni(conn, id_procedura)
         raccolta = next((r for r in dati.leggi_dati_agenti(conn).raccolte if r["bando_id"] == g.id), None)
         precedenti = sintesi_precedenti(conn, id_procedura)
+        righe = ck.leggi(conn, id_procedura).get(id_procedura, [])
     profilo, _ = dati.carica_profilo()
     f = fascicolo(g, schede.get(id_procedura), storico, versioni, oggi(), profilo, raccolta)
     acceso = not demo.attiva()
-    return f | {"curriculum_esempio": curriculum_esempio(), "sintesi_precedenti": precedenti, "azioni": {   # blocco 3
+    return f | {"checklist": checklist_gara(g, schede.get(id_procedura), righe, storico), "curriculum_esempio": curriculum_esempio(), "sintesi_precedenti": precedenti, "azioni": {   # blocco 3
         "sintesi": acceso and bool((f["requisiti"] or {}).get("lotti")),
         "rifai_scheda": acceso and f["scheda"] is not None,
         "riprova_raccolta": acceso and raccolta is not None and raccolta["stato"] != "scaricati"}}
+
+
+def checklist_gara(g, dati_scheda: dict | None, righe: list[dict], storico: list) -> dict:
+    giorno = oggi()
+    voci = ck.applica(ck.voci_della_gara(g, dati_scheda), righe)
+    return {"voci": [v.come_dict(giorno) for v in voci], "riassunto": ck.riassunto(voci, giorno),
+            "con_scheda": dati_scheda is not None, "giorni_avviso": ck.GIORNI_AVVISO,
+            "partecipo": bool(storico) and storico[0].decisione == "partecipo"}
+
+
+def api_checklist_dati(request: Request, corpo: dict) -> dict:
+    """Compito 17, blocco 1. GET ?id=: la checklist della gara. POST {id_procedura, azione 'spunta'|'aggiungi'|'togli',
+    chiave, fatto, nota, testo, scadenza}: una riga nuova (non si cancella mai nulla). Funziona anche nella demo
+    (scrive nello schema demo, come il timbro)."""
+    post = request is not None and request.method == "POST"
+    id_procedura = str((corpo.get("id_procedura") if post else request.query_params.get("id")) or "")
+    with db.connetti() as conn:
+        if post:
+            db.applica_migrazioni(conn)            # la 012 anche nello schema demo, se non c'è ancora
+        g = _gara(dati.leggi_gare(conn), id_procedura)
+        dati_scheda = dati.leggi_schede_ultime(conn).get(id_procedura)
+        storico = dec.storico(conn, "TED", id_procedura)
+        righe = ck.leggi(conn, id_procedura).get(id_procedura, [])
+        if post:
+            voci = ck.applica(ck.voci_della_gara(g, dati_scheda), righe)
+            try:
+                nuove = ck.modifica(corpo, voci, oggi())
+            except ck.VoceNonValida as e:
+                raise RichiestaNonValida(str(e)) from e
+            for riga in nuove:
+                ck.registra(conn, id_procedura, riga, dec.nome_utente())
+            righe = ck.leggi(conn, id_procedura).get(id_procedura, [])
+    _DATI_ARCHIVIO["dati"] = None
+    return checklist_gara(g, dati_scheda, righe, storico)
 
 
 def api_decisione_dati(_request, corpo: dict) -> dict:
@@ -936,10 +973,18 @@ def proroghe(d: dict) -> list[dict]:
             for p in d.get("proroghe") or []]
 
 
+def avvisi_checklist(d: dict) -> list[dict]:
+    """Compito 17, blocco 1: voci non spuntate delle gare in Partecipo che scadono entro ck.GIORNI_AVVISO giorni."""
+    giorno = d["oggi"]
+    return [{"id_procedura": c.id_procedura, "id_fonte": c.id_fonte, "titolo": c.titolo, "testo": v.testo,
+             "scadenza": v.scadenza.isoformat(), "giorni": v.giorni(giorno), "urgenza": v.urgenza(giorno)}
+            for c in d.get("checklist") or [] for v in ck.avvisi(c.voci, giorno)]
+
+
 def calendario(d: dict) -> dict:
     """Le scadenze dello Scadenziario (gare in Partecipo e Da approfondire), con il colore del giorno."""
     giorno = d["oggi"]
-    return {"oggi": giorno.isoformat(), "proroghe": proroghe(d), "scadenze": [{
+    return {"oggi": giorno.isoformat(), "proroghe": proroghe(d), "checklist": avvisi_checklist(d), "scadenze": [{
         "data": x.data.isoformat(), "ora": x.ora, "tipo": x.tipo, "tipo_nome": scad.TIPI[x.tipo], "id_fonte": x.id_fonte,
         "id_procedura": x.id_procedura, "titolo": x.titolo, "decisione": x.decisione,
         "decisione_nome": dec.DECISIONI.get(x.decisione, x.decisione), "origine": x.origine, "giorni": x.giorni(giorno),
@@ -1061,7 +1106,8 @@ def api_luoghi_dati(_request=None, _corpo=None) -> dict:
         creati = _creati_bandi(conn, d["gare"])
     giri = None if demo.attiva() else automazione.leggi_ultimi_giri()
     avanzamento = None if demo.attiva() else avvio_manuale.leggi_avanzamento()
-    return {"bacheca": bacheca(d, servizi()) | {"proroghe": proroghe(d)}, "calendario": calendario(d),
+    return {"bacheca": bacheca(d, servizi()) | {"proroghe": proroghe(d), "checklist": avvisi_checklist(d)},
+            "calendario": calendario(d),
             "cantiere": cantiere(d), "archivio": {"totale": len(d["gare"])},
             "eventi": eventi(d, creati, giri=giri, avanzamento=avanzamento)}
 
@@ -1432,3 +1478,4 @@ api_documenti = protetta(api_documenti_dati, corpo_file=60 * 2**20)
 api_documenti_fine = protetta(api_documenti_fine_dati)
 api_da_associare = protetta(api_da_associare_dati)
 api_profilo = protetta(api_profilo_dati, massimo_json=512 * 1024)
+api_checklist = protetta(api_checklist_dati)

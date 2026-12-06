@@ -188,6 +188,9 @@ class ConnFinta:
     def fetchone(self):
         return (1,)
 
+    def fetchall(self):                 # compito 17: checklist senza righe
+        return []
+
 
 def applica_database_finto(monkeypatch) -> None:
     """Database finto per la Home e per l'API della vista 3D (anche con scope di modulo)."""

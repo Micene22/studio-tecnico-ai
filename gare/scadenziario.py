@@ -63,6 +63,18 @@ def scadenze_dalla_scheda(scheda: dict | None, calcoli: dict | None) -> dict[str
     return trovate
 
 
+def date_della_gara(g, dati: dict | None) -> dict[str, tuple[date, str | None, str]]:
+    """Le date di una gara (offerta, chiarimenti, sopralluogo): dalla scheda, con la scadenza TED se manca o se una
+    rettifica è arrivata dopo la scheda. Le usano lo Scadenziario e la checklist (compito 17)."""
+    dati = dati or {}
+    dalla_scheda = scadenze_dalla_scheda(dati.get("scheda"), dati.get("calcoli"))
+    rettifica_dopo = dati.get("bando_id") not in (None, g.id)  # la scheda è su una versione precedente
+    offerta_scheda = dalla_scheda.get("offerta")
+    if g.scadenza and (offerta_scheda is None or (rettifica_dopo and offerta_scheda[0] != g.scadenza)):
+        dalla_scheda["offerta"] = (g.scadenza, None, "TED (rettifica dopo la scheda)" if offerta_scheda else "TED")
+    return dalla_scheda
+
+
 def costruisci(gare, decisioni: dict, schede: dict) -> list[Scadenza]:
     """gare: Gara (ultima versione); decisioni: id_procedura -> Decisione; schede: id_procedura -> {scheda, calcoli}."""
     elenco = []
@@ -70,13 +82,7 @@ def costruisci(gare, decisioni: dict, schede: dict) -> list[Scadenza]:
         d = decisioni.get(g.id_procedura)
         if d is None or d.decisione not in DA_SEGUIRE:
             continue
-        dati = schede.get(g.id_procedura) or {}
-        dalla_scheda = scadenze_dalla_scheda(dati.get("scheda"), dati.get("calcoli"))
-        rettifica_dopo = dati.get("bando_id") not in (None, g.id)  # la scheda è su una versione precedente
-        offerta_scheda = dalla_scheda.get("offerta")
-        if g.scadenza and (offerta_scheda is None or (rettifica_dopo and offerta_scheda[0] != g.scadenza)):
-            dalla_scheda["offerta"] = (g.scadenza, None, "TED (rettifica dopo la scheda)" if offerta_scheda else "TED")
-        for tipo, (giorno, ora, origine) in dalla_scheda.items():
+        for tipo, (giorno, ora, origine) in date_della_gara(g, schede.get(g.id_procedura)).items():
             elenco.append(Scadenza(g.id_fonte, g.id_procedura, g.titolo, tipo, giorno, ora, origine, d.decisione))
     return sorted(elenco, key=lambda s: (s.data, s.ora or "99:99", s.id_fonte, s.tipo))
 

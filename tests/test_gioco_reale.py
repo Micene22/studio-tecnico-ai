@@ -75,6 +75,11 @@ def _app(chiamate: list, sconosciute: list, giro_finito: bool = False, corpi: li
             return JSONResponse({"ok": True, "stato": "ok", "messaggio": f"PROVA: {nome} non eseguito", "problemi": []})
         if r.method == "POST" and nome in ("documenti/fine", "da_associare"):                       # blocco 4
             return JSONResponse({"ok": True, "stato": "scaricati", "messaggio": f"PROVA: {nome} non eseguito"})
+        if r.method == "POST" and nome == "checklist":                                              # 17, blocco 1
+            corpi.append(await r.json())
+            c = leggi("fascicolo")["checklist"]
+            c["voci"][2]["fatto"] = True
+            return JSONResponse(c)
         if r.method == "POST" and nome == "profilo":                                                # blocco 5
             corpi.append(await r.json())
             return JSONResponse(leggi("profilo") | {"messaggio": "PROVA: profilo non salvato", "avvisi": []})
@@ -268,6 +273,18 @@ async def _apri_gioco(url: str, porta_cdp: int, profilo: str, giro_finito: bool 
                 await js("document.querySelector('.elenco-associare .associa').click()")
                 esito["associato"] = await attendi("(document.querySelector('#avviso')?.innerText || '').includes('da_associare')", 10)
                 await js("document.querySelector('#fascicolo .chiudi')?.click()")
+                # compito 17, blocco 1: checklist nel fascicolo e avvisi in Bacheca
+                await js("gioco.apriBacheca()")
+                esito["avvisi_checklist"] = await attendi("document.querySelectorAll('.avvisi-checklist li').length === 2", 10)
+                await js("document.querySelector('[data-checklist]').click()")
+                esito["checklist"] = await attendi("document.querySelectorAll('#fascicolo .checklist:not(.precedenti) li').length === 6"
+                                                   " && document.querySelectorAll('#fascicolo .checklist.precedenti li').length === 1", 10)
+                await js("document.querySelectorAll('#fascicolo .checklist:not(.precedenti) input[type=checkbox]')[2].click()")
+                esito["spuntata"] = await attendi("document.querySelectorAll('#fascicolo .checklist:not(.precedenti) li.fatta').length === 2", 10)
+                await js("const s = document.querySelector('#fascicolo .checklist.precedenti select.verso');"
+                         " s.value = 'doc:0123456789ab'; document.querySelector('#fascicolo .checklist.precedenti .ricollega').click()")
+                esito["ricollegata"] = await attendi("document.querySelectorAll('#fascicolo .checklist li').length > 0", 10)
+                await js("document.querySelector('#fascicolo .chiudi')?.click()")
                 # compito 16, blocco 5: 🏢 Studio, ricerca e curriculum
                 await js("document.querySelector('[data-pannello=studio]').click()")
                 esito["studio"] = await attendi("document.querySelectorAll('.griglia-regioni input:checked').length === 2", 10)
@@ -333,8 +350,13 @@ def test_gioco_in_modalita_reale_senza_errori_in_console(giro_finito):
     assert esito["documenti"] and esito["caricato"] and esito["fine"] and [c for c in corpi if isinstance(c, bytes)] == [b"%PDF-1.4 PROVA"]
     assert esito["da_associare"] and esito["proposta"] == "98adc4b0-1cec-42d0-9204-acb29a66e2fc" and esito["associato"]
     assert ("POST", "documenti/fine") in chiamate and ("POST", "da_associare") in chiamate
+    assert esito["avvisi_checklist"] and esito["checklist"] and esito["spuntata"]
+    assert {"id_procedura": "98adc4b0-1cec-42d0-9204-acb29a66e2fc", "azione": "spunta", "chiave": "scadenza:offerta",
+            "fatto": True, "nota": ""} in corpi
+    assert {"id_procedura": "98adc4b0-1cec-42d0-9204-acb29a66e2fc", "azione": "ricollega", "chiave": "doc:fedcba987654",
+            "verso": "doc:0123456789ab"} in corpi
     assert esito["studio"] and esito["salva_ricerca"] and esito["servizi"] == 2
-    profili = [c for c in corpi if isinstance(c, dict)]
+    profili = [c for c in corpi if isinstance(c, dict) and "parte" in c]
     assert [c["parte"] for c in profili] == ["ricerca", "curriculum"]
     assert profili[0]["dati"]["regioni"] == ["Lazio", "Molise"] and profili[0]["dati"]["importo_max"] is None
     nuovo = profili[1]["dati"]["servizi"][1]

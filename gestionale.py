@@ -44,6 +44,7 @@ app = st.App(
         Route("/api/chiave", api.api_chiave, methods=["POST"]),
         Route("/api/impostazioni", api.api_impostazioni, methods=["POST"]),
         Route("/api/profilo", api.api_profilo, methods=["GET", "POST"]),
+        Route("/api/checklist", api.api_checklist, methods=["GET", "POST"]),
         Route("/api/sintesi", api.api_sintesi, methods=["GET", "POST"]),
         Route("/api/coda/rifai", api.api_rifai_scheda, methods=["POST"]),
         Route("/api/ricerca", api.api_ricerca, methods=["GET", "POST"]),

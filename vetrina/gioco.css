@@ -410,3 +410,31 @@ p.errore { color: #ffb3a6; }
   border: 1px dashed rgba(255, 255, 255, 0.25); background: rgba(255, 255, 255, 0.05); color: var(--chiaro); padding: 6px 10px; }
 .curriculum .togli { border-style: solid; }
 .curriculum .servizio .riga-campi > label { flex: 1 1 88px; }
+
+/* compito 17, blocco 1: checklist */
+.checklist { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; }
+.checklist li { border: 1px solid rgba(255, 255, 255, 0.1); border-left: 4px solid rgba(255, 255, 255, 0.2); border-radius: 8px;
+  padding: 6px 10px; display: grid; gap: 3px; }
+.checklist li.rossa { border-left-color: #e5534b; }
+.checklist li.ambra { border-left-color: #e0a73a; }
+.checklist li.passata { border-left-color: #777; }
+.checklist li.fatta { border-left-color: #4caf72; opacity: 0.7; }
+.checklist li.fatta .spunta span { text-decoration: line-through; }
+.checklist .spunta { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+.checklist .spunta input { margin-top: 3px; }
+.checklist .riga-nota { display: flex; gap: 6px; }
+.checklist .nota { flex: 1; background: rgba(255, 255, 255, 0.05); color: var(--chiaro); border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px; padding: 3px 7px; font-size: 12.5px; }
+.checklist .togli { padding: 2px 8px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.2); background: transparent;
+  color: var(--chiaro); cursor: pointer; }
+.aggiungi-voce { display: flex; gap: 6px; flex-wrap: wrap; }
+.aggiungi-voce input { flex: 1 1 200px; background: rgba(255, 255, 255, 0.06); color: var(--chiaro);
+  border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 8px; padding: 6px 8px; }
+.aggiungi-voce input[type=date] { flex: 0 0 auto; }
+.avvisi-checklist ul { list-style: none; margin: 4px 0 10px; padding: 0; display: grid; gap: 4px; font-size: 12.5px; }
+.avvisi-checklist li { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.checklist.precedenti li { border-left-color: #8a7bd1; }
+.checklist.precedenti select { flex: 1; min-width: 0; background: rgba(255, 255, 255, 0.06); color: var(--chiaro);
+  border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 6px; padding: 3px 6px; }
+.checklist.precedenti button { padding: 3px 9px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.05); color: var(--chiaro); cursor: pointer; }

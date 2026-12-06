@@ -853,7 +853,7 @@ function apriBacheca() {
   if (!b) return;
   const r = b.ricerca, d = b.decisioni, sp = b.spesa;
   const p = pannello("📌 Bacheca", `${AVVISO_CV(stato?.curriculum_esempio)}${(b.proroghe || []).map((x) =>
-    `<p class="errore proroga">📅 <b>${esc(x.testo)}</b> · ${esc(x.id_fonte)} – ${esc(x.titolo)}</p>`).join("")}
+    `<p class="errore proroga">📅 <b>${esc(x.testo)}</b> · ${esc(x.id_fonte)} – ${esc(x.titolo)}</p>`).join("")}${avvisiChecklist(b.checklist)}
     <div class="cartellini">
       <button type="button" class="cartellino giallo" data-k="ricerca"><b>Ultima ricerca</b>
         <span>${r ? `${r.nuovi ?? "—"} nuovi · ${r.trovati ?? "—"} trovati` : "nessuna ricerca"}</span></button>
@@ -895,6 +895,7 @@ function apriBacheca() {
   };
   for (const c of p.querySelectorAll(".cartellino")) c.addEventListener("click", () => mostra(c.dataset.k));
   mostra("ricerca");
+  collegaAvvisiChecklist(p);
 }
 
 const GIORNI_SETT = ["L", "M", "M", "G", "V", "S", "D"];
@@ -921,7 +922,8 @@ function apriCalendario(giorno = null) {
   }
   const scelte = giorno ? per[giorno] || [] : c.scadenze.filter((s) => s.giorni >= 0);
   const avvisiProroghe = (c.proroghe || []).map((x) => `<p class="errore proroga">📅 <b>${esc(x.testo)}</b> · ${esc(x.id_fonte)} – ${esc(x.titolo)}
-    ${x.id_procedura ? `<button type="button" class="primario piccolo" data-id="${esc(x.id_procedura)}">Apri</button>` : ""}</p>`).join("");
+    ${x.id_procedura ? `<button type="button" class="primario piccolo" data-id="${esc(x.id_procedura)}">Apri</button>` : ""}</p>`).join("")
+    + avvisiChecklist(c.checklist);
   const scelta = `<div class="vista-calendario"><button type="button" data-v="mese" class="${vistaCalendario === "mese" ? "scelto" : ""}">Mese</button>
     <button type="button" data-v="elenco" class="${vistaCalendario === "elenco" ? "scelto" : ""}">Elenco</button>
     ${vistaCalendario === "elenco" ? `<label><input type="checkbox" class="passate" ${anchePassate ? "checked" : ""}> anche passate</label>` : ""}</div>`;
@@ -962,6 +964,7 @@ function collegaCalendario(p, giorno) {
   for (const b of p.querySelectorAll("[data-v]")) b.addEventListener("click", () => { vistaCalendario = b.dataset.v; apriCalendario(giorno); });
   p.querySelector(".passate")?.addEventListener("change", (ev) => { anchePassate = ev.target.checked; apriCalendario(giorno); });
   for (const b of p.querySelectorAll(".proroga [data-id]")) b.addEventListener("click", () => apriFascicolo(b.dataset.id));
+  collegaAvvisiChecklist(p);
 }
 
 function apriCantiere() {
@@ -996,18 +999,18 @@ function mostraEventi(eventi) {
 const NOMI_TIMBRO = { partecipo: "Partecipo", scarto: "Scarto", da_approfondire: "Da approfondire" };
 let fascicolo = null, schedaAperta = "gara";
 
-async function apriFascicolo(id) {
+async function apriFascicolo(id, scheda = "gara") {
   try {
     fascicolo = await api(`/api/fascicolo?id=${encodeURIComponent(id)}`);
   } catch (e) {
     return avviso(e.message, true);
   }
-  schedaAperta = "gara";
+  schedaAperta = scheda;
   const f = $("#fascicolo");
   $("#pannello").hidden = true;
   $("h2", f).textContent = `📁 ${fascicolo.id_fonte}`;
   $(".sotto-titolo", f).innerHTML = `<b title="${esc(fascicolo.titolo)}">${esc(fascicolo.titolo)}</b><span class="tenue">${esc(fascicolo.stazione)}</span>`;
-  const schede = [["gara", "Gara"], ["scheda", "Scheda"], ["requisiti", "Requisiti"], ["sintesi", "Sintesi"], ["versioni", "Versioni"]];
+  const schede = [["gara", "Gara"], ["scheda", "Scheda"], ["requisiti", "Requisiti"], ["checklist", "Checklist"], ["sintesi", "Sintesi"], ["versioni", "Versioni"]];
   $(".schede-fascicolo", f).innerHTML = schede.map(([k, n]) => `<button type="button" data-k="${k}">${n}</button>`).join("");
   for (const b of f.querySelectorAll(".schede-fascicolo button")) {
     b.addEventListener("click", () => { schedaAperta = b.dataset.k; disegnaFascicolo(); });
@@ -1059,6 +1062,8 @@ function disegnaFascicolo() {
           <ul class="requisiti">${l.requisiti.map((q) => `<li class="req-${esc(q.stato)}"><b>${esc(q.requisito)}</b> — ${esc(q.dettaglio)}
             ${q.mandante ? `<br><span class="tenue">Serve a un mandante: ${esc(q.mandante)}</span>` : ""}${q.note?.length
               ? `<br><span class="tenue">${esc([].concat(q.note).join(" · "))}</span>` : ""}</li>`).join("")}</ul></div>`).join("");
+  } else if (schedaAperta === "checklist") {
+    return disegnaChecklist(corpo, f);
   } else if (schedaAperta === "sintesi") {
     const si = f.sintesi;
     corpo.innerHTML = !si ? `<p class="cartello-grande">Scheda da fare</p><p class="tenue">Senza gli esiti dei requisiti non c'è la sintesi.</p>`
@@ -1400,4 +1405,72 @@ function studioCurriculum(corpo, d, dis, salva) {
     $("form", corpo).addEventListener("submit", (ev) => { ev.preventDefault(); leggiDom(); salva("curriculum", cv); });
   };
   disegna();
+}
+
+// ---------------------------------------------------------------- compito 17, blocco 1: checklist della Domanda
+function avvisiChecklist(lista) {
+  if (!lista?.length) return "";
+  return `<div class="avvisi-checklist"><p class="attenzione">☑️ <b>Checklist: ${lista.length} ${lista.length === 1 ? "voce da fare" : "voci da fare"} in scadenza</b></p>
+    <ul>${lista.map((x) => `<li class="${esc(x.urgenza)}"><i class="q ${esc(x.urgenza)}"></i><b>${esc(x.id_fonte)}</b> · ${esc(x.testo)}
+      <span class="tenue">· entro il ${dataIt(x.scadenza)} (${x.giorni === 0 ? "oggi" : `tra ${x.giorni} gg`})</span>
+      <button type="button" class="primario piccolo" data-checklist="${esc(x.id_procedura)}">Apri</button></li>`).join("")}</ul></div>`;
+}
+
+function collegaAvvisiChecklist(p) {
+  for (const b of p.querySelectorAll("[data-checklist]")) b.addEventListener("click", () => apriFascicolo(b.dataset.checklist, "checklist"));
+}
+
+function disegnaChecklist(corpo, f) {
+  const c = f.checklist;
+  if (!c) { corpo.innerHTML = `<p class="tenue">Checklist non disponibile.</p>`; return; }
+  const r = c.riassunto;
+  const quando = (v) => !v.scadenza ? (v.avviso_data ? `<span class="attenzione piccolo">${esc(v.avviso_data)}</span>` : "")
+    : `entro il ${dataIt(v.scadenza)}${v.ora ? ` ore ${esc(v.ora)}` : ""}${v.fatto ? "" : v.giorni < 0 ? " · passata" : v.giorni === 0 ? " · oggi" : ` · tra ${v.giorni} gg`}`;
+  corpo.innerHTML = `<p><b>${r.fatte} su ${r.totale} fatte</b>${r.urgenti ? ` · <span class="attenzione">${r.urgenti} in scadenza entro ${c.giorni_avviso} giorni</span>` : ""}</p>
+    ${c.con_scheda ? "" : `<p class="tenue piccolo">Senza la scheda del disciplinare c'è solo la scadenza dell'offerta: i documenti richiesti, i chiarimenti e il sopralluogo arrivano con la scheda.</p>`}
+    ${c.partecipo ? "" : `<p class="tenue piccolo">Gli avvisi in Bacheca e nel Calendario partono quando la gara è in Partecipo.</p>`}
+    <ul class="checklist">${c.voci.map((v, i) => v.tipo === "precedente" ? "" : `<li class="${v.fatto ? "fatta" : esc(v.urgenza || "")}" data-i="${i}">
+      <label class="spunta"><input type="checkbox" ${v.fatto ? "checked" : ""}> <span>${esc(v.testo)}</span></label>
+      <span class="tenue piccolo quando"><i class="q ${esc(v.urgenza || "")}"></i>${quando(v)}
+        · <span title="${esc(v.citazione)}">${esc(v.origine)}</span>${v.fatto && v.chi ? ` · spuntata da ${esc(v.chi)}` : ""}</span>
+      <div class="riga-nota"><input class="nota" maxlength="500" placeholder="Nota (facoltativa)" value="${esc(v.nota)}">
+        ${v.tipo === "mano" ? `<button type="button" class="togli" title="Togli la voce aggiunta a mano">✕</button>` : ""}</div></li>`).join("")}</ul>
+    ${r.precedenti ? `<h3>Dalla scheda precedente (${r.precedenti})</h3>
+    <p class="tenue piccolo">La scheda è stata rifatta e queste voci, spuntate o con una nota, non si ritrovano uguali. Ricollegale alla voce nuova che corrisponde, oppure archiviale.</p>
+    <ul class="checklist precedenti">${c.voci.map((v, i) => v.tipo !== "precedente" ? "" : `<li class="${v.fatto ? "fatta" : ""}" data-i="${i}">
+      <label class="spunta"><input type="checkbox" disabled ${v.fatto ? "checked" : ""}> <span>${esc(v.testo)}</span></label>
+      <span class="tenue piccolo">${v.fatto ? "spuntata" : "non spuntata"}${v.chi ? ` da ${esc(v.chi)}` : ""}${v.nota ? ` · nota: ${esc(v.nota)}` : ""}</span>
+      <div class="riga-nota"><select class="verso"><option value="">— ricollega a… —</option>${c.voci.filter((x) => x.tipo !== "precedente")
+        .map((x) => `<option value="${esc(x.chiave)}">${esc(x.testo)}</option>`).join("")}</select>
+        <button type="button" class="ricollega">Ricollega</button><button type="button" class="archivia">Archivia</button></div></li>`).join("")}</ul>` : ""}
+    <form class="aggiungi-voce"><input name="testo" maxlength="300" placeholder="Aggiungi una voce (es. ritirare la polizza)" required>
+      <input name="scadenza" type="date" title="Scadenza (facoltativa)"><button class="primario">Aggiungi</button></form>
+    <p class="tenue piccolo">Le voci vengono dal disciplinare (pagina e frase al passaggio del mouse) e le date dallo Scadenziario. Le spunte non si cancellano: ogni modifica resta nello storico.</p>`;
+  const invia = async (corpoRichiesta) => {
+    try {
+      f.checklist = await api("/api/checklist", { id_procedura: f.id_procedura, ...corpoRichiesta });
+    } catch (e) {
+      avviso(e.message, true);
+    }
+    if (fascicolo === f && schedaAperta === "checklist") disegnaChecklist(corpo, f);
+  };
+  for (const li of corpo.querySelectorAll(".checklist.precedenti li")) {
+    const v = c.voci[Number(li.dataset.i)];
+    $(".ricollega", li).addEventListener("click", () => {
+      const verso = $(".verso", li).value;
+      if (!verso) return avviso("Scegli la voce nuova a cui ricollegarla", true);
+      invia({ azione: "ricollega", chiave: v.chiave, verso });
+    });
+    $(".archivia", li).addEventListener("click", () => invia({ azione: "archivia", chiave: v.chiave }));
+  }
+  for (const li of corpo.querySelectorAll(".checklist:not(.precedenti) li")) {
+    const v = c.voci[Number(li.dataset.i)];
+    $("input[type=checkbox]", li).addEventListener("change", (ev) => invia({ azione: "spunta", chiave: v.chiave, fatto: ev.target.checked, nota: $(".nota", li).value }));
+    $(".nota", li).addEventListener("change", (ev) => invia({ azione: "spunta", chiave: v.chiave, fatto: v.fatto, nota: ev.target.value }));
+    $(".togli", li)?.addEventListener("click", () => invia({ azione: "togli", chiave: v.chiave }));
+  }
+  $(".aggiungi-voce", corpo).addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    invia({ azione: "aggiungi", testo: ev.target.testo.value, scadenza: ev.target.scadenza.value || null });
+  });
 }
