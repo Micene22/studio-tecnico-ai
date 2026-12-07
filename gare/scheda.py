@@ -232,8 +232,9 @@ def prepara_scheda(archivio, client: ClientLLM, id_fonte: str, documenti: list[D
         if forza:
             archivio.sostituisci_schede(bando_id, chiave, modello, versione_prompt)
         esito.modello = usato
-        archivio.salva_scheda(bando_id, chiave, usato, versione_prompt, "completa", qualita=qualita, scheda=scheda,
-                              calcoli=esito.calcoli, verifiche=esito.verifiche, chiamata_id=chiamata_id)
+        nuova = archivio.salva_scheda(bando_id, chiave, usato, versione_prompt, "completa", qualita=qualita, scheda=scheda,
+                                      calcoli=esito.calcoli, verifiche=esito.verifiche, chiamata_id=chiamata_id)
+        archivio.chiudi_tentativi_superati(bando_id, nuova)
     esito.stato = "completa"
     esito.messaggio = (f"Scheda completa: {len(esito.verifiche)} dati, "
                        f"{esito.non_verificate} citazioni non verificate.")

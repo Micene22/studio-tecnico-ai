@@ -241,7 +241,16 @@ class ArchivioFinto:
                      verifiche=None, chiamata_id=None, errore=None, qualita="piena"):
         self.schede.append({"bando_id": bando_id, "chiave": chiave, "modello": modello, "versione": versione,
                             "stato": stato, "scheda": scheda, "calcoli": calcoli, "verifiche": verifiche,
-                            "errore": errore, "qualita": qualita})
+                            "errore": errore, "qualita": qualita, "id": len(self.schede) + 1})
+        return len(self.schede)
+
+    PROCEDURE = {1: "P", 2: "P", 3: "Q"}                         # bando 1 è la versione vecchia di 2; 3 è un'altra gara
+
+    def chiudi_tentativi_superati(self, bando_id, scheda_id):
+        stessa = {b for b, p in self.PROCEDURE.items() if p == self.PROCEDURE[bando_id]}
+        for s in self.schede:
+            if s["stato"] == "da_fare" and s["id"] < scheda_id and s["bando_id"] in stessa:
+                s["stato"] = "sostituita"
 
 
 def esegui(archivio, client, documenti, **kw):
@@ -521,3 +530,13 @@ def test_unico_servizio_ammesso_e_termine_relativo_hanno_la_fonte(disciplinare):
     s["scadenze"]["chiarimenti_relativo"] = {"giorni_prima_offerta": 10, "fonte": fonte(2, "Offerta economica: punti 30")}
     campi = {c for c, _, _ in tutte_le_fonti(SchedaGara.model_validate(s))}
     assert "requisiti[0].unico_servizio_ammesso" in campi and "scadenze.chiarimenti_relativo" in campi
+
+
+def test_scheda_completa_chiude_i_tentativi_falliti_della_stessa_gara(disciplinare):
+    archivio = ArchivioFinto()
+    for bando in (1, 2, 3):                                     # versione vecchia, versione corrente, altra gara
+        archivio.salva_scheda(bando, "k", "m", "scheda_v3", "da_fare", errore="HTTP 503")
+    esito = esegui(archivio, GeminiFinto(json.dumps(scheda_dict())), [disciplinare])
+    assert esito.stato == "completa"
+    assert [s["stato"] for s in archivio.schede] == ["sostituita", "sostituita", "da_fare", "completa"]
+    assert [s["errore"] for s in archivio.schede[:2]] == ["HTTP 503", "HTTP 503"]      # restano nello storico

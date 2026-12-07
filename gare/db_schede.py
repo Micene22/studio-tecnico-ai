@@ -131,6 +131,14 @@ class ArchivioSchede:
              non_verificate, chiamata_id, errore, qualita),
         ).fetchone()[0]
 
+    def chiudi_tentativi_superati(self, bando_id: int, scheda_id: int) -> int:
+        """Una scheda completa chiude i tentativi falliti ('da_fare') più vecchi della stessa gara, anche quelli
+        su versioni precedenti del bando: diventano 'sostituita' e restano nello storico."""
+        return self.conn.execute(
+            "UPDATE schede_gara SET stato = 'sostituita' WHERE stato = 'da_fare' AND id < %s AND bando_id IN ("
+            " SELECT b.id FROM bandi b JOIN bandi c ON c.id_procedura = b.id_procedura WHERE c.id = %s"
+            " UNION SELECT %s)", (scheda_id, bando_id, bando_id)).rowcount
+
     def sostituisci_ridotte(self, bando_id: int, chiave: str) -> int:
         """Una scheda di qualità piena sostituisce quelle ridotte per gli stessi documenti (restano nello storico)."""
         return self.conn.execute(
