@@ -55,11 +55,12 @@ def stati(**kw):
 
 def test_cinque_reparti_due_in_arrivo_non_cliccabili():
     r = dati.stati_reparti([], None, {}, {}, [], OGGI)
-    assert [x.chiave for x in r] == ["gare", "schede", "scadenziario", "email", "contabilita"]
-    assert {x.chiave: x.scheda for x in r} == {"gare": "Riepilogo", "schede": "Risultati",
-                                               "scadenziario": "Scadenziario", "email": None, "contabilita": None}
+    assert [x.chiave for x in r] == ["gare", "schede", "scadenziario", "archivio_studio", "email", "contabilita"]
+    assert {x.chiave: x.scheda for x in r} == {"gare": "Riepilogo", "schede": "Risultati", "scadenziario": "Scadenziario",
+                                               "archivio_studio": None, "email": None, "contabilita": None}
     assert all(x.stato in dati.STATI_REPARTO for x in r)
-    assert [x.stato for x in r[3:]] == ["in_arrivo", "in_arrivo"]
+    assert [x.stato for x in r[4:]] == ["in_arrivo", "in_arrivo"]
+    assert r[3].stato == "fermo" and r[3].motivo.startswith("Archivio vuoto")      # compito 17: solo nel gioco
 
 
 def test_sistema_fermo_nessun_reparto_al_lavoro():

@@ -42,13 +42,21 @@ AGENTI: tuple[Agente, ...] = (
     Agente("relatore", "schede", "Relatore", "sintesi dei requisiti", "sintesi", "Risultati", 0, spesa=("sintesi",)),
     Agente("archivista", "scadenziario", "Archivista", "decisioni", "decisioni", "Risultati", 1),
     Agente("segretario", "scadenziario", "Segretario", "scadenze", "scadenze", "Scadenziario", 2),
+    # compito 17, blocco 3: l'Archivio dello studio (documenti, campi, scadenze), tutto in locale
+    Agente("bibliotecario", "archivio_studio", "Bibliotecario", "documenti dello studio e ricerca", "studio_indice",
+           None, 2),
+    Agente("estrattore", "archivio_studio", "Estrattore", "campi proposti dal modello locale", "studio_estrazione",
+           None, 1),
+    Agente("custode", "archivio_studio", "Custode delle scadenze", "DURC, polizze, iscrizioni", "studio_scadenze",
+           None, 0),
     Agente("lettura", "email", "Lettura", "lettura delle email", "in_arrivo", None, 3, attivo=False),
     Agente("scrittura", "email", "Scrittura", "bozze delle risposte", "in_arrivo", None, 0, attivo=False),
     Agente("invio", "email", "Invio", "invio delle email", "in_arrivo", None, 1, attivo=False),
 )
 
 # uffici in cui si entra (Contabilità resta chiusa: nessun interno)
-UFFICI = {"gare": "Gare", "schede": "Schede", "scadenziario": "Scadenziario", "email": "Email"}
+UFFICI = {"gare": "Gare", "schede": "Schede", "scadenziario": "Scadenziario",
+          "archivio_studio": "Archivio dello studio", "email": "Email"}
 
 
 def per_chiave(chiave: str) -> Agente | None:

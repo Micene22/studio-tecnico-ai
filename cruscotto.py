@@ -288,10 +288,13 @@ def mostra_home():
         vivi = {"giri": giri_, "avviso_mattina": automazione.avviso_mattina(giri_),  # come il Riepilogo
                 "giro_in_corso": p.in_corso if p.attivo else None, "ricerca_in_corso": bool(s and s.in_corso)}
     proroghe_ = scad.proroghe(gare_, decisioni_)
+    from gare.studio.riassunto import riassunto as riassunto_studio
+    studio_ = riassunto_studio(OGGI, impostazioni.carica().giorni_avviso_studio)   # compito 17: solo numeri
     reparti = dati.stati_reparti(gare_, ultima_, decisioni_, schede_, scadenze_, OGGI, coda_schede=coda,
-                                 proroghe=proroghe_, **vivi)
+                                 proroghe=proroghe_, studio=studio_, **vivi)
     stati = dati.stati_agenti(AGENTI, da, gare_, ultima_, decisioni_, schede_, scadenze_, OGGI, coda_schede=coda,
-                              proroghe=proroghe_, esiti_requisiti=dati.conta_esiti_requisiti(schede_, OGGI), **vivi)
+                              proroghe=proroghe_, esiti_requisiti=dati.conta_esiti_requisiti(schede_, OGGI),
+                              studio=studio_, **vivi)
     scelto = home.campus(reparti, stati, forza_2d=st.query_params.get("vetrina") == "2d")
     if scelto and (agente := per_chiave(scelto)):
         pannello_agente(agente, stati[scelto], apri_pagina=home.apri_scheda, chiudi=home.chiudi_pannello)

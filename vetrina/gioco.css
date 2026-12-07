@@ -445,3 +445,37 @@ p.errore { color: #ffb3a6; }
 .contenuto-zip li.manca { border-left-color: #777; opacity: .75; }
 .chip-tipo { display: inline-block; font-size: 10px; padding: 1px 5px; border-radius: 3px; background: #4a6fa5; color: #fff; margin-right: 4px; }
 .chip-firma { font-size: 10px; padding: 1px 5px; border-radius: 3px; background: #7a5a1e; color: #fff; }
+
+/* compito 17, blocco 3: Archivio dello studio */
+.carica-studio { display: grid; gap: 8px; margin-bottom: 8px; }
+.categoria-studio { border-top: 1px solid rgba(255, 255, 255, 0.1); padding: 6px 0; }
+.categoria-studio summary { cursor: pointer; }
+.voce-studio { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 5px 0 5px 10px;
+  border-left: 3px solid #4caf72; margin: 4px 0; }
+.voce-studio.scansione { border-left-color: #e0a73a; }
+.voce-studio.solo_file { border-left-color: #777; }
+.voce-studio .riga-pulsanti { flex: 0 0 auto; display: flex; gap: 4px; }
+.cerca-studio { display: flex; gap: 6px; }
+.cerca-studio input { flex: 1; background: rgba(255, 255, 255, 0.06); color: var(--chiaro); border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 8px; padding: 7px 10px; }
+.risultato-studio { display: block; width: 100%; text-align: left; margin: 6px 0; padding: 8px 10px; border-radius: 8px; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.04); color: var(--chiaro); font: inherit; }
+.risultato-studio:hover { border-color: var(--oro); }
+.risultato-studio .frase { font-size: 12.5px; color: var(--spento); }
+.risultato-studio mark, .campi-proposti mark { background: rgba(255, 207, 122, 0.35); color: inherit; border-radius: 3px; padding: 0 2px; }
+.campi-proposti td { vertical-align: top; }
+.campi-proposti tr.confermata td:first-child, .campi-proposti tr.modificata td:first-child { border-left: 3px solid #4caf72; }
+.campi-proposti tr.scartata { opacity: 0.55; }
+.campi-proposti tr.proposta td:first-child { border-left: 3px solid #e0a73a; }
+.campi-proposti .azioni { white-space: nowrap; }
+.campi-proposti .azioni button, .voce-studio button.piccolo:not(.primario) { padding: 2px 7px; border-radius: 6px; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.05); color: var(--chiaro); }
+.campi-proposti .collegamento { background: none; border: 0; color: var(--oro); cursor: pointer; padding: 0; text-decoration: underline; }
+.modifica-campo { display: flex; gap: 4px; }
+.modifica-campo input { flex: 1; min-width: 0; background: rgba(255, 255, 255, 0.06); color: var(--chiaro);
+  border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 6px; padding: 3px 6px; }
+.certificato-studio, .bilancio-studio { border-top: 1px solid rgba(255, 255, 255, 0.08); padding: 6px 0; }
+.certificato-studio input { width: 100%; background: rgba(255, 255, 255, 0.06); color: var(--chiaro);
+  border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 6px; padding: 3px 6px; }
+.tabella tr.ambra td, .tabella tr.rossa td { color: #ffd38a; }
+.tabella tr.rossa td, .tabella tr.passata td { color: #ffb4a8; }

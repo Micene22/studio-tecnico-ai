@@ -626,6 +626,10 @@ function apriAgente({ agente }) {
     apriRaccoglitore(a);
     return inquadraAgente(a.chiave);
   }
+  if (a.ufficio === "archivio_studio") {          // compito 17: i tre agenti aprono l'Archivio dello studio
+    apriArchivioStudio({ agente: a, scheda: SCHEDA_DELL_AGENTE[a.chiave] });
+    return inquadraAgente(a.chiave);
+  }
   const p = pannello(`${a.nome}`, `<p class="tenue">${esc(a.funzione)}</p>
     <div class="riga-stato"><b>${esc(NOMI_STATO[a.stato] || a.stato)}</b> · ${esc(a.motivo)}</div>
     ${a.chiave === "ricercatore" ? bloccoCercaOra() : ""}
@@ -1541,5 +1545,300 @@ function disegnaChecklist(corpo, f) {
   $(".aggiungi-voce", corpo).addEventListener("submit", (ev) => {
     ev.preventDefault();
     invia({ azione: "aggiungi", testo: ev.target.testo.value, scadenza: ev.target.scadenza.value || null });
+  });
+}
+
+// ---------------------------------------------------------------- compito 17, blocco 3: Archivio dello studio
+// Documenti, ricerca, campi proposti dal modello locale, profilo, scadenze. Tutto resta su questo computer.
+const SCHEDA_DELL_AGENTE = { bibliotecario: "documenti", estrattore: "campi", custode: "scadenze" };
+const SCHEDE_ARCHIVIO = [["documenti", "Documenti"], ["cerca", "Cerca"], ["campi", "Campi"], ["profilo", "Profilo"],
+  ["scadenze", "Scadenze"]];
+const NOMI_STATO_DOC = { indicizzato: "testo letto", scansione: "scansione: dati a mano", solo_file: "solo file" };
+const CATEGORIE_CON_CAMPI = ["visura", "cv", "albi", "certificati", "bilanci", "polizze", "durc"];
+const statoArchivioStudio = { scheda: "documenti", agente: null, documento: null, q: "", categoria: "visura" };
+
+async function apriArchivioStudio(opzioni = {}) {
+  Object.assign(statoArchivioStudio, opzioni);
+  const s = statoArchivioStudio;
+  let d;
+  try { d = await api("/api/studio"); } catch (e) { return avviso(e.message, true); }
+  const a = s.agente && stato.agenti.find((x) => x.chiave === s.agente.chiave);
+  const testa = a ? `<div class="riga-stato"><b>${esc(a.nome)}</b> · ${esc(NOMI_STATO[a.stato] || a.stato)} · ${esc(a.motivo)}</div>
+    <details class="dettaglio-agente-studio"><summary>Dettaglio dell'agente</summary>${dettaglioAgente(a)}</details>` : "";
+  const p = pannello("🗂️ Archivio dello studio", `${testa}
+    <p class="tenue piccolo">Visure, CV, certificati, polizze, DURC: restano su questo computer (cartella ${d.demo ? "demo/studio" : "dati/studio"}),
+      mai su Supabase né alle API. Il modello locale propone, tu confermi campo per campo.${d.demo ? " <b>Demo: documenti fittizi, solo lettura.</b>" : ""}</p>
+    <div class="schede-studio">${SCHEDE_ARCHIVIO.map(([k, t]) => `<button type="button" data-s="${k}" class="${k === s.scheda ? "attiva" : ""}">${t}</button>`).join("")}</div>
+    <div class="corpo-archivio-studio"></div>`);
+  p.classList.add("largo");
+  if (a) collegaPannelloAgente(p);
+  for (const b of p.querySelectorAll(".schede-studio button")) b.addEventListener("click", () => apriArchivioStudio({ scheda: b.dataset.s }));
+  const corpo = $(".corpo-archivio-studio", p);
+  ({ documenti: studioDocumenti, cerca: studioCerca, campi: studioCampi, profilo: studioProfilo, scadenze: studioScadenze })[s.scheda](corpo, d);
+}
+
+// il file si apre con il token nell'intestazione (mai nell'indirizzo): fetch, blob, nuova scheda alla pagina giusta
+async function apriFileStudio(id, pagina) {
+  const finestra = window.open("", "_blank");
+  try {
+    const r = await fetch(`/api/studio/file?id=${encodeURIComponent(id)}`, { cache: "no-store", credentials: "same-origin",
+      headers: { "X-Gestionale-Token": TOKEN } });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).errore || `Errore ${r.status}`);
+    const url = URL.createObjectURL(await r.blob());
+    const indirizzo = pagina ? `${url}#page=${Number(pagina)}` : url;
+    if (finestra) finestra.location.href = indirizzo; else window.open(indirizzo, "_blank");
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (e) {
+    finestra?.close();
+    avviso(e.message, true);
+  }
+}
+
+function studioDocumenti(corpo, d) {
+  const s = statoArchivioStudio;
+  const per = Object.fromEntries(d.categorie.map((c) => [c.chiave, d.documenti.filter((x) => x.categoria === c.chiave)]));
+  corpo.innerHTML = `${d.demo ? "" : `<div class="carica-studio">
+      <label>Categoria<select name="categoria">${d.categorie.map((c) => `<option value="${esc(c.chiave)}" ${c.chiave === s.categoria ? "selected" : ""}>${esc(c.nome)}</option>`).join("")}</select></label>
+      <label class="zona-rilascio"><input type="file" accept=".pdf,.zip,.docx,.xlsx,.p7m,.png,.jpg,.jpeg" multiple hidden>
+        <b>Trascina qui i documenti</b> oppure clicca per sceglierli<br>
+        <span class="tenue piccolo">PDF, DOCX, XLSX, P7M, ZIP; PNG e JPG solo in «Firme e loghi». Al massimo ${d.limite_file_mb} MB a file
+          (archivio: ${d.occupati_mb} MB su ${d.limite_archivio_mb}).</span></label></div>`}
+    <p class="tenue piccolo">${d.demo ? `${d.conteggi.pezzi} pezzi indicizzati: nella demo si cerca per parole.`
+      : `${d.conteggi.pezzi} pezzi indicizzati, ${d.conteggi.con_vettore} con il vettore per la ricerca per significato.`}</p>
+    ${d.categorie.map((c) => `<details class="categoria-studio" ${per[c.chiave].length ? "open" : ""}><summary><b>${esc(c.nome)}</b> · ${per[c.chiave].length}</summary>
+      ${per[c.chiave].map((x) => `<div class="voce-studio ${esc(x.stato)}"><span><b>${esc(x.nome)}</b>
+        <span class="tenue piccolo">· ${esc(NOMI_STATO_DOC[x.stato] || x.stato)}${x.pagine ? ` · ${x.pagine} pag.` : ""} · ${dataIt(x.caricato)}</span>
+        ${x.nota ? `<br><span class="attenzione piccolo">${esc(x.nota)}</span>` : ""}</span>
+        <span class="riga-pulsanti"><button type="button" class="piccolo" data-apri="${x.id}">Apri</button>
+        ${CATEGORIE_CON_CAMPI.includes(x.categoria) && x.stato === "indicizzato" ? `<button type="button" class="primario piccolo" data-campi="${x.id}">Campi</button>` : ""}</span></div>`).join("")
+        || `<p class="tenue piccolo">Nessun documento.</p>`}</details>`).join("")}`;
+  for (const b of corpo.querySelectorAll("[data-apri]")) b.addEventListener("click", () => apriFileStudio(b.dataset.apri));
+  for (const b of corpo.querySelectorAll("[data-campi]")) b.addEventListener("click", () => apriArchivioStudio({ scheda: "campi", documento: Number(b.dataset.campi) }));
+  const zona = $(".zona-rilascio", corpo);
+  if (!zona) return;
+  const scelta = $("[name=categoria]", corpo), input = $("input[type=file]", zona);
+  scelta.addEventListener("change", () => { s.categoria = scelta.value; });
+  const invia = async (lista) => {
+    if (!lista.length) return;
+    zona.classList.add("in-corso");
+    for (const file of lista) {
+      try {
+        const r = await inviaFile(`/api/studio?categoria=${encodeURIComponent(scelta.value)}&nome=${encodeURIComponent(file.name)}`, file);
+        avviso(r.messaggio);
+      } catch (e) {
+        avviso(`${file.name}: ${e.message}`, true);
+      }
+    }
+    apriArchivioStudio({ scheda: "documenti" });
+  };
+  input.addEventListener("change", () => invia([...input.files]));
+  zona.addEventListener("dragover", (ev) => { ev.preventDefault(); zona.classList.add("sopra"); });
+  zona.addEventListener("dragleave", () => zona.classList.remove("sopra"));
+  zona.addEventListener("drop", (ev) => { ev.preventDefault(); zona.classList.remove("sopra"); invia([...ev.dataTransfer.files]); });
+}
+
+function studioCerca(corpo) {
+  const s = statoArchivioStudio;
+  corpo.innerHTML = `<form class="cerca-studio"><input name="q" placeholder="es. massimale polizza, ingegnere strutturista, E.08" value="${esc(s.q)}" autocomplete="off">
+    <button class="primario">Cerca</button></form><div class="risultati-studio"></div>`;
+  const box = $(".risultati-studio", corpo);
+  const cerca = async () => {
+    if (s.q.trim().length < 2) { box.innerHTML = `<p class="tenue piccolo">Scrivi almeno due caratteri: ${stato.demo ? "nella demo si cerca per parole." : "si cerca per parole e, se LM Studio risponde, anche per significato."}</p>`; return; }
+    box.innerHTML = `<p class="tenue">Cerco…</p>`;
+    let r;
+    try { r = await api(`/api/studio/cerca?q=${encodeURIComponent(s.q)}`); } catch (e) { box.innerHTML = `<p class="attenzione">${esc(e.message)}</p>`; return; }
+    const come = { parole: "per parole", significato: "per significato", entrambi: "per parole e significato" }[r.come] || r.come;
+    box.innerHTML = `<p class="tenue piccolo">${r.risultati.length} risultati, ${esc(come)}.${r.come === "parole" && !stato.demo ? " (Ricerca per significato non disponibile: LM Studio spento o vettori mancanti.)" : ""}</p>
+      ${r.risultati.map((x) => `<button type="button" class="risultato-studio" data-id="${x.documento_id}" data-p="${x.pagina}">
+        <b>${esc(x.nome)}</b> <span class="tenue piccolo">· pagina ${x.pagina}</span><br>
+        <span class="frase">${esc(x.frase).replace(/«/g, "<mark>").replace(/»/g, "</mark>")}</span></button>`).join("") || `<p class="tenue">Nessun risultato.</p>`}`;
+    for (const b of box.querySelectorAll(".risultato-studio")) b.addEventListener("click", () => apriFileStudio(b.dataset.id, b.dataset.p));
+  };
+  $("form", corpo).addEventListener("submit", (ev) => { ev.preventDefault(); s.q = $("[name=q]", corpo).value; cerca(); });
+  cerca();
+}
+
+const formatoValore = (c, v) => {
+  if (v === null || v === undefined) return "—";
+  if (c.tipo === "importo") return `${Number(v).toLocaleString("it-IT", { minimumFractionDigits: 2 })} €`;
+  if (c.tipo === "data") return dataIt(v);
+  if (c.tipo === "percentuale") return `${Math.round(v * 10000) / 100}%`;
+  if (c.tipo === "lavori") return v.map((r) => `${r.id_opera}${r.importo != null ? `: ${Number(r.importo).toLocaleString("it-IT")} €` : ""}`).join(" · ");
+  if (Array.isArray(v)) return v.join(" · ");
+  return String(v);
+};
+const testoModificabile = (c, v) => {
+  if (v === null || v === undefined) return "";
+  if (c.tipo === "lavori") return v.map((r) => `${r.id_opera} ${r.importo ?? ""}`.trim()).join("; ");
+  if (Array.isArray(v)) return v.join("; ");
+  if (c.tipo === "percentuale") return `${Math.round(v * 10000) / 100}%`;
+  return String(v);
+};
+const daTesto = (c, t) => c.tipo === "lavori"
+  ? t.split(";").map((x) => x.trim()).filter(Boolean).map((x) => { const [id, ...resto] = x.split(/\s+/); return { id_opera: id, importo: resto.join(" ") || null }; })
+  : c.tipo === "elenco" ? t.split(";").map((x) => x.trim()).filter(Boolean) : t;
+
+async function studioCampi(corpo, d) {
+  const s = statoArchivioStudio;
+  const documenti = d.documenti.filter((x) => CATEGORIE_CON_CAMPI.includes(x.categoria) && x.stato === "indicizzato");
+  if (!documenti.length) { corpo.innerHTML = `<p class="tenue">Nessun documento con testo da leggere: carica visure, CV, certificati, polizze, DURC o bilanci.</p>`; return; }
+  if (!documenti.some((x) => x.id === s.documento)) s.documento = documenti[0].id;
+  corpo.innerHTML = `<label>Documento<select name="documento">${documenti.map((x) => `<option value="${x.id}" ${x.id === s.documento ? "selected" : ""}>${esc(x.nome)} (${esc(x.categoria)})</option>`).join("")}</select></label>
+    <div class="campi-studio"><p class="tenue">Carico…</p></div>`;
+  $("[name=documento]", corpo).addEventListener("change", (ev) => apriArchivioStudio({ scheda: "campi", documento: Number(ev.target.value) }));
+  const box = $(".campi-studio", corpo);
+  let r;
+  try { r = await api(`/api/studio/proposte?id=${s.documento}`); } catch (e) { box.innerHTML = `<p class="attenzione">${esc(e.message)}</p>`; return; }
+  disegnaCampi(box, r, d.demo);
+}
+
+function disegnaCampi(box, r, demoAttiva) {
+  const e = r.estrazione;
+  box.innerHTML = `<div class="riga-pulsanti">${demoAttiva ? `<span class="tenue piccolo">Nella demo i campi sono già proposti (risposte preparate): solo lettura.</span>`
+      : `<button type="button" class="primario estrai">${r.campi.length ? "Rileggi" : "Leggi"} con il modello locale</button>`}
+    <span class="tenue piccolo">${e ? `Ultima lettura: ${esc(e.esito)} · ${dataIt(e.creato)}${e.secondi ? ` · ${e.secondi} s` : ""}${r.modello ? ` · ${esc(r.modello)}` : ""}` : "Mai letto"}
+      ${e?.esito === "errore" ? `<br><span class="attenzione">${esc(e.errore || "")}</span>` : ""}</span></div>
+    ${r.campi.length ? `<p class="tenue piccolo">${r.da_decidere} da decidere. ✔ = citazione trovata nel documento alla pagina indicata.</p>
+    <table class="tabella campi-proposti"><tr><th>Campo</th><th>Valore</th><th>Fonte</th><th>Stato</th><th></th></tr>
+    ${r.campi.map((c, i) => `<tr class="${esc(c.stato)}" data-i="${i}"><td>${esc(c.etichetta)}</td>
+      <td>${esc(formatoValore(c, c.stato === "proposta" ? c.valore : c.deciso))}${c.problema ? `<br><span class="attenzione piccolo">${esc(c.problema)}</span>` : ""}</td>
+      <td>${c.pagina ? `<button type="button" class="collegamento" data-pagina="${c.pagina}">p. ${c.pagina}</button>` : ""} ${c.verificata ? "✔" : c.citazione ? "✖" : ""}
+        ${c.citazione ? `<br><span class="tenue piccolo">«${esc(c.citazione.slice(0, 140))}»</span>` : ""}</td>
+      <td>${esc({ proposta: "da decidere", confermata: "confermato", modificata: "modificato", scartata: "scartato" }[c.stato] || c.stato)}${c.chi ? `<br><span class="tenue piccolo">${esc(c.chi)}</span>` : ""}</td>
+      <td class="azioni">${demoAttiva ? "" : `<button type="button" class="piccolo" data-a="confermata" ${c.valore === null ? "disabled" : ""}>Conferma</button>
+        <button type="button" class="piccolo" data-a="modificata">Modifica</button><button type="button" class="piccolo" data-a="scartata">Scarta</button>`}</td></tr>`).join("")}</table>`
+      : `<p class="tenue">Nessun campo proposto: premi «Leggi con il modello locale».</p>`}`;
+  for (const b of box.querySelectorAll("[data-pagina]")) b.addEventListener("click", () => apriFileStudio(r.documento_id, b.dataset.pagina));
+  $(".estrai", box)?.addEventListener("click", async (ev) => {
+    ev.target.disabled = true;
+    ev.target.textContent = "Lettura in corso…";
+    try {
+      const nuovo = await api("/api/studio/estrai", { id: r.documento_id });
+      avviso("Campi proposti: controllali uno per uno");
+      disegnaCampi(box, nuovo, demoAttiva);
+    } catch (e) {
+      avviso(e.message, true);
+      ev.target.disabled = false;
+      ev.target.textContent = "Riprova";
+    }
+  });
+  for (const riga of box.querySelectorAll("tr[data-i]")) {
+    const c = r.campi[Number(riga.dataset.i)];
+    for (const b of riga.querySelectorAll("[data-a]")) b.addEventListener("click", async () => {
+      const corpo = { proposta_id: c.proposta_id, azione: b.dataset.a };
+      if (b.dataset.a === "modificata") {
+        const cella = riga.children[1];
+        cella.innerHTML = `<form class="modifica-campo"><input value="${esc(testoModificabile(c, c.deciso ?? c.valore))}">
+          <button class="primario piccolo">Salva</button></form>${c.tipo === "lavori" ? `<span class="tenue piccolo">ID opera e importo, separati da «;» (es. E.08 1.200.000; S.03)</span>`
+          : c.tipo === "elenco" ? `<span class="tenue piccolo">Voci separate da «;»</span>` : ""}`;
+        $("form", cella).addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          try {
+            disegnaCampi(box, await api("/api/studio/decidi", { ...corpo, valore: daTesto(c, $("input", cella).value) }), demoAttiva);
+            avviso("Campo modificato");
+          } catch (e) { avviso(e.message, true); }
+        });
+        $("input", cella).focus();
+        return;
+      }
+      try {
+        disegnaCampi(box, await api("/api/studio/decidi", corpo), demoAttiva);
+      } catch (e) { avviso(e.message, true); }
+    });
+  }
+}
+
+async function studioProfilo(corpo, d) {
+  if (d.demo) {
+    corpo.innerHTML = `<p class="tenue">Nella demo il profilo non si scrive dai documenti. Nella versione vera qui si portano nel profilo, una parte alla volta e
+      solo dai campi confermati: anagrafica dalla visura, organico contato dai CV (con il confronto), servizi dai certificati, fatturato dai bilanci.</p>`;
+    return;
+  }
+  corpo.innerHTML = `<p class="tenue">Carico…</p>`;
+  let q;
+  try { q = await api("/api/studio/profilo"); } catch (e) { corpo.innerHTML = `<p class="attenzione">${esc(e.message)}</p>`; return; }
+  disegnaProfiloStudio(corpo, q);
+}
+
+function disegnaProfiloStudio(corpo, q) {
+  const o = q.organico, ana = q.anagrafica;
+  const euro = (v) => v == null ? "—" : `${Number(v).toLocaleString("it-IT")} €`;
+  corpo.innerHTML = `${q.origine !== "file" ? `<p class="attenzione">Prima salva il profilo di ricerca in 🏢 Studio: il file del profilo non c'è ancora.</p>` : ""}
+    <p class="tenue piccolo">Solo i campi confermati o modificati. Ogni scrittura copia il profilo precedente in <code>.cruscotto/profili/</code>.</p>
+    <h3>Anagrafica</h3>${ana ? `<table class="tabella"><tr><th>Campo</th><th>Dalla visura</th><th>Nel profilo</th></tr>
+      ${Object.entries(ana.dati).map(([k, v]) => `<tr><td>${esc(k.replace(/_/g, " "))}</td><td>${esc(v)}</td><td>${esc(ana.nel_profilo?.[k] || "—")}</td></tr>`).join("")}</table>
+      <button type="button" class="primario piccolo" data-parte="anagrafica">Scrivi l'anagrafica dalla visura «${esc(ana.documento)}»</button>`
+      : `<p class="tenue piccolo">Nessuna visura con campi confermati.</p>`}
+    <h3>Organico contato dai CV</h3><p class="tenue piccolo">${esc(o.regola)} · data di riferimento ${dataIt(o.riferimento)}</p>
+    <table class="tabella"><tr><th></th><th>Contati</th><th>Nel profilo</th></tr>
+      ${o.confronto.map((r) => `<tr class="${r.uguale ? "" : "ambra"}"><td>${esc(r.voce.replace(/_/g, " "))}</td><td>${r.contati}</td><td>${r.manuali}</td></tr>`).join("")}</table>
+    ${Object.keys(o.giovani_per_professione).length ? `<p class="tenue piccolo">Giovani per professione: ${Object.entries(o.giovani_per_professione).map(([k, n]) => `${esc(k)} ${n}`).join(", ")}</p>` : ""}
+    ${o.da_controllare.length ? `<p class="attenzione piccolo">Da controllare (non contati): ${o.da_controllare.map((x) => `${esc(x.nome || "senza nome")} (${esc(x.motivo)})`).join("; ")}</p>` : ""}
+    ${o.uguale ? `<p class="ok piccolo">Il profilo ha già questi numeri.</p>` : `<button type="button" class="primario piccolo" data-parte="organico">Usa i numeri contati (abilitazioni e albi restano)</button>`}
+    <h3>Servizi dai certificati</h3>${q.certificati.map((c) => `<div class="certificato-studio" data-doc="${c.documento_id}"><b>${esc(c.documento)}</b>${c.nel_profilo ? ` <span class="tenue piccolo">· già nel profilo</span>` : ""}
+      ${c.mancano.length ? `<p class="attenzione piccolo">Mancano: ${esc(c.mancano.join(", "))}</p>` : `<table class="tabella"><tr><th>ID opera</th><th>Importo dei lavori</th></tr>
+        ${c.righe.map((r) => `<tr><td>${esc(r.id_opera)}</td><td>${c.da_ripartire ? `<input type="number" min="0" step="0.01" data-id="${esc(r.id_opera)}" placeholder="da ripartire a mano">` : euro(r.importo_lavori)}</td></tr>`).join("")}</table>
+        ${c.totale != null ? `<p class="tenue piccolo">Totale del certificato: ${euro(c.totale)}${c.da_ripartire ? " · più ID opera e un solo totale: ripartisci tu, la somma deve tornare" : ""}</p>` : ""}
+        <button type="button" class="primario piccolo" data-parte="servizi">${c.nel_profilo ? "Aggiorna nel profilo" : "Scrivi nel profilo"}</button>`}</div>`).join("") || `<p class="tenue piccolo">Nessun certificato letto.</p>`}
+    <h3>Fatturato dai bilanci</h3>${q.bilanci.map((b) => `<div class="bilancio-studio" data-doc="${b.documento_id}"><b>${b.anno}</b>: ${euro(b.importo)} <span class="tenue piccolo">· ${esc(b.documento)}
+      · nel profilo ${euro(b.nel_profilo)}</span>${b.uguale ? "" : ` ${b.nel_profilo != null ? `<label class="scelta piccolo"><input type="checkbox" class="sostituisci"> sostituisci</label>` : ""}
+      <button type="button" class="primario piccolo" data-parte="fatturato">Scrivi</button>`}</div>`).join("") || `<p class="tenue piccolo">Nessun bilancio letto.</p>`}`;
+  for (const b of corpo.querySelectorAll("[data-parte]")) b.addEventListener("click", async () => {
+    const box = b.closest("[data-doc]");
+    const corpoRichiesta = { parte: b.dataset.parte, conferma: true };
+    if (box) corpoRichiesta.documento_id = Number(box.dataset.doc);
+    const importi = box ? Object.fromEntries([...box.querySelectorAll("input[data-id]")].map((i) => [i.dataset.id, i.value])) : {};
+    if (Object.keys(importi).length) corpoRichiesta.importi = importi;
+    if (box?.querySelector(".sostituisci")?.checked) corpoRichiesta.sostituisci = true;
+    try {
+      const r = await api("/api/studio/profilo", corpoRichiesta);
+      avviso(r.messaggio);
+      disegnaProfiloStudio(corpo, r.quadro);
+    } catch (e) { avviso(e.message, true); }
+  });
+}
+
+async function studioScadenze(corpo, d) {
+  corpo.innerHTML = `<p class="tenue">Carico…</p>`;
+  let q;
+  try { q = await api("/api/studio/scadenze"); } catch (e) { corpo.innerHTML = `<p class="attenzione">${esc(e.message)}</p>`; return; }
+  disegnaScadenzeStudio(corpo, q, d);
+}
+
+function disegnaScadenzeStudio(corpo, q, d) {
+  const quando = (x) => x.giorni < 0 ? `scaduta da ${-x.giorni} gg` : x.giorni === 0 ? "oggi" : `tra ${x.giorni} gg`;
+  corpo.innerHTML = `${q.errore ? `<p class="attenzione">${esc(q.errore)}</p>` : ""}
+    <p class="tenue piccolo">Avviso entro ${q.soglia ?? "—"} giorni (si cambia in ⚙️ Impostazioni). DURC e polizze dai campi confermati; il resto a mano.</p>
+    ${(q.da_inserire || []).map((x) => `<p class="attenzione piccolo">${esc(x.documento)}: documento scansionato, inserisci la scadenza a mano.</p>`).join("")}
+    <table class="tabella"><tr><th>Data</th><th>Tipo</th><th>Cosa</th><th>Quando</th><th></th></tr>
+      ${q.scadenze.map((x) => `<tr class="${esc(x.urgenza)}"><td><i class="q ${esc(x.urgenza)}"></i>${dataIt(x.data)}</td><td>${esc(x.tipo_nome)}</td>
+        <td>${esc(x.descrizione)}${x.documento ? `<br><span class="tenue piccolo">${esc(x.documento)}</span>` : ""}</td><td>${quando(x)}</td>
+        <td>${x.manuale_id && !d.demo ? `<button type="button" class="piccolo" data-chiudi="${x.manuale_id}">Chiudi</button>` : x.origine === "documento" ? `<span class="tenue piccolo">dal documento</span>` : ""}</td></tr>`).join("")
+        || `<tr><td colspan="5" class="tenue">Nessuna scadenza.</td></tr>`}</table>
+    ${d.demo ? "" : `<form class="modulo nuova-scadenza"><h3>Aggiungi a mano</h3><div class="riga-campi">
+      <label>Tipo<select name="tipo">${Object.entries(q.tipi || {}).map(([k, t]) => `<option value="${esc(k)}" ${k === "iscrizione" ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
+      <label>Scade il<input name="data" type="date" required></label></div>
+      <label>Descrizione<input name="descrizione" maxlength="200" placeholder="es. Iscrizione white list, elenco professionisti, visura (data + 6 mesi)" required></label>
+      <label>Documento collegato (facoltativo)<select name="documento_id"><option value="">—</option>
+        ${d.documenti.map((x) => `<option value="${x.id}">${esc(x.nome)}</option>`).join("")}</select></label>
+      <button class="primario">Aggiungi</button></form>`}
+    ${(q.chiuse || []).length ? `<details><summary class="tenue piccolo">Chiuse (${q.chiuse.length})</summary><ul class="piccolo">${q.chiuse.map((x) =>
+      `<li>${dataIt(x.data)} · ${esc(x.descrizione)} · chiusa il ${dataIt(x.chiusa)} da ${esc(x.chiusa_da)}${x.nota ? ` (${esc(x.nota)})` : ""}</li>`).join("")}</ul></details>` : ""}`;
+  for (const b of corpo.querySelectorAll("[data-chiudi]")) b.addEventListener("click", async () => {
+    try {
+      const r = await api("/api/studio/scadenze", { azione: "chiudi", id: Number(b.dataset.chiudi), nota: "rinnovata" });
+      avviso(r.messaggio);
+      disegnaScadenzeStudio(corpo, r, d);
+    } catch (e) { avviso(e.message, true); }
+  });
+  $(".nuova-scadenza", corpo)?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    try {
+      const r = await api("/api/studio/scadenze", { azione: "aggiungi", tipo: f.tipo.value, data: f.data.value,
+        descrizione: f.descrizione.value, documento_id: f.documento_id.value || null });
+      avviso(r.messaggio);
+      disegnaScadenzeStudio(corpo, r, d);
+    } catch (e) { avviso(e.message, true); }
   });
 }

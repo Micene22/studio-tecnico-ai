@@ -34,7 +34,11 @@ def test_configurazione_degli_agenti_valida():
         assert a.ufficio in UFFICI and a.ufficio != "contabilita"          # Contabilità chiusa: nessun agente
         assert a.pagina is None or a.pagina in home.SCHEDE[1:]              # ogni pagina esiste
         assert 0 <= a.personaggio < len(catalogo["personaggi"]["file"])
-        assert (a.pagina is None) == (not a.attivo) == (a.regola == "in_arrivo")
+        # compito 17: gli agenti dell'Archivio dello studio vivono solo nel gioco (nessuna pagina della vista classica)
+        if a.ufficio == "archivio_studio":
+            assert a.attivo and a.pagina is None and a.regola.startswith("studio_")
+        else:
+            assert (a.pagina is None) == (not a.attivo) == (a.regola == "in_arrivo")
     assert {a.ufficio for a in AGENTI} == set(UFFICI)                       # ogni ufficio ha i suoi agenti
     assert [a.nome for a in AGENTI if a.ufficio == "email"] == ["Lettura", "Scrittura", "Invio"]
     assert {a.chiave for a in AGENTI if a.spesa} == {"lettore", "relatore"}
@@ -255,4 +259,7 @@ def test_ogni_agente_attivo_ha_il_pannello_nella_home(database_finto, chiave):
     app.run()
     assert not app.exception
     agente: Agente = per_chiave(chiave)
+    if agente.pagina is None:                    # Archivio dello studio: il pannello c'è, il pulsante no (solo nel gioco)
+        assert not [b for b in app.button if b.key == f"apri_{chiave}"]
+        return
     assert app.button(key=f"apri_{chiave}").label == f"Apri «{agente.pagina}»"

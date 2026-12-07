@@ -243,6 +243,8 @@ def main():
             copiati = copia_documenti(dati)
             print(f"Documenti delle gare demo in {DOCUMENTI_DEMO}: "
                   + (", ".join(f"{k} ({v} nuovi)" for k, v in copiati.items()) or "nessuno in dati/documenti"))
+            from gare.studio.demo_studio import prepara as prepara_studio
+            print(prepara_studio())                     # compito 17: documenti FITTIZI dell'archivio dello studio
             print("Avvio della demo: Avvia_demo.bat (oppure MODALITA_DEMO=1 e il cruscotto).")
 
 

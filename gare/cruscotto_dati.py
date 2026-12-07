@@ -481,7 +481,7 @@ NOMI_STATI = {"lavoro": "al lavoro", "attesa": "in attesa", "errore": "errore", 
 @dataclass
 class Reparto:
     """Un edificio del campus: stato vero dal database e dai log, 1-2 numeri sull'etichetta, dettaglio al passaggio."""
-    chiave: str                 # 'gare' | 'schede' | 'scadenziario' | 'email' | 'contabilita'
+    chiave: str                 # 'gare' | 'schede' | 'scadenziario' | 'archivio_studio' | 'email' | 'contabilita'
     nome: str
     stato: str                  # uno di STATI_REPARTO
     etichette: list[str] = field(default_factory=list)
@@ -516,7 +516,8 @@ def _passo_fallito(giri: dict, passo: str) -> str | None:
 def stati_reparti(gare: list[Gara], ultima: UltimaRicerca | None, decisioni: dict, schede: dict, scadenze: list,
                   oggi: date, *, coda_schede: int = 0, ricerca_in_corso: bool = False,
                   giro_in_corso: str | None = None, giri: dict | None = None,
-                  avviso_mattina: str | None = None, proroghe: list | None = None) -> list[Reparto]:
+                  avviso_mattina: str | None = None, proroghe: list | None = None,
+                  studio: dict | None = None) -> list[Reparto]:
     """Stato di ogni reparto, con la stessa logica del Riepilogo. Nessun movimento finto: 'lavoro' solo con un
     giro o una ricerca davvero in corso.
 
@@ -586,10 +587,44 @@ def stati_reparti(gare: list[Gara], ultima: UltimaRicerca | None, decisioni: dic
         stato, motivo = "fermo", "Nessuna scadenza vicina"
     reparti.append(Reparto("scadenziario", "Scadenziario", stato, etichette, dettaglio, "Scadenziario", motivo))
 
+    reparti.append(reparto_archivio_studio(studio))
+
     # ---- reparti in arrivo: grigi, non cliccabili
     for chiave, nome in (("email", "Email"), ("contabilita", "Contabilità")):
         reparti.append(Reparto(chiave, nome, "in_arrivo", ["in arrivo"], [], None, "Reparto non ancora attivo"))
     return reparti
+
+
+def reparto_archivio_studio(studio: dict | None) -> Reparto:
+    """Compito 17, blocco 3: l'archivio dello studio (documenti, campi da decidere, scadenze). Solo numeri."""
+    from gare.studio.riassunto import vuoto
+
+    s = studio or vuoto()
+    nome = "Archivio dello studio"
+    if s["errore"]:
+        return Reparto("archivio_studio", nome, "errore", ["non leggibile"], [s["errore"]], None,
+                       "L'indice dei documenti dello studio non si legge")
+    etichette = [_plurale(s["documenti"], "documento", "documenti")]
+    if s["avvisi"]:
+        etichette.append(_plurale(s["avvisi"], "scadenza", "scadenze"))
+    elif s["da_decidere"]:
+        etichette.append(f"{s['da_decidere']} da decidere")
+    dettaglio = [f"Documenti: {s['documenti']} ({s['indicizzati']} con testo, {s['scansioni']} scansioni)",
+                 f"Campi da decidere: {s['da_decidere']} · documenti da estrarre: {s['da_estrarre']}",
+                 f"Scadenze entro la soglia: {s['avvisi']}" + (f" · da inserire a mano: {s['da_inserire']}"
+                                                                if s["da_inserire"] else "")]
+    if not s["documenti"]:
+        stato, motivo = "fermo", "Archivio vuoto: carica visura, CV, certificati, polizze, DURC"
+    elif s["rosse"]:
+        stato, motivo = "attesa", _plurale(s["rosse"], "documento scaduto o in scadenza", "documenti scaduti o in scadenza") \
+            + " entro 7 giorni"
+    elif s["avvisi"] or s["da_inserire"]:
+        stato, motivo = "attesa", "Scadenze dello studio da controllare"
+    elif s["da_decidere"] or s["da_estrarre"]:
+        stato, motivo = "attesa", "Campi proposti dal modello locale da confermare"
+    else:
+        stato, motivo = "fermo", "Archivio in ordine"
+    return Reparto("archivio_studio", nome, stato, etichette, dettaglio, None, motivo)   # solo nel gioco
 
 
 def leggi_coda_schede(conn) -> int:
@@ -675,7 +710,8 @@ def conta_esiti_requisiti(schede: dict, oggi: date, profilo: Path | None = None)
 def stati_agenti(agenti, dati: DatiAgenti, gare: list[Gara], ultima: UltimaRicerca | None, decisioni: dict,
                  schede: dict, scadenze: list, oggi: date, *, coda_schede: int = 0, ricerca_in_corso: bool = False,
                  giro_in_corso: str | None = None, giri: dict | None = None, avviso_mattina: str | None = None,
-                 proroghe: list | None = None, esiti_requisiti: tuple[dict, list] | None = None) -> dict[str, StatoAgente]:
+                 proroghe: list | None = None, esiti_requisiti: tuple[dict, list] | None = None,
+                 studio: dict | None = None) -> dict[str, StatoAgente]:
     """Stato di ogni agente dai dati veri, con la stessa logica dei reparti (stati_reparti). Nessun movimento finto:
     "lavoro" solo con una ricerca o un giro davvero in corso. Priorità: errore > lavoro > attesa > fermo."""
     from gare import decisioni as dec
@@ -825,14 +861,82 @@ def stati_agenti(agenti, dati: DatiAgenti, gare: list[Gara], ultima: UltimaRicer
                            NOMI_RACCOLTA.get(u["stato"], "") if u else "", errori,
                            modello="nessun modello: solo pagine pubbliche (robots.txt rispettato, niente login)")
 
-    regole = {"ricerca": r_ricerca, "triage": r_triage, "scheda": r_scheda, "requisiti": r_requisiti,
+    # ---- compito 17, blocco 3: i tre agenti dell'Archivio dello studio (solo numeri, mai il testo dei documenti)
+    from gare import demo as _demo
+    from gare.studio.riassunto import vuoto
+    st = studio or vuoto()
+    in_demo = _demo.attiva()      # nella demo niente LM Studio: stati e modelli dai dati fittizi
+
+    def _non_leggibile(a):
+        return StatoAgente(a.chiave, "errore", st["errore"], "Indice dei documenti non leggibile")
+
+    def r_studio_indice(a):
+        if st["errore"]:
+            return _non_leggibile(a)
+        senza = st["pezzi"] - st["con_vettore"]
+        if st["scansioni"]:
+            s, m = "attesa", f"{_plurale(st['scansioni'], 'documento scansionato', 'documenti scansionati')}: dati da inserire a mano"
+        elif in_demo and st["documenti"]:
+            s, m = "fermo", f"Pronto: {_plurale(st['documenti'], 'documento fittizio', 'documenti fittizi')}, ricerca per parole"
+        elif senza and st["documenti"]:
+            s, m = "attesa", f"{senza} pezzi senza vettore: la ricerca per significato li aggiunge quando LM Studio risponde"
+        elif st["documenti"]:
+            s, m = "fermo", "Tutti i documenti indicizzati"
+        else:
+            s, m = "fermo", "Nessun documento caricato"
+        lavoro = (f"Ultimo caricato: {st['ultimo_documento']} · {_plurale(st['documenti'], 'documento', 'documenti')}, "
+                  f"{st['pezzi']} pezzi, {st['con_vettore']} con vettore") if st["documenti"] else "Nessun documento"
+        quando = datetime.fromisoformat(st["ultimo_caricamento"]) if st["ultimo_caricamento"] else None
+        return StatoAgente(a.chiave, s, m, lavoro, quando, "indicizzato" if st["documenti"] else "",
+                           modello="demo: ricerca per parole (FTS5), nessun modello" if in_demo
+                           else "nomic-embed-text (locale, LM Studio) per il significato · parole sempre (FTS5)")
+
+    def r_studio_estrazione(a):
+        if st["errore"]:
+            return _non_leggibile(a)
+        u = st["ultima_estrazione"]
+        if u and u["esito"] == "errore":
+            s, m = "attesa", "Ultima estrazione non riuscita: LM Studio spento o modello non caricato"
+        elif st["da_decidere"]:
+            s, m = "attesa", f"{st['da_decidere']} campi proposti da confermare, modificare o scartare"
+        elif st["da_estrarre"]:
+            s, m = "attesa", f"{_plurale(st['da_estrarre'], 'documento', 'documenti')} ancora da leggere"
+        else:
+            s, m = "fermo", "Nessun campo da decidere"
+        lavoro = (f"{u['documento']}: {u['esito']}" + (f" in {u['secondi']} s" if u.get("secondi") else "")
+                  + f" · {st['estratti']} documenti letti") if u else "Nessuna estrazione"
+        quando = datetime.fromisoformat(u["quando"]) if u else None
+        return StatoAgente(a.chiave, s, m, lavoro, quando, u["esito"] if u else "", list(st["errori_estrazione"]),
+                           modello="demo: risposte preparate, nessun modello" if in_demo
+                           else f"{st['modello_estrazione'] or 'qwen/qwen3-4b-2507'} (locale, LM Studio): mai le API")
+
+    def r_studio_scadenze(a):
+        if st["errore"]:
+            return _non_leggibile(a)
+        if st["rosse"]:
+            s, m = "attesa", _plurale(st["rosse"], "scadenza", "scadenze") + " passate o entro 7 giorni"
+        elif st["avvisi"]:
+            s, m = "attesa", _plurale(st["avvisi"], "scadenza", "scadenze") + f" entro {st['soglia']} giorni"
+        elif st["da_inserire"]:
+            s, m = "attesa", f"{_plurale(st['da_inserire'], 'scansione', 'scansioni')} senza la data di scadenza"
+        else:
+            s, m = "fermo", "Nessuna scadenza vicina"
+        p = st["prossima"]
+        lavoro = (f"{_plurale(st['scadenze'], 'scadenza seguita', 'scadenze seguite')}"
+                  + (f", prossima: {p['tipo_nome']} il {date.fromisoformat(p['data']):%d/%m/%Y}" if p else ""))
+        return StatoAgente(a.chiave, s, m, lavoro, None, "",
+                           modello="nessun modello: date dai campi confermati e da quelle inserite a mano")
+
+    regole = {"ricerca": r_ricerca, "studio_indice": r_studio_indice, "studio_estrazione": r_studio_estrazione,
+              "studio_scadenze": r_studio_scadenze, "triage": r_triage, "scheda": r_scheda, "requisiti": r_requisiti,
               "raccolta": r_raccolta,
               "sintesi": r_sintesi, "decisioni": r_decisioni, "scadenze": r_scadenze,
               "in_arrivo": lambda a: StatoAgente(a.chiave, "in_arrivo", "Funzione non ancora attiva")}
     return {a.chiave: regole[a.regola](a) for a in agenti}
 
 
-REGOLE_AGENTI = ("ricerca", "triage", "raccolta", "scheda", "requisiti", "sintesi", "decisioni", "scadenze", "in_arrivo")
+REGOLE_AGENTI = ("ricerca", "triage", "raccolta", "scheda", "requisiti", "sintesi", "decisioni", "scadenze", "in_arrivo",
+                 "studio_indice", "studio_estrazione", "studio_scadenze")
 NOMI_RACCOLTA = {"scaricati": "documenti scaricati", "da_controllare": "documenti da controllare",
                  "da_caricare_a_mano": "documenti da caricare a mano", "errore": "errore, si riprova"}
 

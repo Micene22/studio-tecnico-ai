@@ -211,14 +211,21 @@ def dettaglio_agente(s) -> dict:
                                                      for k, v in s.spesa.items()}}
 
 
+def riassunto_studio(giorno: date) -> dict:
+    from gare.studio.riassunto import riassunto
+
+    return riassunto(giorno, imp_mod.carica().giorni_avviso_studio)
+
+
 def stato(_request=None, _corpo=None) -> dict:
     d = _leggi_tutto()
     vivi = _vivi()
+    studio = riassunto_studio(d["oggi"])                          # compito 17: Archivio dello studio, solo numeri
     reparti = dati.stati_reparti(d["gare"], d["ultima"], d["decisioni"], d["schede"], d["scadenze"], d["oggi"],
-                                 coda_schede=d["coda"], proroghe=d["proroghe"], **vivi)
+                                 coda_schede=d["coda"], proroghe=d["proroghe"], studio=studio, **vivi)
     stati = dati.stati_agenti(AGENTI, d["agenti"], d["gare"], d["ultima"], d["decisioni"], d["schede"], d["scadenze"],
                               d["oggi"], coda_schede=d["coda"], proroghe=d["proroghe"],
-                              esiti_requisiti=dati.conta_esiti_requisiti(d["schede"], d["oggi"]), **vivi)
+                              esiti_requisiti=dati.conta_esiti_requisiti(d["schede"], d["oggi"]), studio=studio, **vivi)
     profilo, _ = dati.carica_profilo()
     return {
         "oggi": d["oggi"].isoformat(), "demo": demo.attiva(), "studio": profilo.nome,
@@ -1728,9 +1735,9 @@ def api_studio_scadenze_dati(request: Request, corpo: dict) -> dict:
     documento_id?} oppure {azione: chiudi, id, nota?}: la scadenza chiusa resta, con chi e quando."""
     from gare.studio.scadenze import ScadenzaNonValida
 
-    oggi = date.today()
+    giorno = oggi()                                               # nella demo la data fissa dei dati
     if request.method != "POST":
-        return scadenze_studio(oggi)
+        return scadenze_studio(giorno)
     if demo.attiva():
         raise RichiestaNonValida("Nella demo le scadenze dello studio non si modificano", 403)
     sc = _scadenziario_studio()
@@ -1748,7 +1755,7 @@ def api_studio_scadenze_dati(request: Request, corpo: dict) -> dict:
             raise RichiestaNonValida("azione: 'aggiungi' o 'chiudi'")
     except ScadenzaNonValida as e:
         raise RichiestaNonValida(str(e)) from e
-    return sc.quadro(oggi, imp_mod.carica().giorni_avviso_studio) | {"messaggio": messaggio}
+    return sc.quadro(giorno, imp_mod.carica().giorni_avviso_studio) | {"messaggio": messaggio}
 
 
 api_studio = protetta(api_studio_dati, corpo_file=60 * 2**20)

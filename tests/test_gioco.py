@@ -545,7 +545,7 @@ def test_cantiere_quattro_lotti_senza_sovrapposizioni():
     import math
     c = _costanti_luoghi()
     lotti, lato = c["lotti"], c["lato"] * c["scala"]
-    assert len(lotti) == 4 and len(c["edifici"]) == 5 and len(c["fissi"]) == 4
+    assert len(lotti) == 4 and len(c["edifici"]) == 6 and len(c["fissi"]) == 4
     for i, (x, z) in enumerate(lotti):
         # dentro l'anello stradale (bordo interno della strada) e lontano da edifici, Podio, Bacheca, Calendario
         assert abs(x) + lato / 2 <= c["strada"] and abs(z) + lato / 2 <= c["strada"], (x, z)

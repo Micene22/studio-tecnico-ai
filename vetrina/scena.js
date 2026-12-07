@@ -45,6 +45,7 @@ const DISPOSIZIONE = {
   scadenziario: { pos: daSchermo(7.6, 1.8), forma: "orologio" },
   email: { pos: daSchermo(-10.8, -6.8), forma: "posta" },
   contabilita: { pos: daSchermo(10.8, -6.8), forma: "banca" },
+  archivio_studio: { pos: daSchermo(12.6, -1.4), forma: "schedario" },   // compito 17: documenti dello studio
 };
 
 // ---------------------------------------------------------------- utilità geometriche
@@ -148,6 +149,21 @@ function edificioInCodice(forma, grigio) {
     g.add(posa(cilindro(0.04, 0.04, 0.6, P.grigioScuro, 6), 1.2, 0.3, d / 2 + 0.9));
     vetri = finestre(w, h, d, { piani: 2, daY: 0.9, passoY: 1.0, colonne: () => 3 });
     cima = h + 1.6;
+  } else if (forma === "schedario") { // Archivio dello studio (compito 17): basso, con i cassetti sulla facciata
+    [w, h, d] = [5.0, 2.6, 3.4];
+    g.add(posa(scatola(w + 0.5, 0.45, d + 0.5, grigio ? P.grigio : P.muroB), 0, 0.22, 0));
+    g.add(posa(scatola(w, h, d, muro), 0, h / 2 + 0.4, 0));
+    g.add(posa(scatola(w + 0.4, 0.35, d + 0.4, tetto), 0, h + 0.57, 0));
+    // la cassettiera sul fronte: tre colonne di cassetti con le maniglie
+    for (let c = 0; c < 3; c++) {
+      for (let k = 0; k < 3; k++) {
+        const x = -1.45 + c * 1.45, y = 0.85 + k * 0.62;
+        g.add(posa(scatola(1.2, 0.5, 0.12, grigio ? P.grigioScuro : P.legno), x, y, d / 2 + 0.06));
+        g.add(posa(scatola(0.34, 0.07, 0.06, P.tetto, { ombra: false }), x, y + 0.05, d / 2 + 0.15));
+      }
+    }
+    vetri = finestre(w, h, d, { piani: 1, daY: 2.62, passoY: 1.0, colonne: (l) => Math.max(2, Math.round(l / 1.4)) });
+    cima = h + 1.4;
   } else {                            // Contabilità (in arrivo)
     [w, h, d] = [4.2, 3.2, 3.4];
     g.add(posa(scatola(w + 0.4, 0.4, d + 0.4, P.grigio), 0, 0.2, 0));
