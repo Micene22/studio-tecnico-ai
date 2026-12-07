@@ -15,3 +15,6 @@ vetrina/_scaricati/
 
 # copie dei documenti pubblici delle gare della demo (carica_demo, compito 17): pesano decine di MB
 /demo/documenti/
+
+# archivio dello studio della demo: documenti fittizi generati da carica_demo (compito 17, blocco 3)
+/demo/studio/

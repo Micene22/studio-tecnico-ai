@@ -83,7 +83,9 @@ def test_senza_token_giusto_401(client, token):
                                  ("POST", "/api/documenti/fine"), ("GET", "/api/da_associare"), ("POST", "/api/da_associare"),
                                  ("GET", "/api/profilo"), ("POST", "/api/profilo"),
                                  ("GET", "/api/checklist?id=a"), ("POST", "/api/checklist"),
-                                 ("GET", "/api/fascicolo/zip?id=a")]:
+                                 ("GET", "/api/fascicolo/zip?id=a"),
+                                 ("GET", "/api/studio"), ("POST", "/api/studio?categoria=altro&nome=x.pdf"),
+                                 ("GET", "/api/studio/cerca?q=prova"), ("GET", "/api/studio/file?id=1")]:
             r = client.request(metodo, percorso, json={} if metodo == "POST" else None)
             assert r.status_code == 401, (metodo, percorso)
             assert "reparti" not in r.text
@@ -96,6 +98,7 @@ def test_host_non_locale_403(client, host):
     """Contro il DNS rebinding: anche col token giusto, un Host diverso da localhost è rifiutato."""
     assert client.get("/api/stato", headers={"host": host}).status_code == 403
     assert client.get("/gioco", headers={"host": host}).status_code == 403
+    assert client.get("/api/studio/file?id=1", headers={"host": host}).status_code == 403
 
 
 @pytest.mark.parametrize("host", ["localhost:8502", "127.0.0.1:8501", "[::1]:8502"])
@@ -108,6 +111,7 @@ def test_host_locali_ammessi(client, host):
 def test_origine_di_altri_siti_403(client, origine):
     assert client.get("/api/stato", headers={"origin": origine}).status_code == 403
     assert client.post("/api/decisione", headers={"origin": origine}, json={}).status_code == 403
+    assert client.get("/api/studio/file?id=1", headers={"origin": origine}).status_code == 403
 
 
 def test_origine_locale_ammessa(client):

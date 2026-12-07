@@ -1515,3 +1515,97 @@ api_documenti_fine = protetta(api_documenti_fine_dati)
 api_da_associare = protetta(api_da_associare_dati)
 api_profilo = protetta(api_profilo_dati, massimo_json=512 * 1024)
 api_checklist = protetta(api_checklist_dati)
+
+
+# ---------------------------------------------------------------- compito 17, blocco 3: archivio dello studio
+
+def _archivio_studio():
+    from gare.studio.archivio import ArchivioStudio, Embedder
+
+    return ArchivioStudio(embedder=None if demo.attiva() else Embedder())
+
+
+def elenco_studio(archivio) -> dict:
+    from gare.studio.archivio import CATEGORIE, LIMITE_ARCHIVIO, LIMITE_FILE
+
+    documenti = [{"id": r["id"], "categoria": r["categoria"], "nome": r["nome"], "tipo": r["tipo"], "byte": r["byte"],
+                  "pagine": r["pagine"], "stato": r["stato"], "nota": r["nota"], "caricato": r["caricato"]}
+                 for r in archivio.indice.documenti()]
+    per_categoria = {c: sum(d["categoria"] == c for d in documenti) for c in CATEGORIE}
+    return {"categorie": [{"chiave": c, "nome": n, "documenti": per_categoria[c]} for c, n in CATEGORIE.items()],
+            "documenti": documenti, "conteggi": archivio.indice.conteggi(), "demo": demo.attiva(),
+            "limite_file_mb": LIMITE_FILE // 2**20, "limite_archivio_mb": LIMITE_ARCHIVIO // 2**20,
+            "occupati_mb": round(sum(d["byte"] for d in documenti) / 2**20, 1)}
+
+
+def api_studio_dati(request: Request, corpo) -> dict:
+    """GET: categorie e documenti dell'archivio dello studio (mai il testo). POST ?categoria=&nome= con il file grezzo:
+    stessi controlli dei documenti di gara; PNG/JPG solo in «Firme e loghi». Tutto resta su questo PC."""
+    from gare.raccoglitore.file_sicuri import FileRifiutato
+
+    archivio = _archivio_studio()
+    if request.method != "POST":
+        return elenco_studio(archivio)
+    if demo.attiva():
+        raise RichiestaNonValida("Nella demo il caricamento dei documenti dello studio è spento", 403)
+    if not corpo:
+        raise RichiestaNonValida("File vuoto")
+    categoria = str(request.query_params.get("categoria") or "")
+    nome = str(request.query_params.get("nome") or "documento")[:200]
+    try:
+        esito = archivio.carica(categoria, corpo, nome)
+    except FileRifiutato as e:
+        raise RichiestaNonValida(f"File rifiutato: {e}") from e
+    parti = [f"{len(esito.salvati)} {'documento salvato' if len(esito.salvati) == 1 else 'documenti salvati'}"]
+    if esito.gia_presenti:
+        parti.append(f"già presenti: {'; '.join(esito.gia_presenti)[:200]}")
+    if esito.scartati:
+        parti.append(f"saltati: {'; '.join(esito.scartati)[:200]}")
+    if any(s["stato"] == "scansione" for s in esito.salvati):
+        parti.append("scansione senza testo: i dati si inseriscono a mano")
+    return elenco_studio(archivio) | {"esito": {"salvati": esito.salvati, "gia_presenti": esito.gia_presenti,
+                                                "scartati": esito.scartati, "avvisi": esito.avvisi},
+                                      "messaggio": f"{nome}: " + " · ".join(parti + esito.avvisi)}
+
+
+def api_studio_cerca_dati(request: Request, _corpo) -> dict:
+    """GET ?q=: ricerca nell'archivio dello studio. Parole (FTS5) sempre, significato se LM Studio risponde."""
+    domanda = " ".join(str(request.query_params.get("q") or "").split())[:200]
+    if len(domanda) < 2:
+        raise RichiestaNonValida("Scrivi almeno due caratteri")
+    risultati, come = _archivio_studio().cerca(domanda)
+    return {"domanda": domanda, "come": come,
+            "risultati": [{"documento_id": r.documento_id, "nome": r.nome, "categoria": r.categoria,
+                           "pagina": r.pagina, "frase": r.frase, "come": r.come} for r in risultati]}
+
+
+TIPI_MIME = {"pdf": "application/pdf", "png": "image/png", "jpg": "image/jpeg", "p7m": "application/pkcs7-mime",
+             "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+             "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
+
+
+def api_studio_file_dati(request: Request, _corpo=None) -> Response:
+    """GET ?id=: il file (PDF e immagini da vedere nel browser, gli altri da scaricare)."""
+    from urllib.parse import quote
+
+    from gare.raccoglitore.file_sicuri import FileRifiutato
+
+    try:
+        doc_id = int(request.query_params.get("id", ""))
+    except ValueError as e:
+        raise RichiestaNonValida("Documento non valido") from e
+    archivio = _archivio_studio()
+    try:
+        percorso = archivio.percorso(doc_id)
+    except FileRifiutato as e:
+        raise RichiestaNonValida(str(e), 404) from e
+    tipo = archivio.indice.documento(doc_id)["tipo"]
+    modo = "inline" if tipo in ("pdf", "png", "jpg") else "attachment"
+    return Response(percorso.read_bytes(), media_type=TIPI_MIME.get(tipo, "application/octet-stream"),
+                    headers={"Content-Disposition": f"{modo}; filename*=UTF-8''{quote(percorso.name)}",
+                             "X-Content-Type-Options": "nosniff"})
+
+
+api_studio = protetta(api_studio_dati, corpo_file=60 * 2**20)
+api_studio_cerca = protetta(api_studio_cerca_dati)
+api_studio_file = protetta(api_studio_file_dati)

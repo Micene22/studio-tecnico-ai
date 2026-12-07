@@ -53,6 +53,9 @@ app = st.App(
         Route("/api/documenti", api.api_documenti, methods=["GET", "POST"]),
         Route("/api/documenti/fine", api.api_documenti_fine, methods=["POST"]),
         Route("/api/da_associare", api.api_da_associare, methods=["GET", "POST"]),
+        Route("/api/studio", api.api_studio, methods=["GET", "POST"]),
+        Route("/api/studio/cerca", api.api_studio_cerca),
+        Route("/api/studio/file", api.api_studio_file),
         Mount("/gioco", FileVetrina(directory=CARTELLA / "vetrina", html=False), name="gioco"),
     ],
 )
