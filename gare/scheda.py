@@ -28,10 +28,11 @@ from gare.router_llm import Compito, Dove, RiservatoSenzaLocale, scegli
 from gare.scheda_gara import SchedaGara, schema_json, tutte_le_fonti
 
 CARTELLA_PROGETTO = Path(__file__).parent.parent
-VERSIONE_PROMPT = "scheda_v3"  # v3 = v2 + tutte le figure professionali, una per voce (attiva dal 01/12/2026)
+VERSIONE_PROMPT = "scheda_v4"  # v4 = v3 + adempimenti: PassOE, contributo ANAC, firma digitale (compito 17)
 # Versioni del prompt con lo stesso schema (requisiti per lotto): le accettano requisiti e cruscotto.
-# scheda_v3 (attiva): elenca TUTTE le figure professionali, una per voce (es. il geologo di 795324); le v2 restano valide.
-VERSIONI_CON_LOTTI = ("scheda_v2", "scheda_v3")
+# scheda_v3: elenca TUTTE le figure professionali, una per voce (es. il geologo di 795324); le v2 restano valide.
+# scheda_v4 (attiva): aggiunge «adempimenti» (facoltativo nello schema: le v2 e v3 restano valide e non si rifanno da sole).
+VERSIONI_CON_LOTTI = ("scheda_v2", "scheda_v3", "scheda_v4")
 COMPITO = Compito.SCHEDA_DISCIPLINARE
 
 

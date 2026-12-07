@@ -15,8 +15,8 @@ from pathlib import Path
 
 from gare.percorsi import CARTELLA_PROGETTO
 from gare.raccoglitore import disciplinare as disc
-from gare.raccoglitore.file_sicuri import (ESTENSIONI, Cartella, FileRifiutato, LimitiZip, nome_sicuro, tipo_dal_contenuto,
-                                           tipo_file, voci_zip)
+from gare.raccoglitore.file_sicuri import (ESTENSIONI, NOTA_P7M, Cartella, FileRifiutato, LimitiZip, espandi, nome_sicuro,
+                                           tipo_dal_contenuto)
 from gare.raccoglitore.raccolta import EsitoRaccolta, prima_pagina_pdf
 
 LIMITE_FILE = 60 * 2**20
@@ -32,37 +32,47 @@ def _byte_cartella(cartella: Cartella) -> int:
 
 def salva_file(cartella: Cartella, dati: bytes, nome: str, limiti_zip: LimitiZip = LimitiZip(),
                scarti: list[str] | None = None) -> list[str]:
-    """Un PDF, DOCX, XLSX o uno ZIP (dentro: PDF, DOCX e XLSX) nella cartella della gara. Restituisce i nomi salvati
-    (anche già presenti). scarti: dove annotare i documenti con macro saltati dentro uno ZIP."""
+    """Un PDF, DOCX, XLSX, P7M (originale più documento estratto) o uno ZIP (dentro gli stessi tipi) nella cartella
+    della gara. Restituisce i nomi salvati (anche già presenti). scarti: dove annotare le voci saltate dentro uno ZIP."""
     nome = nome_sicuro(nome)
     if len(dati) > LIMITE_FILE:
         raise FileRifiutato(f"{nome}: {len(dati) // 2**20} MB, oltre il limite di {LIMITE_FILE // 2**20} MB a file")
+    tipo = tipo_dal_contenuto(dati)
     try:
-        tipo = tipo_file(dati, limiti_zip)
+        voci = espandi(dati, nome, limiti_zip, scarti)
     except FileRifiutato as e:
         raise FileRifiutato(f"{nome}: {e}") from e
-    if tipo in ESTENSIONI:
-        voci = [(nome, dati)]
-    elif tipo == "zip":
-        voci = list(voci_zip(dati, limiti_zip, scarti=scarti))
-        if not voci:
-            raise FileRifiutato(f"{nome}: archivio senza PDF, DOCX o XLSX")
-    else:
-        raise FileRifiutato(f"{nome}: non è un PDF, uno ZIP, un DOCX o un XLSX (si riconosce dal contenuto, non dal nome)")
-    nuovi = sum(len(c) for _, c in voci)
+    if not voci and tipo == "zip":
+        raise FileRifiutato(f"{nome}: archivio senza PDF, DOCX, XLSX o P7M")
+    if not voci:
+        raise FileRifiutato(f"{nome}: non è un PDF, uno ZIP, un DOCX, un XLSX né un P7M (si riconosce dal contenuto, "
+                            "non dal nome)")
+    nuovi = sum(len(c) for _, c, _ in voci)
     if _byte_cartella(cartella) + nuovi > LIMITE_GARA:
         raise FileRifiutato(f"{nome}: la gara supererebbe {LIMITE_GARA // 2**20} MB di documenti")
-    return [cartella.salva(c, n, f"caricato a mano: {nome}" if tipo != "zip" else f"caricato a mano: {nome} → {n}").nome
-            for n, c in voci]
+    salvati = []
+    for n, c, nota in voci:
+        dove = f"caricato a mano: {nome}" if n == nome else f"caricato a mano: {nome} → {n}"
+        salvati.append(cartella.salva(c, n, f"{dove} ({nota})" if nota else dove).nome)
+    return salvati
 
 
 def file_della_cartella(cartella: Cartella, precedenti: list[dict] | None = None) -> list[dict]:
-    """Tutti i documenti della cartella (PDF, DOCX, XLSX), con l'origine della raccolta precedente quando c'è."""
+    """Tutti i documenti della cartella (PDF, DOCX, XLSX, P7M), con l'origine della raccolta precedente quando c'è.
+    firma: per un .p7m e per il documento estratto accanto («X.pdf» con «X.pdf.p7m») dice che la firma non è verificata."""
     origini = {f["hash"]: f.get("origine", "") for f in precedenti or []}
     presenti = cartella.hash_presenti(tuple(ESTENSIONI.values()))
     return [{"nome": p.name, "hash": h, "byte": p.stat().st_size, "origine": origini.get(h, "caricato a mano"),
-             "percorso": p, "ruolo": "altro", "tipo": p.suffix.lower().lstrip(".")}
+             "percorso": p, "ruolo": "altro", "tipo": p.suffix.lower().lstrip("."), "firma": nota_firma(p)}
             for h, p in sorted(presenti.items(), key=lambda x: x[1].name)]
+
+
+def nota_firma(p: Path) -> str:
+    if p.suffix.lower() == ".p7m":
+        return f"originale firmato: {NOTA_P7M}"
+    if (p.parent / (p.name + ".p7m")).exists():
+        return f"estratto da {p.name}.p7m: {NOTA_P7M}"
+    return ""
 
 
 def riconosci(file: list[dict], scelto: str | None = None, prima_pagina=None) -> tuple[str | None, str]:

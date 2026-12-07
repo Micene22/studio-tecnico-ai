@@ -2,6 +2,8 @@
 dall'estensione), ZIP estratti in modo sicuro, salvati in dati/documenti/<id_gara>/ con hash e deduplica. Non si apre
 né si esegue niente: i PDF si leggono solo come testo (pypdf) in un secondo momento; DOCX e XLSX si conservano soltanto
 (modelli da compilare), mai in scheda. Quelli con macro (VBA, macro di Excel 4, ActiveX) si rifiutano.
+I .p7m (busta CMS firmata) si salvano come sono e se ne estrae il documento, che va in scheda come gli altri; la firma
+non si verifica e lo si scrive («firma non verificata»).
 """
 import hashlib
 import re
@@ -30,15 +32,17 @@ class FileRifiutato(Exception):
     pass
 
 
-ESTENSIONI = {"pdf": ".pdf", "docx": ".docx", "xlsx": ".xlsx"}       # tipi che si salvano nella cartella della gara
+ESTENSIONI = {"pdf": ".pdf", "docx": ".docx", "xlsx": ".xlsx", "p7m": ".p7m"}   # tipi salvati nella cartella della gara
 _MACRO = re.compile(r"(^|/)vbaProject\.bin$|(^|/)vbaData\.xml$|^xl/macrosheets/|(^|/)activeX/", re.IGNORECASE)
 
 
 def tipo_dal_contenuto(dati: bytes) -> str | None:
-    """'pdf', 'zip' o None. Si guarda la firma, non il nome. Prima lo ZIP: uno ZIP non compresso con un PDF dentro
-    contiene «%PDF-» nei primi byte."""
+    """'pdf', 'zip', 'p7m' o None. Si guarda la firma, non il nome. Prima lo ZIP e la busta .p7m: uno ZIP non
+    compresso o una busta firmata con un PDF dentro contengono «%PDF-» nei primi byte."""
     if dati[:4] in (b"PK\x03\x04", b"PK\x05\x06"):
         return "zip"
+    if _der_p7m(dati) is not None:
+        return "p7m"
     if dati[:1024].lstrip(b"\x00\t\r\n \xef\xbb\xbf").startswith(b"%PDF-") or dati[:1024].find(b"%PDF-") >= 0:
         return "pdf"
     return None
@@ -186,23 +190,104 @@ def _voci_controllate(dati: bytes, limiti: LimitiZip, etichetta: str, leggi: boo
 
 def voci_zip(dati: bytes, limiti: LimitiZip = LimitiZip(), _livello: int = 0, _prefisso: str = "",
              scarti: list[str] | None = None):
-    """Le voci PDF, DOCX e XLSX di uno ZIP come (nome, byte), con i controlli. Rifiuta l'intero archivio se è sospetto;
-    un Office con macro dentro l'archivio si salta (e si annota in scarti)."""
+    """Le voci PDF, DOCX, XLSX e P7M (con il documento estratto) di uno ZIP come (nome, byte, nota), con i controlli.
+    Rifiuta l'intero archivio se è sospetto; una voce con macro, una busta .p7m illeggibile o di un tipo non gestito si
+    salta e si annota in scarti (così il conteggio dei documenti persi è vero)."""
+    scarti = scarti if scarti is not None else []
     for nome, contenuto in _voci_controllate(dati, limiti, (_prefisso.rstrip("/") or "archivio")):
         tipo = tipo_dal_contenuto(contenuto)
-        if tipo == "pdf":
-            yield _prefisso + nome, contenuto
-        elif tipo == "zip":
+        if tipo == "zip":
             try:
                 doc = ufficio(contenuto, limiti)
             except FileRifiutato as e:
-                if scarti is not None:
-                    scarti.append(f"{_prefisso}{nome}: {e}")
+                scarti.append(f"{_prefisso}{nome}: {e}")
                 continue
-            if doc:
-                yield _prefisso + nome, contenuto
+            if not doc:
+                if _livello + 1 > limiti.profondita:
+                    raise FileRifiutato(f"archivio dentro archivio troppo profondo: {nome[:80]}")
+                yield from voci_zip(contenuto, limiti, _livello + 1, f"{_prefisso}{nome}/", scarti)
                 continue
-            if _livello + 1 > limiti.profondita:
-                raise FileRifiutato(f"archivio dentro archivio troppo profondo: {nome[:80]}")
-            yield from voci_zip(contenuto, limiti, _livello + 1, f"{_prefisso}{nome}/", scarti)
-        # tutto il resto (doc, xls, p7m, exe, ...) si ignora: non si salva e non si apre
+        if tipo is None:
+            scarti.append(f"{_prefisso}{nome}: ignorato (non è PDF, DOCX, XLSX, ZIP né P7M)")
+            continue
+        try:
+            yield from espandi(contenuto, _prefisso + nome, limiti, scarti)
+        except FileRifiutato as e:
+            scarti.append(f"{_prefisso}{nome}: {e}")
+
+
+# ---------------------------------------------------------------- .p7m (compito 17): busta CMS firmata
+
+_OID_SIGNED_DATA = bytes.fromhex("06092a864886f70d010702")      # 1.2.840.113549.1.7.2 (signedData)
+NOTA_P7M = "firma non verificata"
+
+
+def _der_p7m(dati: bytes) -> bytes | None:
+    """Il DER della busta, se i byte sono una busta CMS SignedData (DER, oppure base64/PEM come fanno alcuni enti)."""
+    if dati[:1] == b"\x30" and _OID_SIGNED_DATA in dati[:64]:
+        return dati
+    inizio = dati[:80].lstrip()
+    if inizio.startswith(b"-----BEGIN") or inizio.startswith(b"MI"):
+        import base64
+        import binascii
+
+        righe = [r for r in dati.splitlines() if r.strip() and not r.strip().startswith(b"-----")]
+        try:
+            der = base64.b64decode(b"".join(r.strip() for r in righe), validate=True)
+        except (binascii.Error, ValueError):
+            return None
+        if der[:1] == b"\x30" and _OID_SIGNED_DATA in der[:64]:
+            return der
+    return None
+
+
+def estrai_p7m(dati: bytes, limiti: LimitiZip | None = None) -> bytes:
+    """Il documento dentro la busta .p7m. La firma NON si verifica (né certificato né integrità): lo dice il fascicolo."""
+    from asn1crypto import cms
+
+    der = _der_p7m(dati)
+    if der is None:
+        raise FileRifiutato("non è una busta .p7m (CMS SignedData)")
+    try:
+        info = cms.ContentInfo.load(der)
+        if info["content_type"].native != "signed_data":
+            raise FileRifiutato("busta .p7m senza dati firmati")
+        contenuto = info["content"]["encap_content_info"]["content"].native
+    except FileRifiutato:
+        raise
+    except Exception as e:                                         # asn1crypto: ValueError, TypeError, ...
+        raise FileRifiutato(f"busta .p7m illeggibile ({type(e).__name__})") from e
+    if not contenuto:
+        raise FileRifiutato("firma staccata: il documento non è dentro la busta .p7m")
+    if len(contenuto) > (limiti or LimitiZip()).voce_max:
+        raise FileRifiutato("documento dentro la busta .p7m oltre il limite")
+    return bytes(contenuto)
+
+
+def espandi(dati: bytes, nome: str, limiti: LimitiZip | None = None, scarti: list[str] | None = None,
+            _livello: int = 0) -> list[tuple[str, bytes, str]]:
+    """Un file come (nome, byte, nota) da salvare: PDF, DOCX, XLSX così come sono; uno ZIP aperto; un .p7m salvato
+    com'è PIÙ il documento estratto (nota «firma non verificata»), anche se la busta è dentro un'altra busta (fino a 3).
+    FileRifiutato se il file stesso non va (macro, busta illeggibile); [] se il tipo non è gestito."""
+    limiti = limiti or LimitiZip()
+    scarti = scarti if scarti is not None else []
+    tipo = tipo_file(dati, limiti)
+    if tipo in ("pdf", "docx", "xlsx"):
+        return [(nome, dati, "")]
+    if tipo == "zip":
+        return list(voci_zip(dati, limiti, scarti=scarti))
+    if tipo != "p7m":
+        return []
+    if _livello >= 3:
+        raise FileRifiutato("troppe buste .p7m una dentro l'altra")
+    interno = estrai_p7m(dati, limiti)
+    nome_interno = nome[:-4] if nome.lower().endswith(".p7m") else nome + "_estratto"
+    pezzi = [(nome, dati, f"originale firmato: {NOTA_P7M}")] if _livello == 0 else []
+    if tipo_file(interno, limiti) == "zip":
+        pezzi += [(f"{nome_interno}/{n}", c, nota or f"dall'archivio firmato {nome}: {NOTA_P7M}")
+                  for n, c, nota in voci_zip(interno, limiti, scarti=scarti)]
+        return pezzi
+    estratti = espandi(interno, nome_interno, limiti, scarti, _livello + 1)
+    if not estratti:
+        scarti.append(f"{nome}: il documento nella busta non è PDF, DOCX, XLSX né ZIP")
+    return pezzi + [(n, c, f"estratto da {nome}: {NOTA_P7M}") for n, c, _ in estratti]

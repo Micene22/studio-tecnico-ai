@@ -147,6 +147,13 @@ class Garanzie(BaseModel):
     polizza_professionale: Testo
 
 
+class Adempimento(BaseModel):
+    """Scheda v4: un adempimento richiesto per partecipare (serve alla checklist)."""
+    tipo: Literal["passoe", "contributo_anac", "firma_digitale"]
+    testo: str = Field(description="in breve, con l'importo se scritto (es. 'contributo ANAC di 35 euro')")
+    fonte: Fonte          # niente campo «importo»: con lui il modello di ripiego rifiutava lo schema (too many states)
+
+
 class PuntoAttenzione(BaseModel):
     categoria: Literal["penali", "divieti", "subappalto", "avvalimento", "esclusione", "altro"]
     testo: str = Field(description="in una frase")
@@ -169,6 +176,8 @@ class SchedaGara(BaseModel):
     garanzie: Garanzie
     documenti_richiesti: list[Voce] = Field(description="documenti da presentare (DGUE, dichiarazioni, PassOE, ...)")
     punti_attenzione: list[PuntoAttenzione] = Field(description="clausole insidiose: penali, divieti, subappalto, esclusioni")
+    adempimenti: list[Adempimento] = Field(default_factory=list, description="PassOE, contributo ANAC, firma digitale: "
+                                           "solo quelli richiesti")   # scheda v4; vuoto nelle v2 e v3
 
 
 def schema_json() -> dict:
@@ -187,7 +196,9 @@ def schema_json() -> dict:
             return [espandi(v) for v in nodo]
         return nodo
 
-    return espandi(schema)
+    risultato = espandi(schema)
+    risultato.setdefault("required", []).append("adempimenti")      # per Gemini sempre (anche vuoto); v2 e v3 senza
+    return risultato
 
 
 def tutte_le_fonti(nodo, percorso: str = "") -> list[tuple[str, object, Fonte | None]]:

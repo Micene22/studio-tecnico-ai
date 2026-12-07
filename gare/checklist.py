@@ -83,6 +83,29 @@ def _origine(fonte: dict | None, base: str = "scheda") -> tuple[str, str]:
     return dove, str(fonte.get("citazione") or "")
 
 
+def adempimenti_della_scheda(scheda: dict) -> list[tuple[str, str, dict | None, str]]:
+    """Scheda v4: (chiave, testo, fonte, parole dei documenti che lo ripetono) per PassOE, contributo ANAC e firma
+    digitale richiesti. Nelle schede v2 e v3 (senza «adempimenti») nessuna voce. Uno per tipo (il primo)."""
+    voci, visti = [], set()
+    for a in scheda.get("adempimenti") or []:
+        tipo, testo = (a or {}).get("tipo"), " ".join(str((a or {}).get("testo") or "").split())
+        if tipo in visti or tipo not in ("passoe", "contributo_anac", "firma_digitale"):
+            continue
+        visti.add(tipo)
+        if tipo == "passoe":
+            voci.append(("doc:passoe", "Generare il PassOE (FVOE)", a.get("fonte"), r"pass\s*oe|avcpass|fvoe"))
+        elif tipo == "contributo_anac":
+            if re.match(r"contribut\w*\W.{0,25}anac", testo, re.I):         # «Contributo ANAC di 165 euro» → «Pagare il contributo …»
+                frase = "Pagare il " + testo[0].lower() + testo[1:]
+            else:
+                frase = "Pagare il contributo ANAC" + (f": {testo}" if testo else "")
+            voci.append(("doc:contributo_anac", frase, a.get("fonte"), r"contribut\w*\W.{0,25}anac"))
+        else:
+            voci.append(("doc:firma_digitale", f"Firmare i documenti: {testo or 'firma digitale'}", a.get("fonte"),
+                         r"firma(t[aoei])?\s+digital"))
+    return voci
+
+
 def voci_della_gara(g, dati_scheda: dict | None) -> list[Voce]:
     """Le voci che vengono dalla scheda (o solo l'offerta dalla scadenza TED, se la scheda non c'è)."""
     date_gara = scad.date_della_gara(g, dati_scheda)
@@ -116,8 +139,16 @@ def voci_della_gara(g, dati_scheda: dict | None) -> list[Voce]:
     if (valore and not re.search(r"non\s+(è\s+)?richiest|non\s+dovut|esent", valore, re.I)
             and not any(re.search(r"garanzia|cauzione", str((d or {}).get("testo") or ""), re.I) for d in documenti)):
         documenti.append({"testo": f"Garanzia provvisoria ({valore})", "fonte": garanzia.get("fonte")})
+    adempimenti = adempimenti_della_scheda(scheda)
+    for chiave, testo, fonte, parole in adempimenti:     # scheda v4: chiavi fisse, prima dei documenti
+        origine, citazione = _origine(fonte)
+        voci.append(Voce(chiave, testo, "documento", offerta[0] if offerta else None,
+                         offerta[1] if offerta else None, origine, citazione))
+    gia = [parole for *_, parole in adempimenti]
     for doc in documenti:
         testo = " ".join(str((doc or {}).get("testo") or "").split())
+        if any(re.search(parole, testo, re.I) for parole in gia):
+            continue                  # lo stesso adempimento è già una voce a sé (scheda v4)
         k = chiave_documento(testo)
         if not testo or k in visti:
             continue

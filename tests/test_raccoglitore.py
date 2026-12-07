@@ -197,8 +197,10 @@ def test_zip_buono_estrae_solo_i_pdf(tmp_path):
     z = zip_di({"Documentazione/Disciplinare_di_gara.pdf": pdf(tmp_path, "d"),
                 "Documentazione/setup.exe": b"MZ\x90\x00", "leggimi.txt": b"ciao",
                 "Allegati.zip": zip_di({"Capitolato.pdf": pdf(tmp_path, "c")})})
-    nomi = [n for n, _ in voci_zip(z)]
+    scarti = []
+    nomi = [n for n, *_ in voci_zip(z, scarti=scarti)]
     assert nomi == ["Documentazione/Disciplinare_di_gara.pdf", "Allegati.zip/Capitolato.pdf"]
+    assert [s.split(":")[0] for s in scarti] == ["Documentazione/setup.exe", "leggimi.txt"]      # ogni voce scartata si annota
 
 
 def test_nomi_sicuri_e_deduplica(tmp_path):

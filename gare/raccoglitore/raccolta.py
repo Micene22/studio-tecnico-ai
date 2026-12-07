@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from urllib.parse import unquote, urlsplit
 
 from gare.raccoglitore import disciplinare
-from gare.raccoglitore.file_sicuri import ESTENSIONI, Cartella, FileRifiutato, LimitiZip, tipo_dal_contenuto, tipo_file, voci_zip
+from gare.raccoglitore.file_sicuri import Cartella, FileRifiutato, LimitiZip, espandi, tipo_dal_contenuto
 from gare.raccoglitore.portali import ESTENSIONI_DOC, codici_gara, leggi_link, pagina_generica, portale_per
 from gare.raccoglitore.rete import (AccessoRiservato, ErroreRaccolta, Rete, TroppoGrande, VietatoDaRobots,
                                     cenni_di_accesso)
@@ -197,23 +197,21 @@ def raccogli(id_fonte: str, link: list[str], rete: Rete, cartella: Cartella | No
 
 def _salva(esito: EsitoRaccolta, cartella: Cartella, dati: bytes, nome: str, origine: str, limiti_zip: LimitiZip):
     scarti = []
+    tipo = tipo_dal_contenuto(dati)
     try:
-        tipo = tipo_file(dati, limiti_zip)
-        if tipo in ESTENSIONI:
-            voci = [(nome, dati)]
-        elif tipo == "zip":
-            voci = list(voci_zip(dati, limiti_zip, scarti=scarti))
-            if not voci:
-                esito.avvisi.append(f"{nome}: archivio senza PDF, DOCX o XLSX")
-        else:
-            esito.avvisi.append(f"{nome}: non è un PDF, uno ZIP, un DOCX o un XLSX, ignorato")
-            return
+        voci = espandi(dati, nome, limiti_zip, scarti)
     except FileRifiutato as e:
         esito.avvisi.append(f"{nome}: rifiutato ({e})")
         return
+    if not voci and tipo is None:
+        esito.avvisi.append(f"{nome}: non è un PDF, uno ZIP, un DOCX, un XLSX né un P7M, ignorato")
+        return
+    if not voci:
+        esito.avvisi.append(f"{nome}: archivio senza PDF, DOCX, XLSX o P7M")
     esito.avvisi += [f"{nome}: {x}" for x in scarti]
-    for nome_voce, contenuto in voci:
-        f = cartella.salva(contenuto, nome_voce, origine if tipo != "zip" else f"{origine} → {nome_voce}")
+    for nome_voce, contenuto, nota in voci:
+        dove = origine if nome_voce == nome else f"{origine} → {nome_voce}"
+        f = cartella.salva(contenuto, nome_voce, f"{dove} ({nota})" if nota else dove)
         if not any(x["hash"] == f.hash for x in esito.file):
             esito.file.append({"nome": f.nome, "hash": f.hash, "byte": f.byte, "origine": f.origine,
                                "percorso": f.percorso, "ruolo": "altro"})

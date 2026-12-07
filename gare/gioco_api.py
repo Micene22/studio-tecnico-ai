@@ -1344,7 +1344,7 @@ def documenti_gara(g, precedente: dict | None, radice: Path | None = None) -> di
     cartella = Cartella(g.id_fonte, radice) if radice else Cartella(g.id_fonte)
     file = car.file_della_cartella(cartella, (precedente or {}).get("file"))
     nome, perche = car.riconosci(file) if file else (None, "nessun documento")
-    return {"file": [{"nome": f["nome"], "byte": f["byte"], "origine": f["origine"], "tipo": f["tipo"]} for f in file],
+    return {"file": [{"nome": f["nome"], "byte": f["byte"], "origine": f["origine"], "tipo": f["tipo"], "firma": f["firma"]} for f in file],
             "proposto": nome, "perche": perche, "limite_file_mb": car.LIMITE_FILE // 2**20,
             "limite_gara_mb": car.LIMITE_GARA // 2**20,
             "occupati_mb": round(sum(f["byte"] for f in file) / 2**20, 1)}

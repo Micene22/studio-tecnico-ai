@@ -1,0 +1,20 @@
+Copyright (c) 2026 Paolo Caldovino. Tutti i diritti riservati.
+
+Il codice è pubblicato solo perché si possa leggere. Non è concessa alcuna licenza:
+senza un permesso scritto dell'autore non è consentito copiare, modificare,
+distribuire, vendere o usare il software, in tutto o in parte.
+
+I modelli 3D in vetrina/modelli/ sono di Kenney (www.kenney.nl), con licenza CC0 1.0:
+l'elenco è in vetrina/modelli/LICENZE.md. Three.js in vetrina/vendor/ ha la propria
+licenza MIT, indicata nella cartella.
+
+---
+
+Copyright (c) 2026 Paolo Caldovino. All rights reserved.
+
+This source code is published for viewing only. No license is granted: copying,
+modifying, distributing, selling or using this software, in whole or in part,
+is not permitted without the author's written permission.
+
+Third-party assets keep their own licenses: 3D models by Kenney (CC0 1.0, see
+vetrina/modelli/LICENZE.md) and Three.js (MIT, see vetrina/vendor/).

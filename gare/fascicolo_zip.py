@@ -309,7 +309,10 @@ def voci_fascicolo(f: dict, dati_scheda: dict | None, checklist: dict | None, do
                    prodotti: list[Path], quando: datetime, demo: bool) -> list[VoceZip]:
     voci, mancanti = [], []
     for p in documenti:
-        voci.append(VoceZip(f"01_Documenti_di_gara/{nome_sicuro(p.name)}", p.read_bytes(), "documento di gara"))
+        from gare.raccoglitore.caricamento import nota_firma
+
+        voci.append(VoceZip(f"01_Documenti_di_gara/{nome_sicuro(p.name)}", p.read_bytes(),
+                            "documento di gara" + (f" ({nota})" if (nota := nota_firma(p)) else "")))
     if not documenti:
         mancanti.append("Documenti di gara: nessuna copia per questa gara della demo" if demo else
                         "Documenti di gara: la cartella della gara è vuota (caricali dalla scheda Gara del fascicolo)")

@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
-ESTENSIONI_DOC = re.compile(r"\.(pdf|zip|docx|xlsx)(\?|#|$)", re.IGNORECASE)
+ESTENSIONI_DOC = re.compile(r"\.(pdf|zip|docx|xlsx|p7m)(\?|#|$)", re.IGNORECASE)
 PAROLE_DOC = re.compile(r"disciplinare|capitolato|allegat|documentazione|bando|modulistica|elaborat|progett|"
                         r"lettera d.?invito|scaric|download", re.IGNORECASE)
 PAROLE_SCARTO = re.compile(r"privacy|cookie|accessibilit|note legali|manuale|guida|faq|istruzioni.{0,20}piattaforma|"

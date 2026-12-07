@@ -108,9 +108,9 @@ def test_raccoglitore_salva_docx_e_annota_le_macro(cartella):
 
 def test_voci_zip_office_dentro_zip_e_profondita():
     voci = list(voci_zip(zip_con([("a/Modello.docx", docx()), ("b.pdf", PDF)])))
-    assert [n for n, _ in voci] == ["a/Modello.docx", "b.pdf"]
+    assert [n for n, *_ in voci] == ["a/Modello.docx", "b.pdf"]
     annidato = zip_con([("interno.zip", zip_con([("x.pdf", PDF)])), ("Modello.docx", docx())])
-    assert [n for n, _ in voci_zip(annidato)] == ["interno.zip/x.pdf", "Modello.docx"]
+    assert [n for n, *_ in voci_zip(annidato)] == ["interno.zip/x.pdf", "Modello.docx"]
 
 
 # ---------------------------------------------------------------- ZIP del fascicolo

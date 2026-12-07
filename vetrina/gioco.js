@@ -1197,14 +1197,15 @@ async function caricaDocumenti(box, f, dati = null) {
   if (!box.isConnected || box.dataset.n !== n) return;
   if (d.errore) { box.innerHTML = `<p class="attenzione">${esc(d.errore)}</p>`; return; }
   box.innerHTML = `<h3>Documenti della gara</h3>
-    <label class="zona-rilascio"><input type="file" accept=".pdf,.zip,.docx,.xlsx,application/pdf,application/zip" multiple hidden>
-      <b>Trascina qui PDF, ZIP, DOCX o XLSX</b> oppure clicca per sceglierli<br>
+    <label class="zona-rilascio"><input type="file" accept=".pdf,.zip,.docx,.xlsx,.p7m,application/pdf,application/zip" multiple hidden>
+      <b>Trascina qui PDF, ZIP, DOCX, XLSX o P7M</b> oppure clicca per sceglierli<br>
       <span class="tenue piccolo">Al massimo ${d.limite_file_mb} MB a file e ${d.limite_gara_mb} MB a gara (ora ${d.occupati_mb} MB).
         Si accettano solo file veri, riconosciuti dal contenuto. Word ed Excel con macro si rifiutano; DOCX e XLSX si conservano
         (modelli da compilare) ma non vanno in scheda.</span></label>
     ${d.file.length ? `<ul class="elenco-documenti">${d.file.map((x) => `<li><label>${(x.tipo || "pdf") === "pdf" ? `<input type="radio" name="disciplinare"
         value="${esc(x.nome)}" ${x.nome === d.proposto ? "checked" : ""}>` : `<span class="chip-tipo">${esc(x.tipo.toUpperCase())}</span>`} ${esc(x.nome)}</label>
-        <span class="tenue piccolo">${Math.max(1, Math.round(x.byte / 1024))} KB · ${esc(x.origine)}</span></li>`).join("")}</ul>
+        <span class="tenue piccolo">${Math.max(1, Math.round(x.byte / 1024))} KB · ${esc(x.origine)}</span>${x.firma
+          ? ` <span class="chip-firma" title="La firma digitale non è stata verificata dal programma">${esc(x.firma)}</span>` : ""}</li>`).join("")}</ul>
       <p class="tenue piccolo">Il pallino indica il disciplinare: ${d.proposto ? `riconosciuto (${esc(d.perche)})` : `da scegliere (${esc(d.perche)})`}.</p>
       <label class="riservato"><input type="checkbox" name="riservato"> Documenti riservati (presi dietro un login, con condizioni d'uso)</label>
       <p class="tenue piccolo nota-riservato">Se la spunti: i documenti si salvano, ma <b>nessuna scheda automatica</b>. Non vanno alle API

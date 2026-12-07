@@ -444,3 +444,4 @@ p.errore { color: #ffb3a6; }
 .contenuto-zip li { padding: 6px 10px; border-left: 3px solid #5fb37a; margin-bottom: 4px; background: rgba(255,255,255,.04); border-radius: 4px; }
 .contenuto-zip li.manca { border-left-color: #777; opacity: .75; }
 .chip-tipo { display: inline-block; font-size: 10px; padding: 1px 5px; border-radius: 3px; background: #4a6fa5; color: #fff; margin-right: 4px; }
+.chip-firma { font-size: 10px; padding: 1px 5px; border-radius: 3px; background: #7a5a1e; color: #fff; }
