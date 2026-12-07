@@ -20,6 +20,17 @@ importo_max = 2000000
 # Scarta le gare che scadono entro questi giorni (non c'è tempo di prepararle)
 giorni_minimi_scadenza = 10
 
+# --- Anagrafica (compito 17: dalla visura, campo per campo confermato) ------
+# Dati INVENTATI: partita IVA a zeri, PEC su dominio .invalid.
+[anagrafica]
+ragione_sociale = "Studio Tecnico Esempio S.r.l."
+forma_giuridica = "società a responsabilità limitata"
+partita_iva = "00000000000"
+codice_fiscale = "00000000000"
+sede = "Via dell'Esempio 1, 00100 Città di Prova"
+pec = "studioesempio@pec-prova.invalid"
+legale_rappresentante = "Nome Cognome di Prova"
+
 # --- Fatturato per anno (servizi di ingegneria e architettura, euro) --------
 [fatturato]
 2021 = 410000

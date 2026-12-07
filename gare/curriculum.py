@@ -60,8 +60,18 @@ class Organico(BaseModel):
     geologi: int = 0
     geometri: int = 0
     giovani_professionisti: int = 0
+    # compito 17: di che professione sono i giovani (es. {ingegneri = 1, geologi = 1}); la somma = giovani_professionisti
+    giovani_per_professione: dict[str, int] = {}
     abilitazioni: list[str] = []
     albi: list[str] = []
+
+    def giovani_noti(self) -> dict[str, int] | None:
+        """La ripartizione dei giovani per professione se è completa e coerente, altrimenti None (non si sa)."""
+        if not self.giovani_professionisti:
+            return {}
+        if sum(self.giovani_per_professione.values()) != self.giovani_professionisti:
+            return None
+        return dict(self.giovani_per_professione)
 
     @property
     def tecnici(self) -> int:

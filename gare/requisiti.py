@@ -304,9 +304,18 @@ def confronta_abilitazione(testo: str, cv: Curriculum) -> EsitoRequisito:
             return EsitoRequisito(f"Abilitazione: {testo}", None, DA_VERIFICARE,
                                   dettaglio="non trovata nel profilo: verificare o coprire con un mandante")
     if re.search(r"geolog", t):
-        stato = SODDISFATTO if cv.organico.geologi > 0 else DA_VERIFICARE
-        return EsitoRequisito(f"Abilitazione: {testo}", None, stato,
-                              dettaglio=f"geologi nell'organico: {cv.organico.geologi}")
+        # un geologo abilitato da meno di 5 anni sta tra i giovani professionisti: conta se il profilo dice di che
+        # professione sono i giovani (giovani_per_professione). Un albo nell'elenco non basta (può essere un consulente).
+        org = cv.organico
+        giovani = org.giovani_noti()
+        geologi = org.geologi + (giovani or {}).get("geologi", 0)
+        nota = ""
+        if giovani is None and org.giovani_professionisti and not org.geologi:
+            nota = "; non so la professione dei giovani professionisti"
+        elif giovani and giovani.get("geologi"):
+            nota = f" (di cui {giovani['geologi']} tra i giovani professionisti)"
+        return EsitoRequisito(f"Abilitazione: {testo}", None, SODDISFATTO if geologi > 0 else DA_VERIFICARE,
+                              dettaglio=f"geologi nell'organico: {geologi}{nota}")
     if re.search(r"\balb[oi]\b|\bordin[ei]\b", t):
         professioni = [(r, p) for r, p in ALBI if re.search(r, t)]
         if professioni:  # es. "iscrizione all'albo degli ingegneri": serve proprio quell'albo

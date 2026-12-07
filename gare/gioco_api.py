@@ -1486,15 +1486,15 @@ def api_profilo_dati(request: Request, corpo: dict) -> dict:
     if demo.attiva():
         raise RichiestaNonValida("Nella demo il profilo dello studio non si modifica", 403)
     parte = corpo.get("parte")
-    if parte not in ("ricerca", "curriculum"):
-        raise RichiestaNonValida("parte: 'ricerca' o 'curriculum'")
+    if parte not in ("ricerca", "curriculum", "anagrafica"):     # anagrafica: compito 17 (anche a mano)
+        raise RichiestaNonValida("parte: 'ricerca', 'curriculum' o 'anagrafica'")
     try:
         esito = ps.salva(parte, corpo.get("dati"))
     except ps.ProfiloNonValido as e:
         raise RichiestaNonValida("Non salvato: " + "; ".join(e.errori[:20])
                                  + (f" (e altri {len(e.errori) - 20})" if len(e.errori) > 20 else "")) from e
     _DATI_ARCHIVIO["dati"] = None
-    cosa = "Profilo di ricerca" if parte == "ricerca" else "Curriculum"
+    cosa = {"ricerca": "Profilo di ricerca", "curriculum": "Curriculum", "anagrafica": "Anagrafica"}[parte]
     return profilo_per_il_pannello() | {
         "messaggio": f"{cosa} salvato in profilo_studio.toml"
                      + (f" (copia del precedente: {esito['copia']})" if esito["copia"] else "") + ".",
@@ -1657,9 +1657,50 @@ def api_studio_decidi_dati(request: Request, corpo: dict) -> dict:
         raise RichiestaNonValida(str(e)) from e
 
 
+def _data_riferimento(valore) -> date | None:
+    if valore in (None, ""):
+        return None
+    try:
+        return date.fromisoformat(str(valore))
+    except ValueError as e:
+        raise RichiestaNonValida("Data di riferimento non valida (AAAA-MM-GG)") from e
+
+
+def api_studio_profilo_dati(request: Request, corpo: dict) -> dict:
+    """GET ?data=: cosa si può portare nel profilo dai campi CONFERMATI (anagrafica, organico contato con il
+    confronto, servizi dai certificati, fatturato dai bilanci). POST {parte, documento_id?, importi?, sostituisci?,
+    data?, conferma: true}: scrive UNA parte con profilo_studio.salva (copia del file precedente)."""
+    from gare import profilo_studio as ps
+    from gare.studio import al_profilo
+
+    if demo.attiva():
+        raise RichiestaNonValida("Nella demo il profilo non si scrive dai documenti dello studio", 403)
+    estrattore = _estrattore()
+    if request.method != "POST":
+        return al_profilo.quadro(estrattore, _data_riferimento(request.query_params.get("data")))
+    if corpo.get("conferma") is not True:
+        raise RichiestaNonValida("Serve la conferma per scrivere nel profilo")
+    importi = corpo.get("importi")
+    if importi is not None and not isinstance(importi, dict):
+        raise RichiestaNonValida("Importi non validi")
+    documento = corpo.get("documento_id")
+    try:
+        esito = al_profilo.applica(estrattore, str(corpo.get("parte") or ""),
+                                   documento_id=None if documento in (None, "") else _documento_id(documento),
+                                   importi=importi, sostituisci=corpo.get("sostituisci") is True,
+                                   riferimento=_data_riferimento(corpo.get("data")))
+    except al_profilo.NonApplicabile as e:
+        raise RichiestaNonValida(str(e), 409) from e
+    except ps.ProfiloNonValido as e:
+        raise RichiestaNonValida("Non salvato: " + "; ".join(e.errori[:20])) from e
+    _DATI_ARCHIVIO["dati"] = None
+    return esito | {"quadro": al_profilo.quadro(estrattore, _data_riferimento(corpo.get("data")))}
+
+
 api_studio = protetta(api_studio_dati, corpo_file=60 * 2**20)
 api_studio_cerca = protetta(api_studio_cerca_dati)
 api_studio_file = protetta(api_studio_file_dati)
 api_studio_proposte = protetta(api_studio_proposte_dati)
 api_studio_estrai = protetta(api_studio_estrai_dati)
 api_studio_decidi = protetta(api_studio_decidi_dati)
+api_studio_profilo = protetta(api_studio_profilo_dati)

@@ -87,7 +87,8 @@ def test_senza_token_giusto_401(client, token):
                                  ("GET", "/api/studio"), ("POST", "/api/studio?categoria=altro&nome=x.pdf"),
                                  ("GET", "/api/studio/cerca?q=prova"), ("GET", "/api/studio/file?id=1"),
                                  ("GET", "/api/studio/proposte?id=1"), ("POST", "/api/studio/estrai"),
-                                 ("POST", "/api/studio/decidi")]:
+                                 ("POST", "/api/studio/decidi"), ("GET", "/api/studio/profilo"),
+                                 ("POST", "/api/studio/profilo")]:
             r = client.request(metodo, percorso, json={} if metodo == "POST" else None)
             assert r.status_code == 401, (metodo, percorso)
             assert "reparti" not in r.text

@@ -1351,15 +1351,18 @@ function studioCurriculum(corpo, d, dis, salva) {
       anno: r.querySelector("[name=anno]").value === "" ? null : Number(r.querySelector("[name=anno]").value),
       importo: r.querySelector("[name=importo]").value === "" ? null : Number(r.querySelector("[name=importo]").value) }));
     for (const [k] of NUMERI) cv.organico[k] = Number(corpo.querySelector(`[name=org_${k}]`).value || 0);
+    cv.organico.giovani_per_professione = Object.fromEntries(NUMERI.slice(0, 4)
+      .map(([k]) => [k, Number(corpo.querySelector(`[name=giov_${k}]`).value || 0)]).filter(([, n]) => n > 0));
     cv.organico.abilitazioni = corpo.querySelector("[name=abilitazioni]").value.split("\n").map((x) => x.trim()).filter(Boolean);
     cv.organico.albi = corpo.querySelector("[name=albi]").value.split("\n").map((x) => x.trim()).filter(Boolean);
-    cv.servizi = [...corpo.querySelectorAll(".servizio")].map((s) => {
+    const prima = cv.servizi;
+    cv.servizi = [...corpo.querySelectorAll(".servizio")].map((s, i) => {
       const v = (n) => s.querySelector(`[name=${n}]`).value;
       return { id_opera: v("id_opera"), descrizione: v("descrizione"), committente: v("committente"),
         anno: v("anno") === "" ? null : Number(v("anno")), data_fine: v("data_fine") || null,
         importo_lavori: v("importo_lavori") === "" ? null : Number(v("importo_lavori")),
         prestazioni: v("prestazioni").split(",").map((x) => x.trim()).filter(Boolean),
-        quota: v("quota") === "" ? 1 : Number(v("quota")) / 100 };
+        quota: v("quota") === "" ? 1 : Number(v("quota")) / 100, ...(prima[i]?.fonte ? { fonte: prima[i].fonte } : {}) };
     });
   };
   const disegna = () => {
@@ -1373,6 +1376,8 @@ function studioCurriculum(corpo, d, dis, salva) {
         <button type="button" class="aggiungi-anno" ${dis}>＋ Aggiungi un anno</button></fieldset>
       <fieldset><legend>Organico</legend><div class="riga-campi">
         ${NUMERI.map(([k, t]) => `<label>${t}<input name="org_${k}" type="number" min="0" max="999" step="1" value="${cv.organico[k] ?? 0}" ${dis}></label>`).join("")}</div>
+        <p class="tenue piccolo">Giovani professionisti (abilitati da meno di 5 anni) per professione: la somma deve essere uguale ai giovani professionisti. Serve ai requisiti per professione (es. il geologo).</p>
+        <div class="riga-campi">${NUMERI.slice(0, 4).map(([k, t]) => `<label>di cui ${t.toLowerCase()}<input name="giov_${k}" type="number" min="0" max="999" step="1" value="${(cv.organico.giovani_per_professione || {})[k] ?? 0}" ${dis}></label>`).join("")}</div>
         <label>Abilitazioni (una per riga)<textarea name="abilitazioni" rows="3" ${dis}>${esc(cv.organico.abilitazioni.join("\n"))}</textarea></label>
         <label>Albi (uno per riga)<textarea name="albi" rows="2" ${dis}>${esc(cv.organico.albi.join("\n"))}</textarea></label></fieldset>
       <fieldset><legend>Servizi svolti (${cv.servizi.length})</legend>

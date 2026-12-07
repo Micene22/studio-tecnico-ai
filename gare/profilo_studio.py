@@ -26,7 +26,11 @@ CARTELLA_COPIE = CARTELLA_PROGETTO / ".cruscotto" / "profili"
 REGIONI = sorted(set(NUTS_REGIONI.values()))
 CAMPI_RICERCA = ("nome", "cpv", "regioni", "importo_min", "importo_max", "giorni_minimi_scadenza")
 CAMPI_CURRICULUM = ("fatturato", "organico", "servizi")
+CAMPI_ANAGRAFICA = {"ragione_sociale": "Ragione sociale", "forma_giuridica": "Forma giuridica", "partita_iva": "Partita IVA",
+                    "codice_fiscale": "Codice fiscale", "sede": "Sede legale", "pec": "PEC",
+                    "legale_rappresentante": "Legale rappresentante"}   # compito 17: dalla visura confermata
 NUMERI_ORGANICO = ("ingegneri", "architetti", "geologi", "geometri", "giovani_professionisti")
+PROFESSIONI = NUMERI_ORGANICO[:4]          # compito 17: la professione dei giovani professionisti
 MAX_SERVIZI = 300
 ANNO_MINIMO = 1990
 INTESTAZIONE = ("# Profilo dello studio, scritto dal gestionale (🏢 Studio). Si può modificare anche a mano, ma qui i\n"
@@ -62,12 +66,19 @@ def _curriculum(d: dict) -> dict:
     org = d.get("organico") or {}
     return {"fatturato": [{"anno": int(a), "importo": v} for a, v in sorted((d.get("fatturato") or {}).items())],
             "organico": {**{k: org.get(k, 0) for k in NUMERI_ORGANICO},
+                         "giovani_per_professione": {k: int(v) for k, v in (org.get("giovani_per_professione") or {}).items()
+                                                     if isinstance(v, int)},
                          "abilitazioni": list(org.get("abilitazioni") or []), "albi": list(org.get("albi") or [])},
             "servizi": [{"id_opera": s.get("id_opera", ""), "descrizione": s.get("descrizione", ""),
                          "committente": s.get("committente", ""), "anno": s.get("anno"),
                          "data_fine": s["data_fine"].isoformat() if isinstance(s.get("data_fine"), date) else s.get("data_fine"),
                          "importo_lavori": s.get("importo_lavori"), "prestazioni": list(s.get("prestazioni") or []),
-                         "quota": s.get("quota", 1.0)} for s in d.get("servizi") or []]}
+                         "quota": s.get("quota", 1.0), "fonte": s.get("fonte", "")} for s in d.get("servizi") or []]}
+
+
+def _anagrafica(d: dict) -> dict:
+    a = d.get("anagrafica") if isinstance(d.get("anagrafica"), dict) else {}
+    return {k: str(a.get(k) or "") for k in CAMPI_ANAGRAFICA}
 
 
 def leggi(file: Path = FILE_PROFILO, esempio: Path = FILE_ESEMPIO) -> dict:
@@ -79,10 +90,12 @@ def leggi(file: Path = FILE_PROFILO, esempio: Path = FILE_ESEMPIO) -> dict:
         except (tomllib.TOMLDecodeError, OSError, UnicodeDecodeError) as e:
             return {"origine": "rovinato", "errore": f"profilo_studio.toml non si legge ({str(e)[:160]}): salvando si "
                     "riscrive, con una copia del file rovinato in .cruscotto/profili/", "ricerca": _ricerca({}),
-                    "curriculum": _curriculum({})}
-        return {"origine": "file", "errore": None, "ricerca": _ricerca(d), "curriculum": _curriculum(d)}
+                    "curriculum": _curriculum({}), "anagrafica": _anagrafica({})}
+        return {"origine": "file", "errore": None, "ricerca": _ricerca(d), "curriculum": _curriculum(d),
+                "anagrafica": _anagrafica(d)}
     ricerca = _ricerca(_carica(esempio)) | {"nome": ""}
-    return {"origine": "nessuno", "errore": None, "ricerca": ricerca, "curriculum": _curriculum({})}
+    return {"origine": "nessuno", "errore": None, "ricerca": ricerca, "curriculum": _curriculum({}),
+            "anagrafica": _anagrafica({})}
 
 
 # ---------------------------------------------------------------- controlli
@@ -197,6 +210,24 @@ def valida_curriculum(d: dict, oggi: date | None = None) -> tuple[dict, list[str
     o = d.get("organico") if isinstance(d.get("organico"), dict) else {}
     organico = {k: _numero(o.get(k, 0) or 0, f"Organico: {k.replace('_', ' ')}", e, 0, 999, intero=True)
                 for k in NUMERI_ORGANICO}
+    gpp = o.get("giovani_per_professione") or {}
+    if not isinstance(gpp, dict):
+        e.append("Giovani per professione: deve essere una tabella (es. ingegneri = 1, geologi = 1)")
+        gpp = {}
+    ripartiti = {}
+    for k, x in gpp.items():
+        if k not in PROFESSIONI:
+            e.append(f"Giovani per professione: «{k}» non è una professione ({', '.join(PROFESSIONI)})")
+            continue
+        n = _numero(x or 0, f"Giovani per professione: {k}", e, 0, 999, intero=True)
+        if n:
+            ripartiti[k] = n
+    if (ripartiti and organico["giovani_professionisti"] is not None
+            and sum(ripartiti.values()) != organico["giovani_professionisti"]):
+        e.append(f"Giovani per professione: la somma ({sum(ripartiti.values())}) deve essere uguale ai giovani "
+                 f"professionisti ({organico['giovani_professionisti']})")
+    if ripartiti:
+        organico["giovani_per_professione"] = ripartiti
     organico["abilitazioni"] = _elenco(o.get("abilitazioni"), "Abilitazioni", e, 50, 200)
     organico["albi"] = _elenco(o.get("albi"), "Albi", e, 20, 120)
 
@@ -241,10 +272,34 @@ def valida_curriculum(d: dict, oggi: date | None = None) -> tuple[dict, list[str
         if quota == 0:
             e.append(f"{n}: quota: deve essere maggiore di zero")
         v["quota"] = quota
+        fonte = _testo(s.get("fonte"), f"{n}: fonte", e, 200)      # compito 17: il certificato da cui viene
+        if fonte:
+            v["fonte"] = fonte
         servizi.append(v)
     if e:
         raise ProfiloNonValido(e)
     return {"fatturato": fatturato, "organico": organico, "servizi": servizi}, avvisi
+
+
+def valida_anagrafica(d: dict) -> dict:
+    """Compito 17: i dati della visura (confermati campo per campo). Campi vuoti ammessi, formati controllati."""
+    if not isinstance(d, dict):
+        raise ProfiloNonValido(["dati dell'anagrafica non validi"])
+    e: list[str] = []
+    a = {k: _testo(d.get(k), nome, e, 300) for k, nome in CAMPI_ANAGRAFICA.items()}
+    a["partita_iva"] = re.sub(r"^IT|\s", "", a["partita_iva"].upper())
+    if a["partita_iva"] and not re.fullmatch(r"\d{11}", a["partita_iva"]):
+        e.append("Partita IVA: servono 11 cifre")
+    a["codice_fiscale"] = a["codice_fiscale"].replace(" ", "").upper()
+    if a["codice_fiscale"] and not re.fullmatch(r"\d{11}|[A-Z0-9]{16}", a["codice_fiscale"]):
+        e.append("Codice fiscale: 11 cifre (società) o 16 caratteri (persona)")
+    if a["pec"] and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", a["pec"]):
+        e.append("PEC: indirizzo non valido")
+    if not any(a.values()):
+        e.append("Anagrafica: nessun dato da salvare")
+    if e:
+        raise ProfiloNonValido(e)
+    return {k: v for k, v in a.items() if v}
 
 
 # ---------------------------------------------------------------- scrittura
@@ -293,7 +348,7 @@ def in_toml(d: dict, prefisso: str = "") -> str:
 
 def salva(parte: str, dati: dict, file: Path = FILE_PROFILO, copie: Path = CARTELLA_COPIE,
           oggi: date | None = None) -> dict:
-    """parte: 'ricerca' o 'curriculum'. Restituisce {copia, avvisi}. Solleva ProfiloNonValido."""
+    """parte: 'ricerca', 'curriculum' o 'anagrafica'. Restituisce {copia, avvisi}. Solleva ProfiloNonValido."""
     avvisi: list[str] = []
     try:
         attuale = _carica(file) if file.exists() else {}
@@ -303,15 +358,18 @@ def salva(parte: str, dati: dict, file: Path = FILE_PROFILO, copie: Path = CARTE
         nuovi = valida_ricerca(dati)
         attuale = {k: v for k, v in attuale.items() if k not in CAMPI_RICERCA}
         attuale = {k: v for k, v in nuovi.items() if v is not None} | attuale
-    elif parte == "curriculum":
+    elif parte in ("curriculum", "anagrafica"):
         if "cpv" not in attuale or not attuale.get("nome"):
             raise ProfiloNonValido(["Prima salva il profilo di ricerca (nome dello studio e CPV): il file serve anche "
                                     "alla ricerca delle gare"])
-        nuovi, avvisi = valida_curriculum(dati, oggi)
-        nuovi["fatturato"] = {str(a): v for a, v in sorted(nuovi["fatturato"].items())}
-        attuale = {k: v for k, v in attuale.items() if k not in CAMPI_CURRICULUM} | nuovi
-        if not nuovi["servizi"]:
-            attuale.pop("servizi")
+        if parte == "anagrafica":
+            attuale["anagrafica"] = valida_anagrafica(dati)
+        else:
+            nuovi, avvisi = valida_curriculum(dati, oggi)
+            nuovi["fatturato"] = {str(a): v for a, v in sorted(nuovi["fatturato"].items())}
+            attuale = {k: v for k, v in attuale.items() if k not in CAMPI_CURRICULUM} | nuovi
+            if not nuovi["servizi"]:
+                attuale.pop("servizi")
     else:
         raise ProfiloNonValido([f"parte sconosciuta: {parte}"])
 
