@@ -95,6 +95,14 @@ class EsitoScheda:
     costo: Costo = field(default_factory=Costo)
     avvisi: list[str] = field(default_factory=list)
     modello: str = ""   # il modello che ha prodotto la scheda
+    scheda_id: int | None = None   # la riga di schede_gara (nel nome del file di collaudo: mai sovrascrivere)
+
+    @property
+    def nome_file(self) -> str:
+        """scheda_<id_fonte>_<id>.md; senza scheda salvata (da_fare) con data e ora."""
+        from datetime import datetime
+        coda = self.scheda_id if self.scheda_id is not None else "da_fare_" + datetime.now().strftime("%Y%m%d-%H%M%S")
+        return f"scheda_{self.id_fonte}_{coda}.md"
 
     @property
     def non_verificate(self) -> int:
@@ -154,6 +162,7 @@ def prepara_scheda(archivio, client: ClientLLM, id_fonte: str, documenti: list[D
             esito.stato, esito.messaggio = "gia_presente", "Stessi documenti, modello e prompt: scheda già fatta, nessuna chiamata."
             esito.scheda, esito.calcoli = esistente["scheda"], esistente["calcoli"]
             esito.verifiche = esistente["verifiche"]
+            esito.scheda_id = esistente.get("id")
             return esito
 
     istruzioni = carica_prompt(versione_prompt)
@@ -235,6 +244,7 @@ def prepara_scheda(archivio, client: ClientLLM, id_fonte: str, documenti: list[D
         nuova = archivio.salva_scheda(bando_id, chiave, usato, versione_prompt, "completa", qualita=qualita, scheda=scheda,
                                       calcoli=esito.calcoli, verifiche=esito.verifiche, chiamata_id=chiamata_id)
         archivio.chiudi_tentativi_superati(bando_id, nuova)
+        esito.scheda_id = nuova
     esito.stato = "completa"
     esito.messaggio = (f"Scheda completa: {len(esito.verifiche)} dati, "
                        f"{esito.non_verificate} citazioni non verificate.")
@@ -255,7 +265,8 @@ def riverifica(archivio, id_fonte: str, documenti: list[Documento]) -> EsitoSche
     salvata = archivio.ultima_scheda(bando_id, chiave_documenti(documenti), VERSIONI_CON_LOTTI)
     if salvata is None:
         raise SchedaNonPossibile(f"Nessuna scheda completa per {id_corrente} con questi documenti: niente da riverificare.")
-    esito = EsitoScheda("completa", bando_id, id_corrente, scheda=salvata["scheda"], modello=salvata["modello"])
+    esito = EsitoScheda("completa", bando_id, id_corrente, scheda=salvata["scheda"], modello=salvata["modello"],
+                        scheda_id=salvata["id"])
     esito.verifiche = verifica_fonti(esito.scheda, documenti)
     esito.calcoli = calcola(esito.scheda)
     archivio.aggiorna_verifiche(salvata["id"], esito.calcoli, esito.verifiche)
@@ -428,7 +439,7 @@ def main():
             print(f"ERRORE: {e}", file=sys.stderr)
             sys.exit(2)
         testo = in_markdown(esito, titolo)
-        uscita = file_collaudo(f"scheda_{esito.id_fonte}.md")
+        uscita = file_collaudo(esito.nome_file)
         uscita.write_text(testo, encoding="utf-8")
         print(testo)
         print(f"Scheda riverificata salvata in {uscita}")
@@ -463,7 +474,7 @@ def main():
     if prezzo.verificato == "":
         esito.avvisi.append(f"Prezzo di {config.modello} non ancora verificato sul listino (prezzi_modelli.toml)")
     testo = in_markdown(esito, titolo)
-    uscita = file_collaudo(f"scheda_{esito.id_fonte}.md")
+    uscita = file_collaudo(esito.nome_file)
     uscita.parent.mkdir(exist_ok=True)
     uscita.write_text(testo, encoding="utf-8")
     print(testo)

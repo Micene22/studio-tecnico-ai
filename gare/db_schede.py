@@ -44,14 +44,14 @@ class ArchivioSchede:
         from gare.scheda import Verifica
 
         riga = self.conn.execute(
-            "SELECT scheda, calcoli, verifiche FROM schede_gara WHERE bando_id = %s AND chiave_documenti = %s"
+            "SELECT scheda, calcoli, verifiche, id FROM schede_gara WHERE bando_id = %s AND chiave_documenti = %s"
             " AND modello = %s AND versione_prompt = %s AND stato = 'completa'",
             (bando_id, chiave, modello, versione_prompt),
         ).fetchone()
         if riga is None:
             return None
         return {"scheda": SchedaGara.model_validate(riga[0]), "calcoli": Calcoli.model_validate(riga[1]),
-                "verifiche": [Verifica(**v) for v in riga[2]]}
+                "verifiche": [Verifica(**v) for v in riga[2]], "id": riga[3]}
 
     def ultima_scheda(self, bando_id: int, chiave: str, versioni: tuple[str, ...] | None = None) -> dict | None:
         """L'ultima scheda completa per questi documenti, con il costo della sua chiamata (per --riverifica)."""

@@ -10,7 +10,7 @@ from gare.costi import ConfigurazioneCosti, Prezzo, Tetti, controlla_tetti, cost
 from gare.db import file_migrazioni
 from gare.documenti import DocumentoNonLeggibile, cerca_citazione, leggi_pdf, normalizza
 from gare.llm_api import ErroreAPI, RispostaLLM
-from gare.scheda import SchedaNonPossibile, chiave_documenti, in_markdown, prepara_scheda
+from gare.scheda import EsitoScheda, SchedaNonPossibile, chiave_documenti, in_markdown, prepara_scheda
 from gare.scheda_gara import SchedaGara, schema_json, tutte_le_fonti
 from pdf_prova import scrivi_pdf
 
@@ -540,3 +540,12 @@ def test_scheda_completa_chiude_i_tentativi_falliti_della_stessa_gara(disciplina
     assert esito.stato == "completa"
     assert [s["stato"] for s in archivio.schede] == ["sostituita", "sostituita", "da_fare", "completa"]
     assert [s["errore"] for s in archivio.schede[:2]] == ["HTTP 503", "HTTP 503"]      # restano nello storico
+
+
+def test_nome_del_file_di_collaudo_con_l_id_della_scheda(disciplinare):
+    archivio = ArchivioFinto()
+    esito = esegui(archivio, GeminiFinto(json.dumps(scheda_dict())), [disciplinare])
+    assert esito.scheda_id == 1 and esito.nome_file == "scheda_800344-2026_1.md"
+    di_nuovo = esegui(archivio, GeminiFinto(json.dumps(scheda_dict())), [disciplinare])          # già presente: stesso id
+    assert di_nuovo.stato == "gia_presente" and di_nuovo.nome_file == "scheda_800344-2026_1.md"
+    assert EsitoScheda("da_fare", 2, "800344-2026").nome_file.startswith("scheda_800344-2026_da_fare_")

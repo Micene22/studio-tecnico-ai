@@ -91,6 +91,9 @@ def adempimenti_della_scheda(scheda: dict) -> list[tuple[str, str, dict | None, 
         tipo, testo = (a or {}).get("tipo"), " ".join(str((a or {}).get("testo") or "").split())
         if tipo in visti or tipo not in ("passoe", "contributo_anac", "firma_digitale"):
             continue
+        citazione = str(((a or {}).get("fonte") or {}).get("citazione") or "")
+        if tipo == "passoe" and not re.search(r"pass\s*oe|avc\s*pass", f"{testo} {citazione}", re.I):
+            continue                  # decisione PM 07/12: il FVOE da solo (verifica della stazione appaltante) non basta
         visti.add(tipo)
         if tipo == "passoe":
             voci.append(("doc:passoe", "Generare il PassOE (FVOE)", a.get("fonte"), r"pass\s*oe|avcpass|fvoe"))

@@ -293,7 +293,8 @@ def main():
                     t.scheda_id = archivio.ultima_scheda_id(esito.bando_id, chiave, esito.modello or modello)
                     if qualita == "piena":
                         archivio.sostituisci_ridotte(esito.bando_id, chiave)
-                    file_collaudo(f"scheda_{esito.id_fonte}.md").write_text(
+                    esito.scheda_id = esito.scheda_id or t.scheda_id
+                    file_collaudo(esito.nome_file).write_text(
                         in_markdown(esito, archivio.titolo_bando(esito.bando_id)), encoding="utf-8")
                 return t
 

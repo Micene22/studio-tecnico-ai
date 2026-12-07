@@ -193,3 +193,17 @@ def test_nota_della_firma_nell_indice_dello_zip(tmp_path):
     indice = leggi_testo_pdf(fz.pdf_indice(fascicolo(con_scheda=False), voci, [], QUANDO, demo=False)).replace("\n", " ")
     assert "originale firmato: firma non verificata" in indice
     assert "estratto da Disciplinare.pdf.p7m: firma non verificata" in indice
+
+
+def test_passoe_solo_se_nominato_il_fvoe_da_solo_non_basta(monkeypatch):
+    """Decisione del PM (07/12): la 826901 v4 aveva classificato come «passoe» la verifica della stazione appaltante."""
+    monkeypatch.setattr(ck.scad, "date_della_gara", lambda g, d: {"offerta": (None, None, "scheda")})
+    fvoe = {"tipo": "passoe", "testo": "Verifica del possesso dei requisiti tramite il Fascicolo Virtuale dell'Operatore "
+            "Economico (FVOE)", "fonte": {"documento": "A", "pagina": 14, "citazione": "La stazione appaltante verifica il "
+            "possesso dei requisiti di ordine generale accedendo al fascicolo virtuale dell’operatore economico (di seguito: FVOE)."}}
+    chiavi = lambda adempimenti: [v.chiave for v in ck.voci_della_gara(GaraFinta(), _scheda(adempimenti)) if v.chiave == "doc:passoe"]
+    assert chiavi([fvoe]) == []
+    assert chiavi([fvoe, ad("passoe", "Acquisire il PassOE dal servizio FVOE")]) == ["doc:passoe"]   # il primo valido
+    con_citazione = dict(fvoe, fonte={"documento": "A", "pagina": 3, "citazione": "il concorrente genera il PASSOE"})
+    assert chiavi([con_citazione]) == ["doc:passoe"]
+    assert chiavi([ad("passoe", "Registrazione al sistema AVCpass")]) == ["doc:passoe"]
