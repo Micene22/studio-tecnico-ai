@@ -18,6 +18,9 @@ CAMBIO_PREDEFINITO = 0.92   # da aggiornare: valore indicativo USD -> EUR
 PIANI = ("gratuito", "pagamento")
 QUALITA_GRAFICA = ("alta", "bassa")   # vista 3D (compito 12): bassa = niente filtri, ombre ridotte
 
+GIORNI_AVVISO_STUDIO = 30      # compito 17, decisione del PM: avviso a 30 giorni, modificabile in Impostazioni
+GIORNI_AVVISO_MASSIMO = 365
+
 
 @dataclass
 class Impostazioni:
@@ -30,6 +33,7 @@ class Impostazioni:
     qualita_grafica: str = "alta"       # vista 3D: "alta" | "bassa"
     profilo_hardware: str = "standard"  # compito 16: dal gioco (prima solo PROFILO_HARDWARE del .env)
     modello_locale: str = ""            # compito 16: modello di LM Studio (prima solo MODELLO_LOCALE del .env)
+    giorni_avviso_studio: int = GIORNI_AVVISO_STUDIO  # compito 17: avviso per DURC, polizze, iscrizioni in scadenza
     origini: dict[str, str] = field(default_factory=dict)  # campo -> 'impostazioni' | '.env' | 'predefinito'
 
     @property
@@ -90,6 +94,9 @@ def carica(file: Path | None = None) -> Impostazioni:
             origini[nome] = ".env"
         else:
             origini[nome] = "predefinito"
+    giorni = dal_file.get("giorni_avviso_studio")
+    if isinstance(giorni, int) and not isinstance(giorni, bool) and 1 <= giorni <= GIORNI_AVVISO_MASSIMO:
+        imp.giorni_avviso_studio = giorni                    # valore rovinato nel file: vale il predefinito
     if dal_file.get("qualita_grafica") in QUALITA_GRAFICA:
         imp.qualita_grafica = dal_file["qualita_grafica"]
     for nome in ("profilo_hardware", "modello_locale"):     # file -> .env -> predefinito
@@ -126,6 +133,9 @@ def salva(imp: Impostazioni, file: Path | None = None) -> None:
         raise ValueError(f"piano non valido: {imp.piano}")
     if imp.qualita_grafica not in QUALITA_GRAFICA:
         raise ValueError(f"qualità grafica non valida: {imp.qualita_grafica}")
+    if (not isinstance(imp.giorni_avviso_studio, int) or isinstance(imp.giorni_avviso_studio, bool)
+            or not 1 <= imp.giorni_avviso_studio <= GIORNI_AVVISO_MASSIMO):
+        raise ValueError(f"giorni di avviso per le scadenze dello studio: da 1 a {GIORNI_AVVISO_MASSIMO}")
     if imp.cambio_usd_eur is None or imp.cambio_usd_eur <= 0:
         raise ValueError("il cambio USD -> EUR deve essere maggiore di zero")
     for nome in ("tetto_giorno_eur", "tetto_settimana_eur", "tetto_mese_eur"):

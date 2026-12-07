@@ -795,7 +795,7 @@ def api_menu_dati(_request=None, _corpo=None) -> dict:
                          "tetto_settimana_eur": imp.tetto_settimana_eur, "tetto_mese_eur": imp.tetto_mese_eur,
                          "cambio_usd_eur": imp.cambio_usd_eur, "qualita_grafica": imp.qualita_grafica,
                          "profilo_hardware": imp.profilo_hardware, "modello_locale": imp.modello_locale,
-                         "profili_hardware": DESCRIZIONE_PROFILI},
+                         "profili_hardware": DESCRIZIONE_PROFILI, "giorni_avviso_studio": imp.giorni_avviso_studio},
         "servizi": [{"nome": s.nome, "colore": s.colore, "testo": s.frase} for s in servizi],
         "esecuzione": {"spenta": demo.attiva(), "attivo": p.attivo, "in_corso": p.in_corso, "prossimo": p.prossimo,
                        "prossimo_alle": p.prossimo_alle.isoformat() if p.prossimo_alle else None,
@@ -910,6 +910,11 @@ def api_impostazioni_dati(_request, corpo: dict) -> dict:
     for nome in ("piano", "qualita_grafica"):
         if nome in corpo:
             campi[nome] = str(corpo[nome])
+    if "giorni_avviso_studio" in corpo:                          # compito 17
+        v = corpo["giorni_avviso_studio"]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v != int(v):
+            raise RichiestaNonValida("Giorni di avviso: numero intero non valido")
+        campi["giorni_avviso_studio"] = int(v)
     origini = dict(attuali.origini)
     for nome in ("profilo_hardware", "modello_locale"):        # compito 16: dal gioco, non più dal .env
         if nome in corpo and str(corpo[nome] or "").strip() != getattr(attuali, nome):
@@ -1138,8 +1143,10 @@ def api_luoghi_dati(_request=None, _corpo=None) -> dict:
         creati = _creati_bandi(conn, d["gare"])
     giri = None if demo.attiva() else automazione.leggi_ultimi_giri()
     avanzamento = None if demo.attiva() else avvio_manuale.leggi_avanzamento()
-    return {"bacheca": bacheca(d, servizi()) | {"proroghe": proroghe(d), "checklist": avvisi_checklist(d)},
-            "calendario": calendario(d),
+    studio = scadenze_studio(d["oggi"])                          # compito 17: DURC, polizze, iscrizioni
+    return {"bacheca": bacheca(d, servizi()) | {"proroghe": proroghe(d), "checklist": avvisi_checklist(d),
+                                                "studio": studio["avvisi"], "studio_da_inserire": studio["da_inserire"]},
+            "calendario": calendario(d) | {"studio": studio["scadenze"], "studio_soglia": studio["soglia"]},
             "cantiere": cantiere(d), "archivio": {"totale": len(d["gare"])},
             "eventi": eventi(d, creati, giri=giri, avanzamento=avanzamento)}
 
@@ -1697,6 +1704,53 @@ def api_studio_profilo_dati(request: Request, corpo: dict) -> dict:
     return esito | {"quadro": al_profilo.quadro(estrattore, _data_riferimento(corpo.get("data")))}
 
 
+def _scadenziario_studio():
+    from gare.studio.scadenze import Scadenziario
+
+    return Scadenziario(_estrattore())
+
+
+def scadenze_studio(oggi: date) -> dict:
+    """Per Bacheca e Calendario: se l'archivio dello studio non si legge, nessun avviso (la Bacheca resta intatta)."""
+    from gare.studio.archivio import radice_predefinita
+
+    vuoto = {"oggi": oggi.isoformat(), "soglia": None, "scadenze": [], "avvisi": [], "da_inserire": [], "chiuse": []}
+    if not (radice_predefinita() / "indice.db").exists():   # archivio mai usato: niente da creare per leggerlo
+        return vuoto
+    try:
+        return _scadenziario_studio().quadro(oggi, imp_mod.carica().giorni_avviso_studio)
+    except Exception as e:                                 # indice rovinato o bloccato: mai il testo dei documenti
+        return vuoto | {"errore": f"archivio dello studio non leggibile ({type(e).__name__})"}
+
+
+def api_studio_scadenze_dati(request: Request, corpo: dict) -> dict:
+    """GET: scadenze dello studio (dai documenti confermati e a mano). POST {azione: aggiungi, tipo, descrizione, data,
+    documento_id?} oppure {azione: chiudi, id, nota?}: la scadenza chiusa resta, con chi e quando."""
+    from gare.studio.scadenze import ScadenzaNonValida
+
+    oggi = date.today()
+    if request.method != "POST":
+        return scadenze_studio(oggi)
+    if demo.attiva():
+        raise RichiestaNonValida("Nella demo le scadenze dello studio non si modificano", 403)
+    sc = _scadenziario_studio()
+    azione = corpo.get("azione")
+    try:
+        if azione == "aggiungi":
+            documento = corpo.get("documento_id")
+            sc.aggiungi(str(corpo.get("tipo") or ""), str(corpo.get("descrizione") or ""), str(corpo.get("data") or ""),
+                        dec.nome_utente(), None if documento in (None, "") else _documento_id(documento))
+            messaggio = "Scadenza aggiunta"
+        elif azione == "chiudi":
+            sc.chiudi(_documento_id(corpo.get("id")), dec.nome_utente(), str(corpo.get("nota") or ""))
+            messaggio = "Scadenza chiusa (resta nello storico)"
+        else:
+            raise RichiestaNonValida("azione: 'aggiungi' o 'chiudi'")
+    except ScadenzaNonValida as e:
+        raise RichiestaNonValida(str(e)) from e
+    return sc.quadro(oggi, imp_mod.carica().giorni_avviso_studio) | {"messaggio": messaggio}
+
+
 api_studio = protetta(api_studio_dati, corpo_file=60 * 2**20)
 api_studio_cerca = protetta(api_studio_cerca_dati)
 api_studio_file = protetta(api_studio_file_dati)
@@ -1704,3 +1758,4 @@ api_studio_proposte = protetta(api_studio_proposte_dati)
 api_studio_estrai = protetta(api_studio_estrai_dati)
 api_studio_decidi = protetta(api_studio_decidi_dati)
 api_studio_profilo = protetta(api_studio_profilo_dati)
+api_studio_scadenze = protetta(api_studio_scadenze_dati)

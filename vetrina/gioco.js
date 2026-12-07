@@ -485,6 +485,10 @@ function pannelloImpostazioni(m) {
         <p class="tenue piccolo avviso-modelli"></p>
         <p class="tenue piccolo">Valgono da ora per i giri; il .env non si tocca.</p>
       </fieldset>
+      <fieldset><legend>Scadenze dello studio</legend>
+        <label>Avviso per DURC, polizze e iscrizioni (giorni prima)<input name="giorni_avviso_studio" type="number" min="1" max="365" step="1"
+          value="${i.giorni_avviso_studio ?? 30}" ${demo ? "disabled" : ""}></label>
+      </fieldset>
       ${demo ? `<p class="tenue">Nella demo si salva solo la qualità grafica, in questo browser.</p>` : ""}
       <button class="primario">Salva</button>
     </form>`);
@@ -498,7 +502,7 @@ function pannelloImpostazioni(m) {
         localStorage.setItem(CHIAVE_QUALITA, nuova);
       } else {
         const corpo = { piano: f.piano.value, qualita_grafica: nuova, profilo_hardware: f.profilo_hardware.value,
-          modello_locale: f.modello_locale.value.trim() };
+          modello_locale: f.modello_locale.value.trim(), giorni_avviso_studio: Number(f.giorni_avviso_studio.value) };
         for (const n of ["tetto_giorno_eur", "tetto_settimana_eur", "tetto_mese_eur", "cambio_usd_eur"]) {
           corpo[n] = f[n].value === "" ? null : Number(f[n].value);
         }
@@ -853,7 +857,7 @@ function apriBacheca() {
   if (!b) return;
   const r = b.ricerca, d = b.decisioni, sp = b.spesa;
   const p = pannello("📌 Bacheca", `${AVVISO_CV(stato?.curriculum_esempio)}${(b.proroghe || []).map((x) =>
-    `<p class="errore proroga">📅 <b>${esc(x.testo)}</b> · ${esc(x.id_fonte)} – ${esc(x.titolo)}</p>`).join("")}${avvisiChecklist(b.checklist)}
+    `<p class="errore proroga">📅 <b>${esc(x.testo)}</b> · ${esc(x.id_fonte)} – ${esc(x.titolo)}</p>`).join("")}${avvisiChecklist(b.checklist)}${avvisiStudio(b.studio, b.studio_da_inserire)}
     <div class="cartellini">
       <button type="button" class="cartellino giallo" data-k="ricerca"><b>Ultima ricerca</b>
         <span>${r ? `${r.nuovi ?? "—"} nuovi · ${r.trovati ?? "—"} trovati` : "nessuna ricerca"}</span></button>
@@ -923,7 +927,7 @@ function apriCalendario(giorno = null) {
   const scelte = giorno ? per[giorno] || [] : c.scadenze.filter((s) => s.giorni >= 0);
   const avvisiProroghe = (c.proroghe || []).map((x) => `<p class="errore proroga">📅 <b>${esc(x.testo)}</b> · ${esc(x.id_fonte)} – ${esc(x.titolo)}
     ${x.id_procedura ? `<button type="button" class="primario piccolo" data-id="${esc(x.id_procedura)}">Apri</button>` : ""}</p>`).join("")
-    + avvisiChecklist(c.checklist);
+    + avvisiChecklist(c.checklist) + avvisiStudio((c.studio || []).filter((s) => s.urgenza !== "normale"), []);
   const scelta = `<div class="vista-calendario"><button type="button" data-v="mese" class="${vistaCalendario === "mese" ? "scelto" : ""}">Mese</button>
     <button type="button" data-v="elenco" class="${vistaCalendario === "elenco" ? "scelto" : ""}">Elenco</button>
     ${vistaCalendario === "elenco" ? `<label><input type="checkbox" class="passate" ${anchePassate ? "checked" : ""}> anche passate</label>` : ""}</div>`;
@@ -1414,6 +1418,16 @@ function studioCurriculum(corpo, d, dis, salva) {
     $("form", corpo).addEventListener("submit", (ev) => { ev.preventDefault(); leggiDom(); salva("curriculum", cv); });
   };
   disegna();
+}
+
+// ---------------------------------------------------------------- compito 17, blocco 3: scadenze dello studio
+function avvisiStudio(lista, daInserire) {
+  if (!lista?.length && !daInserire?.length) return "";
+  const quando = (x) => x.giorni < 0 ? `scaduta da ${-x.giorni} gg` : x.giorni === 0 ? "oggi" : `tra ${x.giorni} gg`;
+  return `<div class="avvisi-checklist avvisi-studio">${lista?.length ? `<p class="attenzione">🗂️ <b>Documenti dello studio: ${lista.length} ${lista.length === 1 ? "scadenza" : "scadenze"} da rinnovare</b></p>
+    <ul>${lista.map((x) => `<li class="${esc(x.urgenza)}"><i class="q ${esc(x.urgenza)}"></i><b>${esc(x.tipo_nome)}</b> · ${esc(x.descrizione)}
+      <span class="tenue">· ${dataIt(x.data)} (${quando(x)})${x.origine === "a mano" ? " · inserita a mano" : ""}</span></li>`).join("")}</ul>` : ""}
+    ${(daInserire || []).map((x) => `<p class="attenzione piccolo">🗂️ ${esc(x.documento)}: documento scansionato, inserisci la scadenza a mano.</p>`).join("")}</div>`;
 }
 
 // ---------------------------------------------------------------- compito 17, blocco 1: checklist della Domanda

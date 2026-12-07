@@ -60,6 +60,7 @@ app = st.App(
         Route("/api/studio/estrai", api.api_studio_estrai, methods=["POST"]),
         Route("/api/studio/decidi", api.api_studio_decidi, methods=["POST"]),
         Route("/api/studio/profilo", api.api_studio_profilo, methods=["GET", "POST"]),
+        Route("/api/studio/scadenze", api.api_studio_scadenze, methods=["GET", "POST"]),
         Mount("/gioco", FileVetrina(directory=CARTELLA / "vetrina", html=False), name="gioco"),
     ],
 )
