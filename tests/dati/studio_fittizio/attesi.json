@@ -1,0 +1,48 @@
+{
+ "visura": {
+  "ragione_sociale": "DEMO INGEGNERIA S.R.L.",
+  "forma_giuridica": "società a responsabilità limitata",
+  "partita_iva": "00000000001",
+  "codice_fiscale": "00000000001",
+  "sede": "Via di Prova 12, 00100 Roma (RM)",
+  "pec": "demoingegneria@pec-prova.invalid",
+  "legale_rappresentante": "Mario Prova"
+ },
+ "cv": {
+  "nome": "Giulia Esempio",
+  "titolo": "Ingegnere civile",
+  "anno_laurea": "2012",
+  "anno_abilitazione": "2013",
+  "albo": "Ordine degli Ingegneri della Provincia di Prova",
+  "numero_iscrizione": "A-0000",
+  "data_iscrizione": "10/02/2014"
+ },
+ "certificato": {
+  "committente": "Comune di Esempio",
+  "descrizione": "Progettazione definitiva ed esecutiva e direzione dei lavori per l'adeguamento sismico e l'efficientamento energetico della scuola primaria «Esempio»",
+  "data_fine": "30/04/2024",
+  "importo_lavori": "1.924.567,89",
+  "prestazioni": [
+   "progettazione definitiva",
+   "progettazione esecutiva",
+   "direzione dei lavori"
+  ],
+  "quota": "60%",
+  "id_opere": [
+   "E.08",
+   "S.03",
+   "IA.02"
+  ]
+ },
+ "polizza": {
+  "compagnia": "Assicurazioni di Prova S.p.A.",
+  "numero": "RCP/000/0001",
+  "massimale": "2.500.000,00",
+  "scadenza": "31/12/2026"
+ },
+ "durc": {
+  "data_emissione": "01/10/2026",
+  "scadenza": "29/01/2027",
+  "esito": "regolare"
+ }
+}

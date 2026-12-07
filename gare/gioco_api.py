@@ -1606,6 +1606,60 @@ def api_studio_file_dati(request: Request, _corpo=None) -> Response:
                              "X-Content-Type-Options": "nosniff"})
 
 
+def _documento_id(valore) -> int:
+    try:
+        return int(valore)
+    except (TypeError, ValueError) as e:
+        raise RichiestaNonValida("Documento non valido") from e
+
+
+def _estrattore():
+    from gare.studio.estrazione import Estrattore
+
+    return Estrattore(_archivio_studio().indice)
+
+
+def api_studio_proposte_dati(request: Request, _corpo) -> dict:
+    """GET ?id=: i campi proposti dal modello locale per il documento, con pagina, citazione e ultima decisione."""
+    from gare.studio.estrazione import EstrazioneNonPossibile
+
+    try:
+        return _estrattore().campi(_documento_id(request.query_params.get("id")))
+    except EstrazioneNonPossibile as e:
+        raise RichiestaNonValida(str(e), 404) from e
+
+
+def api_studio_estrai_dati(request: Request, corpo: dict) -> dict:
+    """POST {id}: estrazione con il modello LOCALE (mai le API). Il modello propone, la persona decide campo per campo."""
+    from gare.studio.estrazione import EstrazioneNonPossibile
+
+    if demo.attiva():
+        raise RichiestaNonValida("Nella demo l'estrazione con il modello locale è spenta", 403)
+    doc_id = _documento_id(corpo.get("id"))
+    estrattore = _estrattore()
+    try:
+        estrattore.estrai(doc_id)
+    except EstrazioneNonPossibile as e:
+        raise RichiestaNonValida(str(e), 409) from e
+    return estrattore.campi(doc_id)
+
+
+def api_studio_decidi_dati(request: Request, corpo: dict) -> dict:
+    """POST {proposta_id, azione: confermata|modificata|scartata, valore?}: una riga nuova, lo storico resta."""
+    from gare.studio.estrazione import EstrazioneNonPossibile
+
+    if demo.attiva():
+        raise RichiestaNonValida("Nella demo le decisioni sui documenti dello studio non si salvano", 403)
+    try:
+        return _estrattore().decidi(_documento_id(corpo.get("proposta_id")), str(corpo.get("azione") or ""),
+                                    dec.nome_utente(), corpo.get("valore"))
+    except EstrazioneNonPossibile as e:
+        raise RichiestaNonValida(str(e)) from e
+
+
 api_studio = protetta(api_studio_dati, corpo_file=60 * 2**20)
 api_studio_cerca = protetta(api_studio_cerca_dati)
 api_studio_file = protetta(api_studio_file_dati)
+api_studio_proposte = protetta(api_studio_proposte_dati)
+api_studio_estrai = protetta(api_studio_estrai_dati)
+api_studio_decidi = protetta(api_studio_decidi_dati)
