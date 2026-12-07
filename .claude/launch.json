@@ -30,6 +30,36 @@
         "set MODALITA_DEMO=1&& .venv\\Scripts\\python.exe -m streamlit run cruscotto.py --server.address localhost --server.port 8502 --server.headless true --browser.gatherUsageStats false --client.toolbarMode minimal"
       ],
       "port": 8502
+    },
+    {
+      "name": "gioco-prova",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": [
+        "-m",
+        "streamlit",
+        "run",
+        "gestionale.py",
+        "--server.address",
+        "localhost",
+        "--server.headless",
+        "true",
+        "--browser.gatherUsageStats",
+        "false",
+        "--client.toolbarMode",
+        "minimal",
+        "--server.port",
+        "8503"
+      ],
+      "port": 8503
+    },
+    {
+      "name": "gioco-demo",
+      "runtimeExecutable": "cmd.exe",
+      "runtimeArgs": [
+        "/c",
+        "set MODALITA_DEMO=1&& .venv\\Scripts\\python.exe -m streamlit run gestionale.py --server.address localhost --server.port 8504 --server.headless true --browser.gatherUsageStats false --client.toolbarMode minimal"
+      ],
+      "port": 8504
     }
   ]
 }
