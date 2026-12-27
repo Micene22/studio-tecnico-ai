@@ -593,6 +593,10 @@ function bloccoRaccolta(r) {
 }
 
 async function apriRaccoglitore(a) {
+  if (a.ufficio === "redazione") {               // compito 17: gli agenti della Redazione aprono le bozze
+    apriRedazione(a);
+    return inquadraAgente(a.chiave);
+  }
   const p = pannello(`${a.nome}`, `<p class="tenue">${esc(a.funzione)}</p>
     <div class="riga-stato"><b>${esc(NOMI_STATO[a.stato] || a.stato)}</b> · ${esc(a.motivo)}</div>${dettaglioAgente(a)}
     <div class="corpo-raccoglitore">…</div>`);
@@ -1467,9 +1471,11 @@ function disegnaZip(corpo, f) {
       ${riga("04_Decisioni.pdf", f.storico.length, f.storico.length ? `${f.storico.length} ${f.storico.length === 1 ? "timbro" : "timbri"}` : "nessun timbro")}
       ${riga("05_Checklist.pdf", r?.totale, r?.totale ? `${r.fatte} fatte su ${r.totale}` : "nessuna voce")}
       ${riga(`06_Prodotti/ (${z.prodotti.length})`, z.prodotti.length, z.prodotti.length ? esc(z.prodotti.map((d) => d.nome).join(", "))
-        : "nessuna bozza ancora: arrivano con la Redazione")}
+        : "nessuna bozza ancora: si preparano qui sotto")}
     </ul>
+    <h3>Bozze della Domanda</h3><div class="bozze-gara">${bloccoBozze(f.redazione)}</div>
     <div class="riga-pulsanti"><button type="button" class="primario scarica-zip">⬇️ Scarica ZIP</button></div>`;
+  collegaBozze($(".bozze-gara", corpo), f.redazione, () => apriFascicolo(f.id_procedura, "zip"));
   $(".scarica-zip", corpo).addEventListener("click", async (ev) => {
     ev.target.disabled = true;
     try {
@@ -1841,4 +1847,70 @@ function disegnaScadenzeStudio(corpo, q, d) {
       disegnaScadenzeStudio(corpo, r, d);
     } catch (e) { avviso(e.message, true); }
   });
+}
+
+// ---------------------------------------------------------------- compito 17, blocco 4: Ufficio Redazione
+// Le bozze in DOCX della Domanda: le compone il codice dai dati confermati, restano su questo computer.
+function bloccoBozze(r) {
+  if (!r) return "";
+  const ultime = r.bozze.filter((b, i, tutte) => tutte.findIndex((x) => x.tipo === b.tipo) === i);
+  const vecchie = r.bozze.filter((b) => !ultime.includes(b));
+  const riga = (b) => `<li><b>${esc(b.nome)}</b> <span class="tenue piccolo">versione ${b.versione}${r.demo ? "" : ` · ${esc(oraIt(b.creato))}`}</span>
+    <button type="button" class="piccolo" data-bozza="${esc(b.file)}">⬇️ DOCX</button></li>`;
+  return `${ultime.length ? `<ul class="elenco-bozze">${ultime.map(riga).join("")}</ul>` : `<p class="tenue">Nessuna bozza ancora.</p>`}
+    ${vecchie.length ? `<details><summary>Versioni precedenti (${vecchie.length})</summary><ul class="elenco-bozze">${vecchie.map(riga).join("")}</ul></details>` : ""}
+    <p class="tenue piccolo">Ogni pagina porta «BOZZA - NON INVIARE»; in testa c'è l'elenco dei campi da controllare. Quello che manca resta vuoto.</p>
+    ${r.perche_no ? `<p class="tenue">${esc(r.perche_no)}.</p>`
+      : `<div class="riga-pulsanti"><button type="button" class="primario prepara-bozze">📝 ${r.bozze.length ? "Prepara una nuova versione" : "Prepara le bozze"}</button></div>`}`;
+}
+
+function collegaBozze(box, r, dopo) {
+  if (!box || !r) return;
+  for (const b of box.querySelectorAll("[data-bozza]")) b.addEventListener("click", () => scaricaBozza(r.id_procedura, b.dataset.bozza));
+  $(".prepara-bozze", box)?.addEventListener("click", async (ev) => {
+    ev.target.disabled = true;
+    try {
+      const esito = await api("/api/redazione", { id_procedura: r.id_procedura });
+      avviso(esito.messaggio);
+      await dopo();
+      aggiornaTutto().catch(() => {});
+    } catch (e) {
+      ev.target.disabled = false;
+      avviso(e.message, true);
+    }
+  });
+}
+
+async function scaricaBozza(id, file) {
+  try {
+    const r = await fetch(`/api/redazione/file?id=${encodeURIComponent(id)}&file=${encodeURIComponent(file)}`, {
+      cache: "no-store", credentials: "same-origin", headers: { "X-Gestionale-Token": TOKEN } });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).errore || `Errore ${r.status}`);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await r.blob());
+    a.download = file;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    avviso(`Scaricato ${file}`);
+  } catch (e) {
+    avviso(e.message, true);
+  }
+}
+
+async function apriRedazione(agente) {
+  let d;
+  try { d = await api("/api/redazione"); } catch (e) { return avviso(e.message, true); }
+  const a = stato.agenti.find((x) => x.chiave === agente.chiave) || agente;
+  const p = pannello("📝 Ufficio Redazione", `<div class="riga-stato"><b>${esc(a.nome)}</b> · ${esc(NOMI_STATO[a.stato] || a.stato)} · ${esc(a.motivo)}</div>
+    <details class="dettaglio-agente-studio"><summary>Dettaglio dell'agente</summary>${dettaglioAgente(a)}</details>
+    <p class="tenue piccolo">Bozze in DOCX per le gare con «Partecipo», solo dai dati confermati. Restano su questo computer: niente AI, niente invio.
+      ${d.demo ? "<b>Demo: studio e documenti fittizi.</b>" : ""}</p>
+    ${d.gare.map((g, i) => `<section class="gara-redazione"><h3>${esc(g.titolo)}</h3><p class="tenue piccolo">${esc(g.id_fonte)}
+      · <a href="#" data-fascicolo="${esc(g.id_procedura)}">apri il fascicolo</a></p><div data-gara="${i}">${bloccoBozze(g)}</div></section>`).join("")
+      || `<p class="tenue">Nessuna gara con «Partecipo»: il timbro si mette dal fascicolo.</p>`}`);
+  p.classList.add("largo");
+  d.gare.forEach((g, i) => collegaBozze($(`[data-gara="${i}"]`, p), g, () => apriRedazione(a)));
+  for (const l of p.querySelectorAll("[data-fascicolo]")) l.addEventListener("click", (ev) => { ev.preventDefault(); apriFascicolo(l.dataset.fascicolo, "zip"); });
 }

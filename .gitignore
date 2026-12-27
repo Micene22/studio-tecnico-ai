@@ -18,3 +18,6 @@ vetrina/_scaricati/
 
 # archivio dello studio della demo: documenti fittizi generati da carica_demo (compito 17, blocco 3)
 /demo/studio/
+
+# bozze della Domanda per la gara della demo, generate da carica_demo (compito 17, blocco 4)
+/demo/prodotti/

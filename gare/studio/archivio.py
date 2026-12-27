@@ -43,7 +43,10 @@ MODELLO_EMBEDDING = "text-embedding-nomic-embed-text-v1.5"
 
 def radice_predefinita() -> Path:
     """dati/studio/ (escluso da git); in demo demo/studio/, con i documenti fittizi generati da carica_demo."""
-    return CARTELLA_PROGETTO / ("demo" if demo.attiva() else "dati") / "studio"
+    if demo.attiva():
+        from gare.studio.demo_studio import CARTELLA_STUDIO_DEMO
+        return CARTELLA_STUDIO_DEMO
+    return CARTELLA_PROGETTO / "dati" / "studio"
 
 
 # ---------------------------------------------------------------- embedding (solo LM Studio, in locale)

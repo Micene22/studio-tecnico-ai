@@ -481,7 +481,7 @@ NOMI_STATI = {"lavoro": "al lavoro", "attesa": "in attesa", "errore": "errore", 
 @dataclass
 class Reparto:
     """Un edificio del campus: stato vero dal database e dai log, 1-2 numeri sull'etichetta, dettaglio al passaggio."""
-    chiave: str                 # 'gare' | 'schede' | 'scadenziario' | 'archivio_studio' | 'email' | 'contabilita'
+    chiave: str                 # 'gare' | 'schede' | 'scadenziario' | 'archivio_studio' | 'redazione' | 'email' | 'contabilita'
     nome: str
     stato: str                  # uno di STATI_REPARTO
     etichette: list[str] = field(default_factory=list)
@@ -517,7 +517,7 @@ def stati_reparti(gare: list[Gara], ultima: UltimaRicerca | None, decisioni: dic
                   oggi: date, *, coda_schede: int = 0, ricerca_in_corso: bool = False,
                   giro_in_corso: str | None = None, giri: dict | None = None,
                   avviso_mattina: str | None = None, proroghe: list | None = None,
-                  studio: dict | None = None) -> list[Reparto]:
+                  studio: dict | None = None, redazione: dict | None = None) -> list[Reparto]:
     """Stato di ogni reparto, con la stessa logica del Riepilogo. Nessun movimento finto: 'lavoro' solo con un
     giro o una ricerca davvero in corso.
 
@@ -588,6 +588,7 @@ def stati_reparti(gare: list[Gara], ultima: UltimaRicerca | None, decisioni: dic
     reparti.append(Reparto("scadenziario", "Scadenziario", stato, etichette, dettaglio, "Scadenziario", motivo))
 
     reparti.append(reparto_archivio_studio(studio))
+    reparti.append(reparto_redazione(redazione))
 
     # ---- reparti in arrivo: grigi, non cliccabili
     for chiave, nome in (("email", "Email"), ("contabilita", "Contabilità")):
@@ -625,6 +626,22 @@ def reparto_archivio_studio(studio: dict | None) -> Reparto:
     else:
         stato, motivo = "fermo", "Archivio in ordine"
     return Reparto("archivio_studio", nome, stato, etichette, dettaglio, None, motivo)   # solo nel gioco
+
+
+def reparto_redazione(redazione: dict | None) -> Reparto:
+    """Compito 17, blocco 4: le bozze della Domanda per le gare con «Partecipo» (solo nel gioco)."""
+    r = redazione or {"gare": 0, "senza_scheda": 0, "bozze": 0, "agenti": {}}
+    mancano = max((a["mancano"] for a in r["agenti"].values()), default=0)
+    etichette = [_plurale(r["bozze"], "bozza", "bozze")] + ([f"{mancano} da preparare"] if mancano else [])
+    dettaglio = [f"Gare con «Partecipo»: {r['gare']}", f"Bozze in DOCX: {r['bozze']}"]
+    if r["senza_scheda"]:
+        dettaglio.append(f"Senza scheda del disciplinare: {r['senza_scheda']}")
+    if mancano:
+        stato, motivo = "attesa", _plurale(mancano, "gara", "gare") + " con bozze da preparare"
+    else:
+        stato = "fermo"
+        motivo = "Bozze pronte da controllare" if r["bozze"] else "Nessuna gara con «Partecipo» e la scheda pronta"
+    return Reparto("redazione", "Ufficio Redazione", stato, etichette, dettaglio, None, motivo)
 
 
 def leggi_coda_schede(conn) -> int:
@@ -711,7 +728,7 @@ def stati_agenti(agenti, dati: DatiAgenti, gare: list[Gara], ultima: UltimaRicer
                  schede: dict, scadenze: list, oggi: date, *, coda_schede: int = 0, ricerca_in_corso: bool = False,
                  giro_in_corso: str | None = None, giri: dict | None = None, avviso_mattina: str | None = None,
                  proroghe: list | None = None, esiti_requisiti: tuple[dict, list] | None = None,
-                 studio: dict | None = None) -> dict[str, StatoAgente]:
+                 studio: dict | None = None, redazione: dict | None = None) -> dict[str, StatoAgente]:
     """Stato di ogni agente dai dati veri, con la stessa logica dei reparti (stati_reparti). Nessun movimento finto:
     "lavoro" solo con una ricerca o un giro davvero in corso. Priorità: errore > lavoro > attesa > fermo."""
     from gare import decisioni as dec
@@ -927,7 +944,18 @@ def stati_agenti(agenti, dati: DatiAgenti, gare: list[Gara], ultima: UltimaRicer
         return StatoAgente(a.chiave, s, m, lavoro, None, "",
                            modello="nessun modello: date dai campi confermati e da quelle inserite a mano")
 
-    regole = {"ricerca": r_ricerca, "studio_indice": r_studio_indice, "studio_estrazione": r_studio_estrazione,
+    def r_redazione(a):                                          # compito 17, blocco 4
+        n = ((redazione or {}).get("agenti") or {}).get(a.chiave) or {"mancano": 0, "bozze": 0, "ultima": None}
+        if n["mancano"]:
+            s, m = "attesa", _plurale(n["mancano"], "gara", "gare") + " con bozze da preparare"
+        else:
+            s, m = "fermo", "Bozze pronte da controllare" if n["bozze"] else "Nessuna bozza da preparare"
+        u = n["ultima"]
+        return StatoAgente(a.chiave, s, m, f"{u['file']} · {_plurale(n['bozze'], 'bozza', 'bozze')} in tutto" if u else "Nessuna bozza",
+                           datetime.fromisoformat(u["creato"]) if u else None, "da controllare" if u else "",
+                           modello="nessun modello: solo dati confermati, in locale")
+
+    regole = {"redazione": r_redazione, "ricerca": r_ricerca, "studio_indice": r_studio_indice, "studio_estrazione": r_studio_estrazione,
               "studio_scadenze": r_studio_scadenze, "triage": r_triage, "scheda": r_scheda, "requisiti": r_requisiti,
               "raccolta": r_raccolta,
               "sintesi": r_sintesi, "decisioni": r_decisioni, "scadenze": r_scadenze,
@@ -936,7 +964,7 @@ def stati_agenti(agenti, dati: DatiAgenti, gare: list[Gara], ultima: UltimaRicer
 
 
 REGOLE_AGENTI = ("ricerca", "triage", "raccolta", "scheda", "requisiti", "sintesi", "decisioni", "scadenze", "in_arrivo",
-                 "studio_indice", "studio_estrazione", "studio_scadenze")
+                 "studio_indice", "studio_estrazione", "studio_scadenze", "redazione")
 NOMI_RACCOLTA = {"scaricati": "documenti scaricati", "da_controllare": "documenti da controllare",
                  "da_caricare_a_mano": "documenti da caricare a mano", "errore": "errore, si riprova"}
 

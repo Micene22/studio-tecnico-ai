@@ -290,11 +290,13 @@ def mostra_home():
     proroghe_ = scad.proroghe(gare_, decisioni_)
     from gare.studio.riassunto import riassunto as riassunto_studio
     studio_ = riassunto_studio(OGGI, impostazioni.carica().giorni_avviso_studio)   # compito 17: solo numeri
+    from gare.redazione.prodotti import riassunto as riassunto_redazione
+    redazione_ = riassunto_redazione(gare_, decisioni_, schede_)
     reparti = dati.stati_reparti(gare_, ultima_, decisioni_, schede_, scadenze_, OGGI, coda_schede=coda,
-                                 proroghe=proroghe_, studio=studio_, **vivi)
+                                 proroghe=proroghe_, studio=studio_, redazione=redazione_, **vivi)
     stati = dati.stati_agenti(AGENTI, da, gare_, ultima_, decisioni_, schede_, scadenze_, OGGI, coda_schede=coda,
                               proroghe=proroghe_, esiti_requisiti=dati.conta_esiti_requisiti(schede_, OGGI),
-                              studio=studio_, **vivi)
+                              studio=studio_, redazione=redazione_, **vivi)
     scelto = home.campus(reparti, stati, forza_2d=st.query_params.get("vetrina") == "2d")
     if scelto and (agente := per_chiave(scelto)):
         pannello_agente(agente, stati[scelto], apri_pagina=home.apri_scheda, chiudi=home.chiudi_pannello)

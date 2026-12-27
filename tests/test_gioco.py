@@ -89,7 +89,8 @@ def test_senza_token_giusto_401(client, token):
                                  ("GET", "/api/studio/proposte?id=1"), ("POST", "/api/studio/estrai"),
                                  ("POST", "/api/studio/decidi"), ("GET", "/api/studio/profilo"),
                                  ("POST", "/api/studio/profilo"), ("GET", "/api/studio/scadenze"),
-                                 ("POST", "/api/studio/scadenze")]:
+                                 ("POST", "/api/studio/scadenze"), ("GET", "/api/redazione"),
+                                 ("POST", "/api/redazione"), ("GET", "/api/redazione/file?id=x&file=y")]:
             r = client.request(metodo, percorso, json={} if metodo == "POST" else None)
             assert r.status_code == 401, (metodo, percorso)
             assert "reparti" not in r.text
@@ -545,7 +546,7 @@ def test_cantiere_quattro_lotti_senza_sovrapposizioni():
     import math
     c = _costanti_luoghi()
     lotti, lato = c["lotti"], c["lato"] * c["scala"]
-    assert len(lotti) == 4 and len(c["edifici"]) == 6 and len(c["fissi"]) == 4
+    assert len(lotti) == 4 and len(c["edifici"]) == 7 and len(c["fissi"]) == 4
     for i, (x, z) in enumerate(lotti):
         # dentro l'anello stradale (bordo interno della strada) e lontano da edifici, Podio, Bacheca, Calendario
         assert abs(x) + lato / 2 <= c["strada"] and abs(z) + lato / 2 <= c["strada"], (x, z)

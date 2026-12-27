@@ -7,7 +7,7 @@ Cartelle numerate:
   03_Requisiti.pdf              l'esito dei requisiti (contiene dati dello studio: resta sul PC)
   04_Decisioni.pdf              lo storico dei timbri
   05_Checklist.pdf              voci, spunte e note
-  06_Prodotti/                  le bozze prodotte (dati/prodotti/<id_fonte>/, dal blocco 4)
+  06_Prodotti/                  le bozze prodotte in DOCX, tutte le versioni (dati/prodotti/<id_fonte>/)
   LEGGIMI.txt                   solo nella demo: i dati sono di demo
 I PDF li scrive fpdf2. Il carattere è DejaVu Sans o Arial se ci sono sul PC (si leggono soltanto); altrimenti
 Helvetica, con i caratteri fuori dal latin-1 sostituiti.
@@ -328,7 +328,7 @@ def voci_fascicolo(f: dict, dati_scheda: dict | None, checklist: dict | None, do
     for p in prodotti:
         voci.append(VoceZip(f"06_Prodotti/{nome_sicuro(p.name)}", p.read_bytes(), "bozza prodotta (da controllare)"))
     if not prodotti:
-        mancanti.append("Prodotti: nessuna bozza ancora (domanda e dichiarazioni arrivano con il blocco 4)")
+        mancanti.append("Prodotti: nessuna bozza ancora (si preparano dalla scheda Fascicolo, con «Partecipo»)")
     if demo:
         voci.append(VoceZip("LEGGIMI.txt", LEGGIMI_DEMO.encode("utf-8"), "avviso: dati di demo"))
     visti = set()

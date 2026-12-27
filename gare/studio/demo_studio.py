@@ -13,7 +13,7 @@ from fpdf import FPDF
 
 from gare.demo import CARTELLA_DEMO, data_demo
 
-CARTELLA_STUDIO_DEMO = CARTELLA_DEMO / "studio"
+CARTELLA_STUDIO_DEMO = CARTELLA_DEMO / "studio" / "v2"      # v2: la visura è dello stesso «Studio Associato Demo» del profilo
 MODELLO_DEMO = "risposte preparate della demo (nessun modello)"
 
 
@@ -46,15 +46,15 @@ def documenti(oggi: date) -> list[dict]:
     anno_bilancio = oggi.year - 1
     voci = []
 
-    righe = ["Denominazione: STUDIO DEMO INGEGNERIA S.R.L.", "Forma giuridica: societa a responsabilita limitata",
+    righe = ["Denominazione: STUDIO ASSOCIATO DEMO INGEGNERIA E ARCHITETTURA", "Forma giuridica: associazione professionale",
              "Codice fiscale e numero di iscrizione: 00000000000", "Partita IVA: 00000000000",
              "Indirizzo sede legale: VIA DELLA DEMO 1 - 00100 CITTA DI PROVA",
              "Domicilio digitale/PEC: studiodemo@pec-prova.invalid",
-             "Amministratore unico e legale rappresentante: ANNA DEMO"]
+             "Associato e legale rappresentante: ANNA DEMO"]
     voci.append({"categoria": "visura", "nome": "Visura_FITTIZIA_Studio_Demo.pdf",
                  "titolo": "VISURA ORDINARIA (FITTIZIA)", "righe": righe, "risposta": {
-                     "ragione_sociale": _v("STUDIO DEMO INGEGNERIA S.R.L.", righe[0]),
-                     "forma_giuridica": _v("societa a responsabilita limitata", righe[1]),
+                     "ragione_sociale": _v("STUDIO ASSOCIATO DEMO INGEGNERIA E ARCHITETTURA", righe[0]),
+                     "forma_giuridica": _v("associazione professionale", righe[1]),
                      "partita_iva": _v("00000000000", righe[3]), "codice_fiscale": _v("00000000000", righe[2]),
                      "sede": _v("VIA DELLA DEMO 1 - 00100 CITTA DI PROVA", righe[4]),
                      "pec": _v("studiodemo@pec-prova.invalid", righe[5]),

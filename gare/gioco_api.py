@@ -221,11 +221,15 @@ def stato(_request=None, _corpo=None) -> dict:
     d = _leggi_tutto()
     vivi = _vivi()
     studio = riassunto_studio(d["oggi"])                          # compito 17: Archivio dello studio, solo numeri
+    from gare.redazione import prodotti
+    redazione = prodotti.riassunto(d["gare"], d["decisioni"], d["schede"])
     reparti = dati.stati_reparti(d["gare"], d["ultima"], d["decisioni"], d["schede"], d["scadenze"], d["oggi"],
-                                 coda_schede=d["coda"], proroghe=d["proroghe"], studio=studio, **vivi)
+                                 coda_schede=d["coda"], proroghe=d["proroghe"], studio=studio, redazione=redazione,
+                                 **vivi)
     stati = dati.stati_agenti(AGENTI, d["agenti"], d["gare"], d["ultima"], d["decisioni"], d["schede"], d["scadenze"],
                               d["oggi"], coda_schede=d["coda"], proroghe=d["proroghe"],
-                              esiti_requisiti=dati.conta_esiti_requisiti(d["schede"], d["oggi"]), studio=studio, **vivi)
+                              esiti_requisiti=dati.conta_esiti_requisiti(d["schede"], d["oggi"]), studio=studio,
+                              redazione=redazione, **vivi)
     profilo, _ = dati.carica_profilo()
     return {
         "oggi": d["oggi"].isoformat(), "demo": demo.attiva(), "studio": profilo.nome,
@@ -570,7 +574,7 @@ def fascicolo_completo(id_procedura: str) -> tuple[dict, dict | None]:
         "sintesi": acceso and bool((f["requisiti"] or {}).get("lotti")),
         "rifai_scheda": acceso and f["scheda"] is not None,
         "riprova_raccolta": acceso and raccolta is not None and raccolta["stato"] != "scaricati"},
-        "contenuto_zip": contenuto_zip(g.id_fonte)}, schede.get(id_procedura)
+        "contenuto_zip": contenuto_zip(g.id_fonte), "redazione": redazione_gara(g, schede.get(id_procedura), storico)}, schede.get(id_procedura)
 
 
 def contenuto_zip(id_fonte: str) -> dict:
@@ -1766,3 +1770,73 @@ api_studio_estrai = protetta(api_studio_estrai_dati)
 api_studio_decidi = protetta(api_studio_decidi_dati)
 api_studio_profilo = protetta(api_studio_profilo_dati)
 api_studio_scadenze = protetta(api_studio_scadenze_dati)
+
+
+# ---------------------------------------------------------------- Ufficio Redazione (compito 17, blocco 4)
+
+def redazione_gara(g, dati_scheda: dict | None, storico: list) -> dict:
+    """Le bozze di una gara e se si possono preparare (serve «Partecipo» e la scheda; nella demo sono già pronte)."""
+    from gare.redazione import prodotti
+
+    if demo.attiva():
+        perche = "Nella demo le bozze sono già pronte: si scaricano, non si rigenerano"
+    elif not storico or storico[0].decisione != "partecipo":
+        perche = "Le bozze si preparano per le gare con «Partecipo»"
+    elif not dati_scheda:
+        perche = "Serve la scheda del disciplinare"
+    else:
+        perche = None
+    return {"id_procedura": g.id_procedura, "id_fonte": g.id_fonte, "titolo": g.titolo, "perche_no": perche,
+            "bozze": prodotti.elenco(g.id_fonte), "tipi": {k: t.nome for k, t in prodotti.TIPI.items()}, "demo": demo.attiva()}
+
+
+def api_redazione_dati(request: Request, corpo: dict) -> dict:
+    """GET: le gare con «Partecipo» e le loro bozze. POST {id_procedura, tipi?}: prepara le bozze in DOCX (versioni
+    nuove, mai sovrascritte) sul PC. Niente AI, niente Supabase, niente API."""
+    from gare.redazione import contesto, prodotti
+
+    if request.method != "POST":
+        with db.connetti() as conn:
+            gare, correnti, schede = dati.leggi_gare(conn), dec.correnti(conn), dati.leggi_schede_ultime(conn)
+        return {"demo": demo.attiva(), "gare": [redazione_gara(g, schede.get(g.id_procedura), [correnti[g.id_procedura]])
+                                                 for g in prodotti.partecipate(gare, correnti)]}
+    if demo.attiva():
+        raise RichiestaNonValida("Nella demo le bozze sono già pronte: non si rigenerano", 403)
+    id_procedura, tipi = str(corpo.get("id_procedura") or ""), corpo.get("tipi")
+    if tipi is not None and not (isinstance(tipi, list) and tipi and all(isinstance(t, str) for t in tipi)):
+        raise RichiestaNonValida("Bozze da preparare non valide")
+    with db.connetti() as conn:
+        g = _gara(dati.leggi_gare(conn), id_procedura)
+        dati_scheda = dati.leggi_schede_ultime(conn).get(id_procedura)
+        storico = dec.storico(conn, "TED", id_procedura)
+    if perche := redazione_gara(g, dati_scheda, storico)["perche_no"]:
+        raise RichiestaNonValida(perche, 409)
+    gara = {"id_fonte": g.id_fonte, "id_procedura": g.id_procedura, "titolo": g.titolo, "stazione": g.stazione_appaltante,
+            "scadenza": g.scadenza.isoformat() if g.scadenza else None}
+    try:
+        nuovi = prodotti.crea(contesto.costruisci(gara, dati_scheda, datetime.now()), tipi)
+    except prodotti.BozzaNonPossibile as e:
+        raise RichiestaNonValida(str(e)) from e
+    return redazione_gara(g, dati_scheda, storico) | {"nuovi": nuovi, "messaggio": f"Pronte {len(nuovi)} bozze: controllare i campi segnalati"
+                                                      if len(nuovi) != 1 else f"Pronta {nuovi[0]}: controllare i campi segnalati"}
+
+
+def api_redazione_file_dati(request: Request, _corpo=None) -> Response:
+    """GET ?id=<procedura>&file=<nome dell'elenco>: scarica una bozza."""
+    from urllib.parse import quote
+
+    from gare.redazione import prodotti
+
+    with db.connetti() as conn:
+        g = _gara(dati.leggi_gare(conn), request.query_params.get("id", ""))
+    try:
+        p = prodotti.percorso_file(g.id_fonte, request.query_params.get("file", ""))
+    except prodotti.BozzaNonPossibile as e:
+        raise RichiestaNonValida(str(e), 404) from e
+    return Response(p.read_bytes(), media_type=TIPI_MIME["docx"],
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(p.name)}",
+                             "X-Content-Type-Options": "nosniff"})
+
+
+api_redazione = protetta(api_redazione_dati)
+api_redazione_file = protetta(api_redazione_file_dati)

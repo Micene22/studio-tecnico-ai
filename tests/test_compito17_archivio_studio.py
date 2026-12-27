@@ -65,7 +65,7 @@ def test_demo_mostra_ogni_stato(archivio_demo):
 def test_cv_solo_nell_archivio_della_demo():
     from gare.demo import CARTELLA_DEMO
 
-    assert demo_studio.CARTELLA_STUDIO_DEMO == CARTELLA_DEMO / "studio"
+    assert demo_studio.CARTELLA_STUDIO_DEMO == CARTELLA_DEMO / "studio" / "v2"
     gitignore = (Path(__file__).resolve().parents[1] / ".gitignore").read_text(encoding="utf-8")
     assert "/demo/studio/" in gitignore and re.search(r"^/?dati/?$|^/dati/", gitignore, re.M)
 
@@ -101,7 +101,7 @@ def test_reparto_e_agenti_della_demo(archivio_demo):
     # stessi dati fuori dalla demo: pezzi senza vettore → il Bibliotecario aspetta LM Studio
     assert s["bibliotecario"].stato == "attesa" and "senza vettore" in s["bibliotecario"].motivo
     for x in s.values():                                             # mai il testo dei documenti nei pannelli
-        assert "STUDIO DEMO INGEGNERIA" not in f"{x.motivo} {x.ultimo_lavoro} {x.errori}"
+        assert "STUDIO ASSOCIATO DEMO" not in f"{x.motivo} {x.ultimo_lavoro} {x.errori}"
 
 
 def test_in_demo_nessun_riferimento_a_lm_studio(archivio_demo, monkeypatch):

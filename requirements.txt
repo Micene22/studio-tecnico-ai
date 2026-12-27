@@ -9,3 +9,4 @@ streamlit>=1.40
 fpdf2==2.9.0
 fonttools==4.69.1
 asn1crypto==1.5.1
+python-docx==1.2.0

@@ -37,6 +37,8 @@ def test_configurazione_degli_agenti_valida():
         # compito 17: gli agenti dell'Archivio dello studio vivono solo nel gioco (nessuna pagina della vista classica)
         if a.ufficio == "archivio_studio":
             assert a.attivo and a.pagina is None and a.regola.startswith("studio_")
+        elif a.ufficio == "redazione":
+            assert a.attivo and a.pagina is None and a.regola == "redazione"
         else:
             assert (a.pagina is None) == (not a.attivo) == (a.regola == "in_arrivo")
     assert {a.ufficio for a in AGENTI} == set(UFFICI)                       # ogni ufficio ha i suoi agenti

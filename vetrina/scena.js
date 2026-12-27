@@ -46,6 +46,7 @@ const DISPOSIZIONE = {
   email: { pos: daSchermo(-10.8, -6.8), forma: "posta" },
   contabilita: { pos: daSchermo(10.8, -6.8), forma: "banca" },
   archivio_studio: { pos: daSchermo(12.6, -1.4), forma: "schedario" },   // compito 17: documenti dello studio
+  redazione: { pos: daSchermo(-12.6, -1.4), forma: "redazione" },          // compito 17: le bozze della Domanda
 };
 
 // ---------------------------------------------------------------- utilità geometriche
@@ -164,6 +165,19 @@ function edificioInCodice(forma, grigio) {
     }
     vetri = finestre(w, h, d, { piani: 1, daY: 2.62, passoY: 1.0, colonne: (l) => Math.max(2, Math.round(l / 1.4)) });
     cima = h + 1.4;
+  } else if (forma === "redazione") { // Ufficio Redazione (compito 17): il foglio scritto sulla facciata e la matita sul tetto
+    [w, h, d] = [4.4, 2.9, 3.4];
+    g.add(posa(scatola(w + 0.5, 0.45, d + 0.5, grigio ? P.grigio : P.muroB), 0, 0.22, 0));
+    g.add(posa(scatola(w, h, d, muro), 0, h / 2 + 0.4, 0));
+    g.add(posa(tettoAFalde(w + 0.4, 1.1, d + 0.3, tetto), 0, h + 0.4, 0));
+    g.add(posa(scatola(1.5, 2.0, 0.1, 0xfbfaf6), 0, 1.65, d / 2 + 0.07));
+    for (let i = 0; i < 5; i++) g.add(posa(scatola(i === 4 ? 0.6 : 1.1, 0.08, 0.04, P.tetto, { ombra: false }), i === 4 ? -0.25 : 0, 2.35 - i * 0.32, d / 2 + 0.14));
+    const matita = new THREE.Group();
+    matita.add(posa(cilindro(0.14, 0.14, 1.7, 0xd9a03f, 6), 0, 0.85, 0), posa(cilindro(0.14, 0.02, 0.35, P.legno, 6), 0, -0.17, 0));
+    matita.rotation.z = -0.5;
+    g.add(posa(matita, 1.3, h + 1.2, 0.4));
+    vetri = finestre(w, h, d, { piani: 2, daY: 1.2, passoY: 1.1, colonne: (l) => (l > 4 ? 4 : 3) });
+    cima = h + 2.4;
   } else {                            // Contabilità (in arrivo)
     [w, h, d] = [4.2, 3.2, 3.4];
     g.add(posa(scatola(w + 0.4, 0.4, d + 0.4, P.grigio), 0, 0.2, 0));

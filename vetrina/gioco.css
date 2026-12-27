@@ -479,3 +479,9 @@ p.errore { color: #ffb3a6; }
   border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 6px; padding: 3px 6px; }
 .tabella tr.ambra td, .tabella tr.rossa td { color: #ffd38a; }
 .tabella tr.rossa td, .tabella tr.passata td { color: #ffb4a8; }
+
+/* compito 17, blocco 4: Ufficio Redazione */
+.elenco-bozze { list-style: none; margin: 6px 0; padding: 0; }
+.elenco-bozze li { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+.elenco-bozze li button { margin-left: auto; white-space: nowrap; }
+.gara-redazione { border-top: 1px solid rgba(255, 255, 255, 0.14); margin-top: 12px; }
