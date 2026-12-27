@@ -66,7 +66,7 @@ def senza_studio(ctx):
 
 @pytest.mark.parametrize("tipo", list(prodotti.TIPI))
 def test_ogni_bozza_ha_scritta_su_ogni_pagina_ed_elenco_dei_campi(ctx, tipo):
-    d, testo = leggi(prodotti.TIPI[tipo].crea(ctx, {}))
+    d, testo = leggi(prodotti.TIPI[tipo].crea(ctx))
     for s in d.sections:                                  # intestazione e piè di pagina valgono per ogni pagina
         assert not s.different_first_page_header_footer
         assert BOZZA in s.header.paragraphs[0].text and BOZZA in s.footer.paragraphs[0].text
@@ -77,7 +77,7 @@ def test_ogni_bozza_ha_scritta_su_ogni_pagina_ed_elenco_dei_campi(ctx, tipo):
 
 @pytest.mark.parametrize("tipo", list(prodotti.TIPI))
 def test_senza_dati_confermati_niente_di_inventato(senza_studio, tipo):
-    d, testo = leggi(prodotti.TIPI[tipo].crea(senza_studio, {}))
+    d, testo = leggi(prodotti.TIPI[tipo].crea(senza_studio))
     v = valori(d)
     if "Ragione sociale" in v:
         assert v["Ragione sociale"] == (VUOTO, "da compilare")
@@ -96,7 +96,7 @@ def test_caratteri_vietati_non_rompono_il_docx():
 # ---------------------------------------------------------------- 4a: domanda e dichiarazioni
 
 def test_domanda_dai_dati_confermati(ctx):
-    d, testo = leggi(prodotti.TIPI["domanda"].crea(ctx, {}))
+    d, testo = leggi(prodotti.TIPI["domanda"].crea(ctx))
     v = valori(d)
     assert v["CIG"] == ("BDC444FC58", "scheda, doc. A p. 1")
     assert v["Scadenza dell'offerta"][0] == "21/12/2026 ore 12:00"
@@ -109,7 +109,7 @@ def test_domanda_dai_dati_confermati(ctx):
 
 
 def test_dichiarazioni_mai_presunte(ctx):
-    d, testo = leggi(prodotti.TIPI["dichiarazioni"].crea(ctx, {}))
+    d, testo = leggi(prodotti.TIPI["dichiarazioni"].crea(ctx))
     risposte = [r.cells[1].text for t in d.tables if t.rows[0].cells[0].text == "Dichiarazione" for r in t.rows[1:]]
     assert len(risposte) >= 8 and all(DA_DICHIARARE in x and "☐ Sì   ☐ No" in x for x in risposte)
     assert "☒" not in testo and "☑" not in testo
@@ -137,6 +137,35 @@ def test_documento_scaduto_segnalato(radice_studio, monkeypatch):
     monkeypatch.setenv("MODALITA_DEMO", "1")
     s = contesto.leggi_studio(date(2027, 6, 1), radice=radice_studio)
     assert len(s.avvisi) == 2 and all("scaduta o scaduto" in x for x in s.avvisi)
+
+
+# ---------------------------------------------------------------- 4b: DGUE
+
+def test_dgue_parti_e_dati_confermati(ctx):
+    d, testo = leggi(prodotti.TIPI["dgue"].crea(ctx))
+    titoli = [p.text for p in d.paragraphs if p.style.name.startswith("Heading")]
+    for parte in ("II", "III", "IV", "V", "VI"):
+        assert any(t.startswith(f"Parte {parte} - ") for t in titoli), parte
+    v = valori(d)
+    assert v["Fatturato 2025"] == ("640.000,00 €", "profilo dello studio")
+    assert v["Fatturato globale".lower()][0] == "255.665,01 €"            # quello richiesto dal disciplinare
+    assert v["Copertura assicurativa: massimale"][0] == "1.500.000,00 €"
+    assert v["Geologi"][0] == "0"                                         # zero è un dato, non un campo vuoto
+    assert "Comune di Esempio Nord" in testo and "Non si compila" in testo
+
+
+def test_dgue_motivi_di_esclusione_mai_presunti(ctx):
+    """Anche con il DURC regolare in archivio le risposte restano vuote, una per una, e finiscono nell'elenco."""
+    from gare.redazione import dgue
+
+    d, testo = leggi(prodotti.TIPI["dgue"].crea(ctx))
+    risposte = {r.cells[0].text: r.cells[1].text for t in d.tables if t.rows[0].cells[0].text == "Dichiarazione" for r in t.rows[1:]}
+    for motivo in dgue.PENALI + dgue.IMPOSTE + dgue.PROFESSIONALI + dgue.NAZIONALI:
+        assert risposte[motivo] == f"☐ Sì   ☐ No   ({DA_DICHIARARE})"
+    assert len(risposte) == len(set(risposte)) and all(DA_DICHIARARE in x for x in risposte.values())
+    assert "Non sostituisce la dichiarazione" in testo
+    for lettera, n in zip("ABCD", (dgue.PENALI, dgue.IMPOSTE, dgue.PROFESSIONALI, dgue.NAZIONALI)):
+        assert f"Parte III {lettera}: {len(n)} risposte da dichiarare" in da_controllare(d)
 
 
 # ---------------------------------------------------------------- versioni e file

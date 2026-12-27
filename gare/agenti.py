@@ -51,6 +51,7 @@ AGENTI: tuple[Agente, ...] = (
            None, 0),
     # compito 17, blocco 4: l'Ufficio Redazione (bozze in DOCX, solo codice e dati confermati)
     Agente("compilatore", "redazione", "Compilatore della domanda", "domanda e dichiarazioni", "redazione", None, 3),
+    Agente("dgue", "redazione", "Compilatore del DGUE", "DGUE, parti II-VI", "redazione", None, 1),
     Agente("lettura", "email", "Lettura", "lettura delle email", "in_arrivo", None, 3, attivo=False),
     Agente("scrittura", "email", "Scrittura", "bozze delle risposte", "in_arrivo", None, 0, attivo=False),
     Agente("invio", "email", "Invio", "invio delle email", "in_arrivo", None, 1, attivo=False),

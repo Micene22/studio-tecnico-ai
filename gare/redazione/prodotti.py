@@ -9,6 +9,7 @@ from typing import Callable
 from gare import demo
 from gare.raccoglitore.file_sicuri import Cartella
 from gare.redazione.contesto import Contesto
+from gare.redazione.dgue import dgue
 from gare.redazione.domanda import dichiarazioni, domanda
 
 
@@ -17,12 +18,13 @@ class Tipo:
     nome: str
     file: str
     agente: str                      # chi la prepara (gare/agenti.py)
-    crea: Callable[[Contesto, dict], bytes]
+    crea: Callable[[Contesto], bytes]
 
 
 TIPI: dict[str, Tipo] = {
     "domanda": Tipo("Domanda di partecipazione", "Domanda_di_partecipazione", "compilatore", domanda),
     "dichiarazioni": Tipo("Dichiarazioni integrative", "Dichiarazioni_integrative", "compilatore", dichiarazioni),
+    "dgue": Tipo("DGUE, parti II-VI", "DGUE_parti_II-VI", "dgue", dgue),
 }
 
 
@@ -60,7 +62,7 @@ def percorso_file(id_fonte: str, file: str, base: Path | None = None) -> Path:
     return cartella(id_fonte, base) / file
 
 
-def crea(c: Contesto, tipi: list[str] | None = None, opzioni: dict | None = None, base: Path | None = None) -> list[str]:
+def crea(c: Contesto, tipi: list[str] | None = None, base: Path | None = None) -> list[str]:
     """Prepara le bozze (tutte, o i tipi indicati) e restituisce i nomi dei file nuovi. Prima le compone tutte in
     memoria: se una non riesce non resta niente a metà."""
     scelti = list(tipi or TIPI)
@@ -68,7 +70,7 @@ def crea(c: Contesto, tipi: list[str] | None = None, opzioni: dict | None = None
         raise BozzaNonPossibile(f"bozza sconosciuta: {', '.join(map(str, sconosciuti))[:80]}")
     if not c.scheda:
         raise BozzaNonPossibile("Serve la scheda del disciplinare")
-    pronte = [(TIPI[t], TIPI[t].crea(c, opzioni or {})) for t in scelti]
+    pronte = [(TIPI[t], TIPI[t].crea(c)) for t in scelti]
     d = cartella(c.gara["id_fonte"], base)
     d.mkdir(parents=True, exist_ok=True)
     presenti = elenco(c.gara["id_fonte"], base)

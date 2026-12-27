@@ -62,7 +62,7 @@ def documento_studio(b: Bozza, titolo: str, d: dict | None, campi: list[tuple]) 
     b.campi(titolo, [(n, forma(d[k]) if d and d.get(k) not in (None, "") else None, dove) for n, k, forma in campi])
 
 
-def domanda(c: Contesto, _opzioni: dict) -> bytes:
+def domanda(c: Contesto) -> bytes:
     b = nuova(c, "Domanda di partecipazione")
     b.titolo("1. La gara")
     dati_gara(b, c)
@@ -91,7 +91,7 @@ def domanda(c: Contesto, _opzioni: dict) -> bytes:
     return b.byte()
 
 
-def dichiarazioni(c: Contesto, _opzioni: dict) -> bytes:
+def dichiarazioni(c: Contesto) -> bytes:
     b = nuova(c, "Dichiarazioni integrative")
     b.nota("Nessuna dichiarazione è già compilata: ogni risposta la dà il dichiarante, che ne è responsabile.")
     b.titolo("1. La gara")
