@@ -10,6 +10,7 @@ from gare import demo
 from gare.raccoglitore.file_sicuri import Cartella
 from gare.redazione.contesto import Contesto
 from gare.redazione.dgue import dgue
+from gare.redazione.economica import garanzia_e_offerta
 from gare.redazione.domanda import dichiarazioni, domanda
 
 
@@ -25,6 +26,7 @@ TIPI: dict[str, Tipo] = {
     "domanda": Tipo("Domanda di partecipazione", "Domanda_di_partecipazione", "compilatore", domanda),
     "dichiarazioni": Tipo("Dichiarazioni integrative", "Dichiarazioni_integrative", "compilatore", dichiarazioni),
     "dgue": Tipo("DGUE, parti II-VI", "DGUE_parti_II-VI", "dgue", dgue),
+    "economica": Tipo("Garanzia e offerta economica", "Garanzia_e_offerta_economica", "economica", garanzia_e_offerta),
 }
 
 

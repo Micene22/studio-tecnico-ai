@@ -168,6 +168,71 @@ def test_dgue_motivi_di_esclusione_mai_presunti(ctx):
         assert f"Parte III {lettera}: {len(n)} risposte da dichiarare" in da_controllare(d)
 
 
+# ---------------------------------------------------------------- 4c: garanzia e offerta economica
+
+def _scheda(testo, *basi, accessorie=()):
+    f = {"documento": "A", "pagina": 1, "citazione": "x"}
+    return {"garanzie": {"provvisoria": {"valore": testo, "fonte": f}},
+            "lotti": [{"numero": str(i), "importo_servizio": {"valore": b, "fonte": f}, "voci_accessorie": list(accessorie)}
+                      for i, b in enumerate(basi, 1)]}
+
+
+@pytest.mark.parametrize("testo, base, atteso", [
+    ("2% dell'importo a base di gara", 100000.0, "2000.00"),
+    ("pari al 2 per cento", 255665.01, "5113.30"),                    # 5113,3002
+    ("1,5% dell'importo", 333.33, "5.00"),                            # 4,99995 si arrotonda al centesimo
+    ("2% dell'importo, pari a € 2.000,00", 100000.0, "2000.00"),       # il conto torna con il disciplinare
+])
+def test_garanzia_calcolata(testo, base, atteso):
+    from decimal import Decimal
+
+    from gare.redazione.economica import garanzia
+    [x] = garanzia(_scheda(testo, base))["lotti"]
+    assert x["importo"] == Decimal(atteso) and not x["perche"]
+
+
+@pytest.mark.parametrize("testo, base, motivo", [
+    ("secondo l'art. 106 del Codice", 100000.0, "percentuale non leggibile"),
+    ("2% o 1% per le microimprese", 100000.0, "percentuale non leggibile"),   # due percentuali: non si sceglie
+    ("2% dell'importo", None, "base non leggibile"),
+    ("2% dell'importo, pari a € 1.800,00", 100000.0, "controllare la base"),
+])
+def test_garanzia_senza_dati_certi_resta_vuota(testo, base, motivo):
+    from gare.redazione.economica import garanzia
+    [x] = garanzia(_scheda(testo, base))["lotti"]
+    assert x["importo"] is None and motivo in x["perche"]
+
+
+def test_garanzia_a_piu_lotti_del_disciplinare_vero():
+    """Gara della demo a tre lotti: 1% della base non dà gli importi scritti nel disciplinare. Si segnala, non si sceglie."""
+    from gare.redazione.economica import garanzia
+
+    schede = json.loads(demo.FILE_DATI.read_text(encoding="utf-8"))["tabelle"]["schede_gara"]
+    g = garanzia(next(s for s in schede if s["id"] == 28)["scheda"])
+    assert [str(x["indicato"]) for x in g["lotti"]] == ["18100.00", "27960.00", "4400.00"]
+    assert [str(x["calcolato"]) for x in g["lotti"]] == ["21800.00", "48060.00", "8800.00"]
+    assert all(x["importo"] is None and "il disciplinare indica" in x["perche"] for x in g["lotti"])
+
+
+def test_garanzia_non_richiesta_o_assente():
+    from gare.redazione.economica import garanzia
+    assert garanzia(_scheda("non richiesta", 1000.0))["stato"] == "non_richiesta"
+    assert garanzia(_scheda("La garanzia non è richiesta", 1000.0))["stato"] == "non_richiesta"
+    assert garanzia(_scheda(None, 1000.0))["stato"] == "manca"
+    assert garanzia({})["stato"] == "manca"
+
+
+def test_ribasso_solo_della_persona(ctx):
+    d, testo = leggi(prodotti.TIPI["economica"].crea(ctx))
+    v, elenco = valori(d), da_controllare(d)
+    for campo in ("Ribasso in cifre (%)", "Ribasso in lettere", "Costi della manodopera", "Oneri aziendali per la sicurezza"):
+        assert v[campo] == (VUOTO, "da compilare") and f"Offerta economica: {campo} (manca)" in elenco
+    assert v["Importo del servizio a base di gara"][0] == "255.665,01 €"
+    assert "La garanzia provvisoria non è richiesta" in testo
+    for altra in set(prodotti.TIPI) - {"economica"}:                  # il ribasso non esce dal suo documento
+        assert "Ribasso in" not in leggi(prodotti.TIPI[altra].crea(ctx))[1]
+
+
 # ---------------------------------------------------------------- versioni e file
 
 def test_rigenerare_non_sovrascrive(ctx, tmp_path):
