@@ -22,6 +22,12 @@ def gara_e_scheda(dati: dict) -> tuple[dict, dict]:
                   "non_verificate": s["citazioni_non_verificate"]}
 
 
+def _data_della_demo(id_fonte: str, quando: datetime, base: Path | None) -> None:
+    """La data dei file è quella della demo: il gioco la mostra come «ultimo lavoro» dell'agente."""
+    for x in prodotti.elenco(id_fonte, base):
+        os.utime(prodotti.percorso_file(id_fonte, x["file"], base), (quando.timestamp(),) * 2)
+
+
 def prepara(base: Path | None = None, radice_studio: Path | None = None) -> str:
     prima = os.environ.get("MODALITA_DEMO")
     os.environ["MODALITA_DEMO"] = "1"                 # profilo, archivio e scritte della demo, mai quelli veri
@@ -29,11 +35,13 @@ def prepara(base: Path | None = None, radice_studio: Path | None = None) -> str:
         gara, scheda = gara_e_scheda(json.loads(demo.FILE_DATI.read_text(encoding="utf-8")))
         presenti = {x["tipo"] for x in prodotti.elenco(gara["id_fonte"], base)}
         mancano = [t for t in prodotti.TIPI if t not in presenti]
-        if not mancano:
-            return f"Bozze della demo già pronte per {gara['id_fonte']}"
         quando = datetime.combine(demo.data_demo(), time(9, 0))
+        if not mancano:
+            _data_della_demo(gara["id_fonte"], quando, base)
+            return f"Bozze della demo già pronte per {gara['id_fonte']}"
         studio = contesto.leggi_studio(quando.date(), radice=radice_studio)
         nuovi = prodotti.crea(contesto.costruisci(gara, scheda, quando, studio), mancano, base=base)
+        _data_della_demo(gara["id_fonte"], quando, base)
         return f"Bozze della demo per {gara['id_fonte']}: {', '.join(nuovi)}"
     finally:
         if prima is None:

@@ -293,7 +293,8 @@ def test_bozze_della_demo_una_volta_sola(tmp_path, radice_studio, monkeypatch):
     monkeypatch.delenv("MODALITA_DEMO", raising=False)
     assert "Domanda_di_partecipazione_v1.docx" in demo_bozze.prepara(tmp_path, radice_studio)
     assert "già pronte" in demo_bozze.prepara(tmp_path, radice_studio)
-    assert len(prodotti.elenco("795324-2026", tmp_path)) == len(prodotti.TIPI)
+    bozze = prodotti.elenco("795324-2026", tmp_path)
+    assert len(bozze) == len(prodotti.TIPI) and {x["creato"] for x in bozze} == {f"{demo.data_demo()}T09:00:00"}
     import os
     assert "MODALITA_DEMO" not in os.environ
     assert "/demo/prodotti/" in (BASE / ".gitignore").read_text(encoding="utf-8")
