@@ -3,6 +3,7 @@ Tutto con documenti di PROVA generati qui; l'embedding è finto (nessuna rete, n
 import io
 import re
 import zipfile
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import numpy as np
@@ -18,8 +19,14 @@ from gare.studio.indice import Indice, apri, pezzi_di
 from tests.test_compito17_p7m_v4 import firmato
 
 
+# Data di creazione fissa: fpdf2 scrive l'ora al secondo, e due PDF uguali generati a cavallo di un secondo
+# avrebbero hash diversi (il controllo dei doppioni falliva a caso nella suite completa).
+DATA_FISSA = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
 def pdf(*pagine: str) -> bytes:
     d = FPDF()
+    d.set_creation_date(DATA_FISSA)
     d.set_font("Helvetica", size=11)
     for testo in pagine:
         d.add_page()
@@ -32,6 +39,7 @@ def scansione() -> bytes:
     b = io.BytesIO()
     Image.new("RGB", (300, 400), "white").save(b, "PNG")
     d = FPDF()
+    d.set_creation_date(DATA_FISSA)
     d.add_page()
     d.image(io.BytesIO(b.getvalue()), x=10, y=10, w=150)
     return bytes(d.output())
@@ -261,3 +269,9 @@ def test_rotte_dell_archivio_protette():
     for nome in ("api_studio", "api_studio_cerca", "api_studio_file"):
         assert re.search(rf"api\.{nome}[,)]", codice) and getattr(api, nome).__wrapped__ is getattr(api, nome + "_dati")
     assert "/demo/studio/" in (api.CARTELLA_PROGETTO / ".gitignore").read_text(encoding="utf-8")
+
+
+def test_pdf_di_prova_con_data_fissa():
+    """Il test dei doppioni falliva a caso: fpdf2 metteva l'ora di creazione. Ora i PDF di prova hanno una data fissa."""
+    for b in (pdf("Visura di PROVA"), scansione()):
+        assert re.findall(rb"CreationDate \(D:(\d+)", b) == [b"20260101000000"]
