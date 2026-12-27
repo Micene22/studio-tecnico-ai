@@ -29,6 +29,8 @@ flowchart LR
     S --> V["Citazioni verificate<br/>sul testo del PDF<br/>(codice)"]
     V --> R["Requisiti in codice<br/>contro il profilo dello studio<br/>🟢 🟡 🔴"]
     R --> D["Decisione della persona<br/>Partecipo · Da approfondire · Scarto"]
+    D --> RE["Ufficio Redazione<br/>bozze DOCX dai dati confermati<br/>BOZZA - NON INVIARE"]
+    RE --> Z
     D --> SC["Scadenziario e checklist<br/>chiarimenti · sopralluogo · offerta · documenti"]
     SC --> Z["Fascicolo ZIP<br/>con indice e impronte"]
 ```
@@ -47,6 +49,8 @@ storico. Il gestionale gira solo in locale: un server Streamlit che serve anche 
 | Calcoli e requisiti | codice | somme, coefficienti, equivalenze tra ID opere, periodi: mai affidati al modello |
 | Sintesi in italiano | modello via API, ibrida | il modello vede solo i requisiti pubblici della gara e scrive frasi con segnaposti; i numeri dello studio li mette il codice |
 | Checklist e fascicolo | codice | date calcolate dalla scheda e da TED, voci a mano, ZIP con indice e SHA-256 |
+| Archivio dello studio | codice + modello locale | visure, CV, certificati, polizze: il modello locale propone i campi, la persona li conferma; tutto resta sul PC |
+| Bozze della Domanda | codice | domanda, dichiarazioni, DGUE, garanzia e offerta, struttura della tecnica: solo dati confermati, quello che manca resta vuoto e segnalato |
 | Decisione | persona | firma, responsabilità, conoscenza dello studio |
 
 ## La vista 3D
@@ -54,14 +58,14 @@ storico. Il gestionale gira solo in locale: un server Streamlit che serve anche 
 L'interfaccia principale (`/gioco`) è un piccolo campus isometrico in Three.js: ogni edificio è un reparto e i colori
 sono gli stati veri letti dal database e dai log dei giri, gli stessi numeri della vista classica.
 
-- **Reparti:** Gare (ricerca e triage), Schede (lettura dei disciplinari), Scadenziario; Email e Contabilità restano
-  grigi, "in arrivo". Dentro ogni edificio un ufficio con un agente per funzione: lavora alla scrivania solo
+- **Reparti:** Gare (ricerca e triage), Schede (lettura dei disciplinari), Scadenziario, Archivio dello studio (documenti e
+  campi da confermare) e Ufficio Redazione (bozze della Domanda); Email e Contabilità restano grigi, "in arrivo". Dentro ogni edificio un ufficio con un agente per funzione: lavora alla scrivania solo
   quando quella funzione lavora davvero, aspetta in piedi quando è ferma, mostra un "!" quando è in errore.
 - **Podio:** le tre gare migliori su oro, argento e bronzo, con il tabellone delle altre e quello «da leggere».
 - **Bacheca, Calendario, Cantiere e Archivio:** il riepilogo dei giri con gli avvisi, le scadenze in arrivo, un lotto
   in costruzione per ogni gara in Partecipo, l'archivio di tutte le gare con ricerca e filtri.
 - **Fascicolo della gara:** si apre con un clic e ha le schede Gara, Scheda, Requisiti, Checklist, Sintesi, Versioni e
-  Fascicolo. Da qui si decide, si caricano documenti, si spunta la checklist e si scarica lo ZIP.
+  Fascicolo. Da qui si decide, si caricano documenti, si spunta la checklist, si preparano le bozze e si scarica lo ZIP.
 - **Pannelli:** agenti e log dei giri, chiave e modelli, impostazioni e tetti di spesa, profilo dello studio e
   curriculum (con controllo campo per campo e copia del file precedente), pulsante «Avvia ora».
 - **Tutto in locale:** Three.js 0.187.0 è copiato in `vetrina/vendor/` (versione e sha256 in `VERSIONE.md`), nessun CDN.
@@ -96,6 +100,11 @@ La vista classica (Streamlit) resta su `/` con le stesse funzioni in forma di ta
   ID opere incerta, una prestazione non riconosciuta, un anno al limite del periodo o una scheda fatta con un
   modello di ripiego danno 🟡. Il 🔴 arriva solo quando nemmeno l'interpretazione più favorevole basta, e indica
   quanto manca ("servono 4.991.646,50 € di servizi"): è la cifra da chiedere a un mandante.
+- **Bozze che non si possono scambiare per documenti pronti.** Ogni pagina porta «BOZZA - NON INVIARE» e ogni documento
+  si apre con «Campi da controllare». Le dichiarazioni sui motivi di esclusione restano «da dichiarare», il ribasso lo
+  scrive solo la persona. La garanzia provvisoria si calcola con la percentuale e la base della scheda; se il conto non
+  torna con l'importo del disciplinare, il campo resta vuoto. Rigenerare crea una versione nuova. Il modello della
+  stazione appaltante, se c'è, resta com'è nel fascicolo: le bozze sono una traccia interna.
 - **Raccoglitore educato.** Solo pagine pubbliche, una richiesta alla volta per sito, robots.txt rispettato, nome
   client generico. Moduli per i portali più comuni (generico, TuttoGare, Tendering, piattaforme regionali, Regione
   Lazio). I file si riconoscono dal contenuto, non dall'estensione: Word ed Excel con macro si rifiutano, gli ZIP
@@ -123,7 +132,16 @@ Collaudi fatti su gare reali, con i giudizi e i controlli fatti a mano da una pe
 | Triage locale (Qwen3 4B) su 20 avvisi reali giudicati a mano | 9/9 gare pertinenti trovate, **0 falsi negativi**; 15/20 in accordo, i 5 errori sono tutti falsi positivi (li ferma la persona). Criterio scelto: nessuna gara buona persa |
 | Schede del disciplinare (Gemini 3.6 Flash) su 3 disciplinari reali | **30/30 dati corretti** rispetto al PDF, **0 inventati**; citazioni verificate in codice; 50-95 secondi e 0,08-0,15 € equivalenti per scheda (0 € reali col piano gratuito) |
 | Requisiti dello studio su 3 gare (6 lotti) | numeri ricontrollati a mano requisito per requisito (fatturato, servizi analoghi e di punta, mancanti) |
-| Test automatici | 708 test pytest, senza rete né modelli (risposte TED reali salvate, modelli e portali simulati, firme `.p7m` generate nel test con un certificato di prova) |
+| Test automatici | 846 test pytest, senza rete né modelli (risposte TED reali salvate, modelli e portali simulati, firme `.p7m` generate nel test con un certificato di prova) |
+
+## Sviluppi futuri
+
+- **Domanda e dichiarazioni:** compilare i campi dei moduli PDF della stazione appaltante (anche in sovrapposizione) e
+  un foglio di compilazione.
+- **DGUE:** esportazione in XML ESPD.
+- **Garanzia:** riduzioni per certificazioni e casi particolari.
+- **Offerta tecnica:** testi proposti dal modello locale, con il confronto fra 4B e 8B.
+- **Reparti Email e Contabilità.**
 
 ## La vista classica
 
@@ -219,6 +237,8 @@ gare/
   decisioni.py        decisioni della persona con lo storico; scadenziario.py: scadenze e proroghe
   checklist.py        checklist della domanda: voci dalla scheda, voci a mano, spunte con chi e quando
   fascicolo_zip.py    fascicolo della gara in ZIP: documenti, scheda, requisiti, decisioni, checklist, indice
+  studio/             archivio dello studio, solo in locale: indice, ricerca, campi proposti e confermati, scadenze
+  redazione/          Ufficio Redazione: bozze DOCX di domanda, dichiarazioni, DGUE, garanzia e offerta, tecnica
   gioco_api.py        API della vista 3D (stesse funzioni della vista classica, rotte protette)
   agenti.py           gli agenti degli uffici, definiti in un solo posto
   pianificatore.py    giri automatici dentro la finestra del gestionale (nessuna modifica al sistema)
@@ -290,6 +310,6 @@ downloaded as a ZIP with a PDF index and SHA-256 fingerprints. The main interfac
 (Three.js, served locally, CC0 Kenney models recoloured in code) where each building is a department showing its
 real status. Design principles: the AI proposes, code calculates, the person decides; "to be verified" rather than
 false greens; free API tier handled with a queue and daily caps; no changes to the operating system. Tested on real
-tenders: 0 relevant tenders missed by triage, 30/30 specification data points correct with 0 invented, 708
+tenders: 0 relevant tenders missed by triage, 30/30 specification data points correct with 0 invented, 846
 automated tests. A demo mode (`gare.carica_demo` + `Avvia_demo.bat`) runs on stable sample data with every external
 call blocked. Source available for reading only: all rights reserved.

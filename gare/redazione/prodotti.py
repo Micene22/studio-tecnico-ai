@@ -12,6 +12,7 @@ from gare.redazione.contesto import Contesto
 from gare.redazione.dgue import dgue
 from gare.redazione.economica import garanzia_e_offerta
 from gare.redazione.domanda import dichiarazioni, domanda
+from gare.redazione.tecnica import struttura_tecnica
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,7 @@ TIPI: dict[str, Tipo] = {
     "dichiarazioni": Tipo("Dichiarazioni integrative", "Dichiarazioni_integrative", "compilatore", dichiarazioni),
     "dgue": Tipo("DGUE, parti II-VI", "DGUE_parti_II-VI", "dgue", dgue),
     "economica": Tipo("Garanzia e offerta economica", "Garanzia_e_offerta_economica", "economica", garanzia_e_offerta),
+    "tecnica": Tipo("Offerta tecnica, struttura", "Offerta_tecnica_struttura", "tecnica", struttura_tecnica),
 }
 
 

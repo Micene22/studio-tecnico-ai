@@ -53,6 +53,7 @@ AGENTI: tuple[Agente, ...] = (
     Agente("compilatore", "redazione", "Compilatore della domanda", "domanda e dichiarazioni", "redazione", None, 3),
     Agente("dgue", "redazione", "Compilatore del DGUE", "DGUE, parti II-VI", "redazione", None, 1),
     Agente("economica", "redazione", "Contabile dell'offerta", "garanzia e offerta economica", "redazione", None, 2),
+    Agente("tecnica", "redazione", "Progettista dell'offerta", "struttura dell'offerta tecnica", "redazione", None, 0),
     Agente("lettura", "email", "Lettura", "lettura delle email", "in_arrivo", None, 3, attivo=False),
     Agente("scrittura", "email", "Scrittura", "bozze delle risposte", "in_arrivo", None, 0, attivo=False),
     Agente("invio", "email", "Invio", "invio delle email", "in_arrivo", None, 1, attivo=False),

@@ -233,6 +233,37 @@ def test_ribasso_solo_della_persona(ctx):
         assert "Ribasso in" not in leggi(prodotti.TIPI[altra].crea(ctx))[1]
 
 
+# ---------------------------------------------------------------- 4d: struttura dell'offerta tecnica
+
+def test_un_capitolo_per_criterio_con_punti_e_pagina(ctx):
+    d, testo = leggi(prodotti.TIPI["tecnica"].crea(ctx))
+    criteri = ctx.scheda["valutazione"]["subcriteri"]
+    capitoli = [p.text for p in d.paragraphs if p.style.name == "Heading 2"]
+    assert len(criteri) == 15 and [c.split()[0] for c in capitoli[:15]] == [x["codice"] for x in criteri]
+    assert testo.count("p. 28") >= 30                                  # pagina in tabella e in ogni capitolo
+    assert testo.count(f"Testo: {VUOTO}") == 15                       # nessun testo scritto dal programma
+    assert "Capitoli da scrivere: 15" in da_controllare(d) and not any("somma dei punti" in x for x in da_controllare(d))
+
+
+def test_struttura_senza_criteri_o_con_criteri_mancanti(ctx):
+    ctx.scheda["valutazione"]["subcriteri"].pop()
+    assert any("somma dei punti è 69" in x for x in da_controllare(leggi(prodotti.TIPI["tecnica"].crea(ctx))[0]))
+    ctx.scheda["valutazione"] = None
+    d, _ = leggi(prodotti.TIPI["tecnica"].crea(ctx))
+    assert "Criteri: Criteri di valutazione (manca)" in da_controllare(d)
+
+
+@pytest.mark.parametrize("tipo, testo, parola", [
+    ("tabellare", "Possesso di certificazione ISO 9001", "Certificato"),
+    ("discrezionale", "Professionalità e competenze del gruppo di lavoro", "Organigramma"),
+    ("discrezionale", "Offerta di gestione informativa", "capitolato informativo"),
+    ("discrezionale", "Un criterio mai visto", "con le parole del disciplinare"),
+])
+def test_scaletta_del_criterio(tipo, testo, parola):
+    from gare.redazione.tecnica import scaletta
+    assert any(parola in r for r in scaletta({"tipo": tipo, "descrizione": testo}))
+
+
 # ---------------------------------------------------------------- versioni e file
 
 def test_rigenerare_non_sovrascrive(ctx, tmp_path):
