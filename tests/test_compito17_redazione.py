@@ -343,3 +343,36 @@ def test_redazione_tutta_in_locale():
     for p in (BASE / "gare" / "redazione").glob("*.py"):
         codice = p.read_text(encoding="utf-8")
         assert not re.search(r"import (httpx|requests|psycopg)|llm_api|google|gare\.db\b|from gare import .*\bdb\b", codice), p.name
+
+
+# ---------------------------------------------------------------- la demo dal bando allo ZIP
+
+def test_demo_dal_bando_allo_zip_con_tutte_le_bozze(tmp_path, radice_studio, monkeypatch):
+    """La gara della demo con «Partecipo», dai dati della demo: fascicolo, bozze già pronte, ZIP con indice e LEGGIMI."""
+    import zipfile
+
+    from gare.decisioni import Decisione
+
+    monkeypatch.setenv("MODALITA_DEMO", "1")
+    monkeypatch.setattr(demo, "PRODOTTI_DEMO", tmp_path)
+    demo_bozze.prepara(tmp_path, radice_studio)
+    finta, scheda = demo_bozze.gara_e_scheda(json.loads(demo.FILE_DATI.read_text(encoding="utf-8")))
+    idp = finta["id_procedura"]
+    scadenza = datetime.fromisoformat(str(finta["scadenza"])[:10]).date()
+    g = dati.Gara(1, finta["id_fonte"], finta["titolo"], finta["stazione"], [], [255665.01], scadenza, "", [], "", idp, [], "", True)
+    dati_scheda = scheda | {"bando_id": 1, "modello": "prova", "versione_prompt": "v2", "creato": QUANDO, "scheda_id": 31,
+                            "data_pubblicazione": None, "sintesi": None}
+    monkeypatch.setattr(api.db, "connetti", lambda *a, **k: _Conn())
+    for modulo, nome, valore in ((api.dati, "leggi_gare", [g]), (api.dati, "leggi_schede_ultime", {idp: dati_scheda}),
+                                 (api.dec, "storico", [Decisione("TED", idp, 1, "partecipo")]), (api.dati, "leggi_versioni", []),
+                                 (api.dati, "leggi_dati_agenti", dati.DatiAgenti()), (api, "sintesi_precedenti", []),
+                                 (api.ck, "leggi", {})):
+        monkeypatch.setattr(modulo, nome, lambda *a, _v=valore, **k: _v)
+    f, _ = api.fascicolo_completo(idp)
+    assert "già pronte" in f["redazione"]["perche_no"] and len(f["redazione"]["bozze"]) == len(prodotti.TIPI)
+    z = zipfile.ZipFile(io.BytesIO(api.api_fascicolo_zip_dati(chiedi(id=idp)).body))
+    nomi = [n.split("/", 1)[-1] if "/" in n and not n.startswith("0") else n for n in z.namelist()]
+    for t in prodotti.TIPI.values():
+        [nome] = [n for n in z.namelist() if n.endswith(f"06_Prodotti/{t.file}_v1.docx")]
+        assert BOZZA in leggi(z.read(nome))[0].sections[0].header.paragraphs[0].text
+    assert any(n.endswith("LEGGIMI.txt") for n in nomi) and any(n.endswith("02_Scheda.pdf") for n in nomi)

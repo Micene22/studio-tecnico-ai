@@ -593,10 +593,6 @@ function bloccoRaccolta(r) {
 }
 
 async function apriRaccoglitore(a) {
-  if (a.ufficio === "redazione") {               // compito 17: gli agenti della Redazione aprono le bozze
-    apriRedazione(a);
-    return inquadraAgente(a.chiave);
-  }
   const p = pannello(`${a.nome}`, `<p class="tenue">${esc(a.funzione)}</p>
     <div class="riga-stato"><b>${esc(NOMI_STATO[a.stato] || a.stato)}</b> · ${esc(a.motivo)}</div>${dettaglioAgente(a)}
     <div class="corpo-raccoglitore">…</div>`);
@@ -632,6 +628,10 @@ function apriAgente({ agente }) {
   }
   if (a.ufficio === "archivio_studio") {          // compito 17: i tre agenti aprono l'Archivio dello studio
     apriArchivioStudio({ agente: a, scheda: SCHEDA_DELL_AGENTE[a.chiave] });
+    return inquadraAgente(a.chiave);
+  }
+  if (a.ufficio === "redazione") {               // compito 17: gli agenti della Redazione aprono le bozze
+    apriRedazione(a);
     return inquadraAgente(a.chiave);
   }
   const p = pannello(`${a.nome}`, `<p class="tenue">${esc(a.funzione)}</p>

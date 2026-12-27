@@ -45,6 +45,14 @@ def giro_finito_di_prova() -> dict:
             "fine": (ora - timedelta(minutes=1)).isoformat(), "passi": {}, "numeri": {"righe": righe}}
 
 
+def redazione_di_prova(versioni: int = 1) -> dict:
+    """Compito 17, blocco 4: le bozze di una gara; ogni POST ne aggiunge una versione, le vecchie restano."""
+    bozze = [{"tipo": t, "nome": n, "file": f"{t}_PROVA_v{v}.docx", "versione": v, "byte": 1, "creato": "2026-12-01T09:00:00"}
+             for t, n in (("domanda", "Domanda di PROVA"), ("dgue", "DGUE di PROVA")) for v in range(versioni, 0, -1)]
+    return {"id_procedura": "98adc4b0-1cec-42d0-9204-acb29a66e2fc", "id_fonte": "795324-2026", "titolo": "Gara di PROVA",
+            "perche_no": None, "bozze": bozze, "tipi": {}, "demo": False}
+
+
 def _app(chiamate: list, sconosciute: list, giro_finito: bool = False, corpi: list | None = None):
     corpi = [] if corpi is None else corpi
     from starlette.applications import Starlette
@@ -52,6 +60,7 @@ def _app(chiamate: list, sconosciute: list, giro_finito: bool = False, corpi: li
     from starlette.routing import Mount, Route
     from starlette.staticfiles import StaticFiles
 
+    versioni = [1]
     ultimo = giro_finito_di_prova()             # uno solo: orari nuovi a ogni richiesta sembrerebbero un altro giro
 
     def leggi(nome):
@@ -67,6 +76,15 @@ def _app(chiamate: list, sconosciute: list, giro_finito: bool = False, corpi: li
         if r.headers.get("x-gestionale-token") != TOKEN:
             sconosciute.append(f"senza token: {nome}")
             return JSONResponse({"errore": "token"}, status_code=401)
+        if nome == "redazione/file":                                                                # 17, blocco 4
+            corpi.append(dict(r.query_params))
+            return Response(b"PK" + bytes([5, 6]) + bytes(18), media_type="application/zip")
+        if nome == "redazione":
+            if r.method == "POST":
+                corpi.append(await r.json())
+                versioni[0] += 1
+                return JSONResponse(redazione_di_prova(versioni[0]) | {"messaggio": "PROVA: bozze non salvate"})
+            return JSONResponse({"demo": False, "gare": [redazione_di_prova(versioni[0])]})
         if nome == "fascicolo/zip":                                                                 # 17, blocco 2
             return Response(b"PK" + bytes([5, 6]) + bytes(18), media_type="application/zip")
         if nome == "giro/avvia":
@@ -98,6 +116,10 @@ def _app(chiamate: list, sconosciute: list, giro_finito: bool = False, corpi: li
                                                  for n in (2, 3)]
             if nome == "gare":                                  # la fixture è una sola: il filtro lo rimanda il server
                 d["filtro"] = r.query_params.get("filtro") or "tutte"
+            if nome == "fascicolo":                             # compito 17, blocco 4
+                d["redazione"] = redazione_di_prova(versioni[0])
+            if nome == "stato":
+                d["agenti"].append(d["agenti"][0] | {"chiave": "dgue", "ufficio": "redazione", "nome": "Compilatore di PROVA"})
             if nome in ("stato", "fascicolo"):                  # compito 16: manca il profilo vero → avviso fisso
                 d["curriculum_esempio"] = giro_finito
             return JSONResponse(d)
@@ -293,6 +315,16 @@ async def _apri_gioco(url: str, porta_cdp: int, profilo: str, giro_finito: bool 
                 await js("window.scaricato = null; HTMLAnchorElement.prototype.click = function () { window.scaricato = this.download; };"
                          " document.querySelector('#fascicolo .scarica-zip').click()")
                 esito["scaricato"] = await attendi("window.scaricato === 'Fascicolo_795324-2026.zip'", 10)
+                # compito 17, blocco 4: le bozze, dal fascicolo e dagli agenti dell'Ufficio Redazione
+                await js("document.querySelector('#fascicolo [data-bozza]').click()")
+                esito["bozza"] = await attendi("window.scaricato === 'domanda_PROVA_v1.docx'", 10)
+                await js("document.querySelector('#fascicolo .prepara-bozze').click()")
+                esito["nuova_versione"] = await attendi(
+                    "document.querySelector('#fascicolo:not([hidden]) [data-bozza]')?.dataset.bozza === 'domanda_PROVA_v2.docx'"
+                    " && document.querySelectorAll('#fascicolo details [data-bozza]').length === 2", 10)
+                await js("gioco.apriAgente({agente: 'dgue'})")
+                esito["redazione"] = await attendi("document.querySelectorAll('#pannello .gara-redazione > div > .elenco-bozze li').length === 2", 10)
+                await js("document.querySelector('#pannello .chiudi')?.click()")
                 await js("document.querySelector('#fascicolo .chiudi')?.click()")
                 # compito 16, blocco 5: 🏢 Studio, ricerca e curriculum
                 await js("document.querySelector('[data-pannello=studio]').click()")
@@ -365,6 +397,9 @@ def test_gioco_in_modalita_reale_senza_errori_in_console(giro_finito):
             "fatto": True, "nota": ""} in corpi
     assert {"id_procedura": "98adc4b0-1cec-42d0-9204-acb29a66e2fc", "azione": "ricollega", "chiave": "doc:fedcba987654",
             "verso": "doc:0123456789ab"} in corpi
+    assert esito["bozza"] and esito["nuova_versione"] and esito["redazione"]
+    assert {"id_procedura": "98adc4b0-1cec-42d0-9204-acb29a66e2fc"} in corpi
+    assert {"id": "98adc4b0-1cec-42d0-9204-acb29a66e2fc", "file": "domanda_PROVA_v1.docx"} in corpi
     assert esito["studio"] and esito["salva_ricerca"] and esito["servizi"] == 2
     profili = [c for c in corpi if isinstance(c, dict) and "parte" in c]
     assert [c["parte"] for c in profili] == ["ricerca", "curriculum"]
